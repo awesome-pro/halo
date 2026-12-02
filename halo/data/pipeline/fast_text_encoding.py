@@ -745,15 +745,20 @@ def _load_cached_dataset(cache_file_name: str, schema: pa.Schema) -> Dataset | N
     return concatenate_datasets([Dataset.from_file(os.path.join(parent, name)) for name in shard_names])
 
 
+def _cuda_has_active_allocations() -> bool:
+    """True only when a live CUDA context holds allocated GPU memory; import-time CUDA probes stay fork-safe."""
+    return torch.cuda.is_initialized() and torch.cuda.memory_allocated() > 0
+
+
 def _can_use_fork_pool(num_proc: int | None, n_rows: int) -> bool:
-    """Use Linux CoW fork pooling only when safe (CPU-only, no live CUDA context) and worthwhile."""
+    """Use Linux CoW fork pooling when no live GPU allocations exist and the split is large enough."""
     return (
         num_proc is not None
         and num_proc > 1
         and n_rows >= _MIN_PARALLEL_ROWS
         and sys.platform == "linux"
         and "fork" in mp.get_all_start_methods()
-        and not torch.cuda.is_initialized()
+        and not _cuda_has_active_allocations()
     )
 
 
