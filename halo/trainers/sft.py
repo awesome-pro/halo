@@ -10,10 +10,10 @@ import datasets
 import torch
 from transformers import Trainer
 from trl import SFTTrainer
-from trl.trainer.utils import entropy_from_logits
 
 from halo.distributed.context_parallel.sequence_chunks import cp_local_targets, cp_shift_against_full_labels
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
+from halo.kernels.token_metrics import masked_token_metrics, warm_token_metrics_kernels
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
 from halo.models.attention.tree_plan import TREE_ATTENTION_KEY
 from halo.models.introspection.unwrapping import base_transformers_model
@@ -82,10 +82,9 @@ def _record_loss_metrics(
         else:
             # Prompt-learning adapters prepend virtual-token logits the labels do not cover.
             shift_logits, shift_labels = logits[:, logits.size(1) - labels.size(1) : -1], labels[:, 1:]
-        mask = shift_labels != LABEL_IGNORE_INDEX
-        tokens = mask.sum()
-        metrics.fraction("mean_token_accuracy", ((shift_logits.argmax(dim=-1) == shift_labels) & mask).sum(), tokens)
-        metrics.fraction("entropy", (entropy_from_logits(shift_logits) * mask).sum(), tokens)
+        correct, entropy, tokens = masked_token_metrics(shift_logits, shift_labels)
+        metrics.fraction("mean_token_accuracy", correct, tokens)
+        metrics.fraction("entropy", entropy, tokens)
     elif labels is not None and getattr(outputs, "token_accuracy", None) is not None:
         targets = labels[:, 1:] if cp_shard is None else cp_local_targets(labels, *cp_shard)
         tokens = (targets != LABEL_IGNORE_INDEX).sum()
@@ -112,6 +111,21 @@ def _record_loss_metrics(
         metrics.fraction(MTP_ACCEPTANCE_GREEDY, acceptance.greedy_sum, acceptance.positions)
         metrics.fraction(MTP_TOP1, acceptance.top1_sum, acceptance.positions)
         metrics.sum(MTP_SCORED_POSITIONS, acceptance.positions)
+
+
+def _warm_loss_metric_kernels(model, args) -> None:
+    """Pre-compile the token-metrics Triton kernel on CUDA before training so no rank stalls a later collective."""
+    if not isinstance(model, torch.nn.Module):
+        return
+    param = next((p for p in model.parameters() if p.is_floating_point()), None)
+    if param is None or param.device.type != "cuda":
+        return
+    dtypes = [torch.float32, param.dtype]
+    if getattr(args, "bf16", False):
+        dtypes.append(torch.bfloat16)
+    if getattr(args, "fp16", False):
+        dtypes.append(torch.float16)
+    warm_token_metrics_kernels(param.device, dtypes)
 
 
 class DistributedSFTTrainer(DistributedTrainerMixin, SFTTrainer):
@@ -146,6 +160,7 @@ class DistributedSFTTrainer(DistributedTrainerMixin, SFTTrainer):
             # The CP loss is its own mean: HF's num_items_in_batch scaling would inflate it cp_size x.
             self.model_accepts_loss_kwargs = False
         self._configure_distributed_modes()
+        _warm_loss_metric_kernels(self.model, self.args)
 
         self._loss_metrics = {"train": WorldMetrics(), "eval": WorldMetrics()}
 
