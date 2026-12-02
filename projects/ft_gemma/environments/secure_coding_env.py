@@ -25,6 +25,35 @@ DEFAULT_ENV_SYSTEM_PROMPT = (
     "Python module. Only code submitted via `submit_solution` is graded."
 )
 
+_SINGLE_TURN_CODE_SUFFIX = "Return ONLY the complete Python source code inside a single `<CODE>...</CODE>` block:"
+_TOOL_WORKFLOW_SUFFIX = (
+    "Workflow: call `run_surface_tests(code=...)` to verify your candidate Python 3.12 module against the surface "
+    "tests, then call `submit_solution(code=...)` with your final complete module."
+)
+
+
+def normalize_env_prompt(prompt: str | list[dict[str, str]]) -> str | list[dict[str, str]]:
+    """Strip duplicate system turns and replace single-turn `<CODE>` output hints with native tool-use instructions."""
+
+    def _rewrite_user(text: str) -> str:
+        idx = text.find(_SINGLE_TURN_CODE_SUFFIX)
+        if idx != -1:
+            return text[:idx].rstrip() + "\n\n" + _TOOL_WORKFLOW_SUFFIX
+        return text
+
+    if isinstance(prompt, str):
+        return _rewrite_user(prompt)
+    cleaned: list[dict[str, str]] = []
+    for msg in prompt:
+        role = str(msg.get("role", ""))
+        if role == "system":
+            continue
+        content = str(msg.get("content", ""))
+        if role == "user":
+            content = _rewrite_user(content)
+        cleaned.append({"role": role, "content": content})
+    return cleaned
+
 
 @dataclass(frozen=True)
 class GradingOutcome:
@@ -266,7 +295,7 @@ def _build_halo_environment_class():
         def _reset_single(
             self, prompt: str | list[dict[str, str]], context: dict[str, Any] | None = None
         ) -> Trajectory:
-            traj = super()._reset_single(prompt, context)
+            traj = super()._reset_single(normalize_env_prompt(prompt), context)
             ctx = context or {}
             category = str(ctx.get("category") or "unknown")
             traj.info[EPISODE_SLICES_KEY] = {"category": category}
