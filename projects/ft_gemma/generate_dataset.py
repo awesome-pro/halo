@@ -28,7 +28,7 @@ PROVIDER_ENDPOINTS: dict[str, dict[str, Any]] = {
     "baseten": {
         "url": "https://inference.baseten.co/v1/chat/completions",
         "api_key_env": "BASETEN_API_KEY",
-        "default_model": "deepseek-ai/DeepSeek-V3-0324",
+        "default_model": "deepseek-ai/DeepSeek-V4.1-Flash",
         "input_usd_per_1m": 0.55,
         "output_usd_per_1m": 1.65,
     },
