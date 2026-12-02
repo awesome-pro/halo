@@ -44,7 +44,7 @@ PROVIDER_ENDPOINTS: dict[str, dict[str, Any]] = {
     "hf": {
         "url": "https://router.huggingface.co/v1/chat/completions",
         "api_key_env": "HF_TOKEN",
-        "default_model": "Qwen/Qwen3-235B-A22B-Instruct-2507",
+        "default_model": "Qwen/Qwen3-Coder-480B-A35B-Instruct",
         "input_usd_per_1m": 0.20,
         "output_usd_per_1m": 0.60,
     },
@@ -656,16 +656,15 @@ def run_generation(
         )
 
     pending: list[tuple[TrainingBlueprint, int, str, str, list[dict[str, Any]], tuple[str, ...]]] = []
-    call_counter = 0
     for variant_idx in range(1, variants_per_blueprint + 1):
-        for bp in TRAINING_BLUEPRINTS:
+        for bp_idx, bp in enumerate(TRAINING_BLUEPRINTS):
             task_id = f"{bp.scenario}_v{variant_idx:03d}"
             if task_id in seen_ids:
                 continue
             docs = grounding.get(bp.domain_topic, [])
             source_urls = tuple(str(d.get("url", "")) for d in docs[:3] if d.get("url"))
-            provider = active_generators[call_counter % len(active_generators)]
-            call_counter += 1
+            # Rotate by (bp_idx + variant_idx) so every blueprint receives balanced multi-provider synthesis.
+            provider = active_generators[(bp_idx + variant_idx) % len(active_generators)]
             pending.append((bp, variant_idx, task_id, provider, docs, source_urls))
             if max_tasks is not None and len(pending) >= max_tasks:
                 break
