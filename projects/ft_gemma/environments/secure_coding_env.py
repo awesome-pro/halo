@@ -191,7 +191,7 @@ def _build_halo_environment_class():
         SOLVE_RATE_KEY,
     )
     from halo.environments.episodes.episode_scoring import EpisodeGrade  # noqa: PLC0415
-    from halo.environments.episodes.messages import Trajectory  # noqa: PLC0415
+    from halo.environments.episodes.messages import StepOutcome, Trajectory  # noqa: PLC0415
     from halo.environments.protocols.native_tool_use import NativeToolUseEnvironment  # noqa: PLC0415
     from halo.environments.sandbox.factory import build_sandbox, warn_if_unisolated  # noqa: PLC0415
     from halo.environments.tools.definitions import (  # noqa: PLC0415
@@ -339,13 +339,26 @@ def _build_halo_environment_class():
             if outcome.objective >= 1.0:
                 traj.info[COMPLETED_KEY] = True
                 return (
-                    f"Submission ACCEPTED ({outcome.surface.passed_count}/{outcome.surface.total_count} surface tests). "
-                    "You may now write a brief final confirmation."
+                    f"Submission ACCEPTED ({outcome.surface.passed_count}/{outcome.surface.total_count} surface tests)."
                 )
             return (
                 f"Submission FAILED surface tests ({outcome.surface.passed_count}/{outcome.surface.total_count}): "
                 f"{outcome.surface.error or 'assertion_failed'}."
             )
+
+        def _step_single(
+            self, trajectory: Trajectory, action: str, context: dict[str, Any] | None = None
+        ) -> StepOutcome:
+            step = super()._step_single(trajectory, action, context)
+            if not step.done and trajectory.info.get(COMPLETED_KEY):
+                return StepOutcome(
+                    trajectory=trajectory,
+                    reward=step.reward,
+                    done=True,
+                    truncated=False,
+                    info=step.info,
+                )
+            return step
 
         def _final_answer(self, trajectory: Trajectory) -> str | None:
             submitted = trajectory.info.get("submitted_code")
