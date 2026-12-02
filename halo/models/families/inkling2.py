@@ -1,6 +1,7 @@
 """Inkling 2's patched forwards, on its classes and on Inkling-2-Mini's copies of them: the router and Mini's message
 gates at the run dtype, the compact relative logits ``inkling2_relative_flex`` reads, short convolutions whose taps
-stop at the start of each packed document, and the block and message attention residuals as plain matmuls."""
+stop at the start of each packed document, fused Triton attention residuals, L2 clips, output gating, message gates,
+and ``F.rms_norm`` for the RMSNorm layers."""
 
 from __future__ import annotations
 
@@ -13,9 +14,18 @@ import torch.nn.functional as F
 import transformers.models.inkling2.modeling_inkling2 as inkling2_modeling
 import transformers.models.inkling2_loop.modeling_inkling2_loop as inkling2_loop_modeling
 
+from halo.kernels.attention_residual import attention_residual, warm_attention_residual_kernels
+from halo.kernels.inkling2_norms import (
+    dual_rms_norm_cat,
+    l2_clip,
+    message_gate_blend,
+    sigmoid_gate_mul,
+    warm_inkling2_norm_kernels,
+)
 from halo.models.attention.inkling2_relative_flex import INKLING2_RELATIVE_FLEX
 from halo.models.gradient_checkpointing import patch_layer_forward
 from halo.models.introspection.param_roles import FP32_INTERLAYER_RESIDUAL_ATTR
+from halo.models.kernel_warmups import register_kernel_warmup
 from halo.models.segment_markers import positions_restart
 from halo.models.upstream.upstream_guard import takes_legacy_cache_names, verify_upstream_parameters
 
@@ -45,49 +55,74 @@ def _router_forward(self, hidden_states: torch.Tensor) -> tuple[torch.Tensor, to
     return logits, weights * self.routed_scaling_factor, indices
 
 
+def _rms_norm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+    """Weighted RMSNorm through torch's fused kernel in Gemma casting mode (weight multiplied in fp32 before the cast
+    back). Inputs arriving in fp32 from the attention residual multiply a tiny cast weight with no activation copy."""
+    shape = (hidden_states.shape[-1],)
+    weight = self.weight
+    if weight.dtype != hidden_states.dtype:
+        if hidden_states.dtype == torch.float32:
+            return F.rms_norm(hidden_states, shape, weight.float(), self.variance_epsilon)
+        return F.rms_norm(hidden_states.float(), shape, weight.float(), self.variance_epsilon).to(hidden_states.dtype)
+    return F.rms_norm(hidden_states, shape, weight, self.variance_epsilon)
+
+
+def _unweighted_rms_norm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+    return F.rms_norm(hidden_states, (hidden_states.shape[-1],), None, self.eps)
+
+
+def _l2_clip_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+    return l2_clip(hidden_states, self.threshold)
+
+
+def _scaled_l2_clip_forward(
+    self, hidden_states: torch.Tensor, position_ids: torch.Tensor | None = None
+) -> torch.Tensor:
+    return l2_clip(hidden_states, self.threshold, self.scale)
+
+
+def _log_scaled_l2_clip_forward(self, hidden_states: torch.Tensor, position_ids: torch.Tensor) -> torch.Tensor:
+    return l2_clip(
+        hidden_states,
+        self.l2_clip.threshold,
+        self.scale,
+        position_ids,
+        log_scaling_alpha=self.log_scale.log_scaling_alpha,
+        log_scaling_n_floor=self.log_scale.log_scaling_n_floor,
+    )
+
+
+def _gated_output_projection_forward(self, attn_output: torch.Tensor, hidden_states: torch.Tensor) -> torch.Tensor:
+    return self.linear(sigmoid_gate_mul(attn_output, self.gate_proj(hidden_states)))
+
+
 def _block_attention_residual_forward(self, block_states, partial_block_states):
-    """Each position's queries attend over its block states, as two matmuls and a softmax over the blocks. Under SDPA the
-    memory-efficient kernel's backward holds a gradient tile of a whole query block per position, three times this peak
-    at Inkling-2-Small's width; upstream's attention interface runs the eager attention for this family, the same two
-    matmuls."""
-    stacked_states = torch.cat([block_states, partial_block_states.unsqueeze(-2)], dim=-2).float()
-    stacked_states = self.norm(stacked_states)
-    hidden_size = stacked_states.shape[-1]
-    queries = self.query.float().view(-1, hidden_size)
-    # [..., blocks, queries], normalized over the blocks
-    weights = (stacked_states @ queries.T * hidden_size**-0.5).softmax(dim=-2)
-    return (weights.transpose(-1, -2) @ stacked_states).unbind(-2)
-
-
-def _gate_projection(linear: nn.Module, inputs: torch.Tensor) -> torch.Tensor:
-    """``linear`` through its own call, which FSDP2's unshard hooks and a PEFT adapter wrap, on input at its weight's
-    dtype: fp32 where the run keeps the pin (fp32 masters), the run dtype where it casts it, which upstream's fp32
-    input would not meet."""
-    return linear(inputs.to(linear.weight.dtype)).float()
+    """Each position's queries attend over its unweighted-RMS-normalized block states plus partial block in one fused
+    Triton pass (or fp32 eager reference off CUDA), with no ``torch.cat`` or ``[N, K, H]`` fp32 staging."""
+    eps = getattr(self.norm, "eps", 1e-6)
+    return attention_residual(block_states, partial_block_states, self.query, eps=eps).unbind(-2)
 
 
 def _message_gate_forward(self, hidden_states: torch.Tensor, message: torch.Tensor) -> torch.Tensor:
-    """Inkling-2-Mini's ``(1 - forget) * hidden + gain * message``. Upstream runs the two gate projections on fp32
-    inputs against the weights it pins to fp32, which the run dtype casts."""
-    hidden_states, message = hidden_states.float(), message.float()
-    gate_hidden_states = torch.cat([self.norm(hidden_states), self.norm(message)], dim=-1)
-    gate_hidden_states = self.down_proj(gate_hidden_states.to(self.down_proj.weight.dtype)).float()
-    forget_gate = torch.tanh(_gate_projection(self.forget_gate_proj, gate_hidden_states))
-    message_gate = torch.tanh(_gate_projection(self.message_gate_proj, gate_hidden_states))
-    return (1 - forget_gate) * hidden_states + message_gate * message
+    """Inkling-2-Mini's ``(1 - forget) * hidden + gain * message``. Keeps the three linear projections through their
+    own calls (for FSDP2 unshard hooks and PEFT adapters) while fusing the dual RMSNorm+concat and tanh blend."""
+    eps = getattr(self.norm, "eps", 1e-6)
+    gate_in = dual_rms_norm_cat(hidden_states, message, eps, self.down_proj.weight.dtype)
+    gate_hidden = self.down_proj(gate_in)
+    fg_dtype = self.forget_gate_proj.weight.dtype
+    mg_dtype = self.message_gate_proj.weight.dtype
+    fg_in = gate_hidden if gate_hidden.dtype == fg_dtype else gate_hidden.to(fg_dtype)
+    mg_in = (
+        fg_in if mg_dtype == fg_dtype else (gate_hidden if gate_hidden.dtype == mg_dtype else gate_hidden.to(mg_dtype))
+    )
+    return message_gate_blend(hidden_states, message, self.forget_gate_proj(fg_in), self.message_gate_proj(mg_in))
 
 
 def _message_attention_residual_forward(self, block_states, partial_block_states, loop_layer_idx):
     """Inkling-2-Mini's messages: a looped layer's four queries (query, key, value, MLP) attend over the previous
-    pass's block states, as :func:`_block_attention_residual_forward`. Upstream hands them to the attention interface,
-    which under ``inkling2_relative_flex`` would run the toolkit kernel on a call that has no heads."""
-    stacked_states = torch.cat([block_states, partial_block_states.unsqueeze(-2)], dim=-2).float()
-    stacked_states = self.norm(stacked_states)
-    hidden_size = stacked_states.shape[-1]
-    queries = self.query[loop_layer_idx].float()
-    # [..., blocks, 4], normalized over the blocks -> [..., 4, hidden]
-    weights = (stacked_states @ queries.T * hidden_size**-0.5).softmax(dim=-2)
-    return weights.transpose(-1, -2) @ stacked_states
+    pass's block states via :func:`attention_residual`."""
+    eps = getattr(self.norm, "eps", 1e-6)
+    return attention_residual(block_states, partial_block_states, self.query[loop_layer_idx], eps=eps)
 
 
 def _relative_distance_forward(upstream):
@@ -310,9 +345,31 @@ def _patch_module(modeling, prefix: str, decoder_layers: tuple[str, ...]) -> Non
         ("self", "block_states", "partial_block_states"),
         "_block_attention_residual_forward",
     )
+    verify_upstream_parameters(cls("RMSNorm").forward, ("self", "hidden_states"), "_rms_norm_forward")
+    verify_upstream_parameters(
+        cls("UnweightedRMSNorm").forward, ("self", "hidden_states"), "_unweighted_rms_norm_forward"
+    )
+    verify_upstream_parameters(cls("L2Clip").forward, ("self", "hidden_states"), "_l2_clip_forward")
+    verify_upstream_parameters(
+        cls("ScaledL2Clip").forward, ("self", "hidden_states", "position_ids"), "_scaled_l2_clip_forward"
+    )
+    verify_upstream_parameters(
+        cls("LogScaledL2Clip").forward, ("self", "hidden_states", "position_ids"), "_log_scaled_l2_clip_forward"
+    )
+    verify_upstream_parameters(
+        cls("GatedOutputProjection").forward,
+        ("self", "attn_output", "hidden_states"),
+        "_gated_output_projection_forward",
+    )
     patch_layer_forward(router, _router_forward)
     modeling.get_relative_distance = _relative_distance_forward(upstream["relative_distance"])
     patch_layer_forward(cls("BlockAttentionResidual"), _block_attention_residual_forward)
+    patch_layer_forward(cls("RMSNorm"), _rms_norm_forward)
+    patch_layer_forward(cls("UnweightedRMSNorm"), _unweighted_rms_norm_forward)
+    patch_layer_forward(cls("L2Clip"), _l2_clip_forward)
+    patch_layer_forward(cls("ScaledL2Clip"), _scaled_l2_clip_forward)
+    patch_layer_forward(cls("LogScaledL2Clip"), _log_scaled_l2_clip_forward)
+    patch_layer_forward(cls("GatedOutputProjection"), _gated_output_projection_forward)
     patch_layer_forward(
         cls("RelativePositionBias"), _relative_position_bias_forward(upstream["relative_position_bias"])
     )
@@ -323,6 +380,109 @@ def _patch_module(modeling, prefix: str, decoder_layers: tuple[str, ...]) -> Non
     for name in decoder_layers:
         layer = cls(name)
         patch_layer_forward(layer, _decoder_layer_forward(layer.forward))
+
+
+_BLOCK_RESIDUAL_CLASSES = (
+    inkling2_modeling.Inkling2BlockAttentionResidual,
+    inkling2_loop_modeling.Inkling2LoopBlockAttentionResidual,
+)
+_KV_PROJ_CLASSES = (
+    inkling2_modeling.Inkling2KeyValueProjection,
+    inkling2_loop_modeling.Inkling2LoopKeyValueProjection,
+)
+_L2_CLIP_CLASSES = (inkling2_modeling.Inkling2L2Clip, inkling2_loop_modeling.Inkling2LoopL2Clip)
+_SCALED_L2_CLIP_CLASSES = (inkling2_modeling.Inkling2ScaledL2Clip, inkling2_loop_modeling.Inkling2LoopScaledL2Clip)
+_LOG_SCALED_L2_CLIP_CLASSES = (
+    inkling2_modeling.Inkling2LogScaledL2Clip,
+    inkling2_loop_modeling.Inkling2LoopLogScaledL2Clip,
+)
+_GATED_O_PROJ_CLASSES = (
+    inkling2_modeling.Inkling2GatedOutputProjection,
+    inkling2_loop_modeling.Inkling2LoopGatedOutputProjection,
+)
+
+
+def warm_inkling2_kernels(model: nn.Module) -> None:
+    """Compile the Triton attention-residual, L2-clip, output-gate and message-gate binaries the Inkling 2 / Mini
+    modules of ``model`` run on CUDA, so no step compiles mid-run. Rank-local; no-op off CUDA or on other families."""
+    if not torch.cuda.is_available():
+        return
+    devices: dict[torch.device, dict] = {}
+
+    def bucket(device: torch.device) -> dict:
+        return devices.setdefault(
+            device,
+            {
+                "run_dtypes": set(),
+                "ar_queries": set(),
+                "l2": set(),
+                "gate": set(),
+                "msg": set(),
+            },
+        )
+
+    for module in model.modules():
+        if isinstance(module, _GATED_O_PROJ_CLASSES):
+            dev = module.linear.weight.device
+            if dev.type == "cuda":
+                b = bucket(dev)
+                run_dt = module.linear.weight.dtype
+                b["run_dtypes"].add(run_dt)
+                b["gate"].add((run_dt, module.gate_proj.weight.dtype))
+        elif isinstance(module, _BLOCK_RESIDUAL_CLASSES):
+            dev = module.query.device
+            if dev.type == "cuda":
+                num_q = 1 if module.query.ndim == 1 else module.query.shape[0]
+                bucket(dev)["ar_queries"].add((module.query.dtype, num_q))
+        elif isinstance(module, inkling2_loop_modeling.Inkling2LoopMessageAttentionResidual):
+            dev = module.query.device
+            if dev.type == "cuda":
+                bucket(dev)["ar_queries"].add((module.query.dtype, module.query.shape[1]))
+        elif isinstance(module, _KV_PROJ_CLASSES) and isinstance(module.norm, _L2_CLIP_CLASSES):
+            dev = module.linear.weight.device
+            if dev.type == "cuda":
+                b = bucket(dev)
+                b["run_dtypes"].add(module.linear.weight.dtype)
+                b["l2"].add((module.linear.weight.dtype, None, module.head_dim, False))
+        elif isinstance(module, _SCALED_L2_CLIP_CLASSES):
+            dev = module.scale.device
+            if dev.type == "cuda":
+                bucket(dev)["l2"].add((module.scale.dtype, module.scale.dtype, module.scale.shape[1], False))
+        elif isinstance(module, _LOG_SCALED_L2_CLIP_CLASSES):
+            dev = module.scale.device
+            if dev.type == "cuda":
+                bucket(dev)["l2"].add((module.scale.dtype, module.scale.dtype, module.scale.shape[1], True))
+        elif isinstance(module, inkling2_loop_modeling.Inkling2LoopMessageGate):
+            dev = module.down_proj.weight.device
+            if dev.type == "cuda":
+                b = bucket(dev)
+                down_dt = module.down_proj.weight.dtype
+                b["run_dtypes"].add(down_dt)
+                b["msg"].add((down_dt, module.forget_gate_proj.weight.dtype, module.message_gate_proj.weight.dtype))
+                # FSDP2 mixed precision casts fp32-pinned gate projections to the run dtype on forward.
+                b["msg"].add((down_dt, down_dt, down_dt))
+
+    for device, info in sorted(devices.items(), key=lambda item: str(item[0])):
+        run_dtypes = info["run_dtypes"] or {q_dt for q_dt, _ in info["ar_queries"]}
+        ar_specs: set[tuple[torch.dtype, torch.dtype, torch.dtype, int]] = set()
+        for q_dtype, num_q in info["ar_queries"]:
+            for run_dt in run_dtypes:
+                # Attention inputs hand bf16/run_dt partial states; MLP inputs hand fp32 partial states.
+                for partial_dt in (run_dt, torch.float32):
+                    ar_specs.add((run_dt, partial_dt, q_dtype, num_q))
+                    ar_specs.add((run_dt, partial_dt, run_dt, num_q))
+        l2_specs = set(info["l2"])
+        for _x_dt, scale_dt, head_dim, has_log in list(info["l2"]):
+            if scale_dt is not None:
+                for run_dt in run_dtypes:
+                    l2_specs.add((run_dt, scale_dt, head_dim, has_log))
+                    l2_specs.add((run_dt, run_dt, head_dim, has_log))
+        if ar_specs:
+            warm_attention_residual_kernels(device, ar_specs)
+        if l2_specs or info["gate"] or info["msg"]:
+            warm_inkling2_norm_kernels(
+                device, l2_specs=l2_specs, gate_specs=info["gate"], message_gate_specs=info["msg"]
+            )
 
 
 def apply_inkling2_patches() -> None:
@@ -345,6 +505,7 @@ def apply_inkling2_patches() -> None:
     if message_residual.forward is not _message_attention_residual_forward:
         patch_layer_forward(message_residual, _message_attention_residual_forward)
         patch_layer_forward(message_gate, _message_gate_forward)
+    register_kernel_warmup(warm_inkling2_kernels)
     # A later pass hands each looped layer its messages as an fp32 positional input, which one process keeps fp32. The
     # FSDP2 wrap's forward-input cast would round them to the run dtype at every looped layer, so it is left off.
     for name in ("SlidingLoopDecoderLayer", "FullLoopDecoderLayer"):

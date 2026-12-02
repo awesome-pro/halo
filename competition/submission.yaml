@@ -31,10 +31,10 @@ track: "opt-inkling"
 partner_tracks: []
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Fused softcapped SwiGLU Triton kernel and fused masked SFT token-metrics kernel"
+title: "Fused Triton kernels for Inkling 2 SwiGLU, attention residuals, norms/clips/gates, and SFT token metrics"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Extends halo/kernels/fused_glu.py with a packed row-strided Triton kernel pair (GluCombine.softcapped_silu) for Inkling 2's softcapped SwiGLU (softcap(gate) * sigmoid(gate) * softcap(up)) wired into EPInkling2MoELayer / EPInkling2LoopMoELayer, eliminating intermediate fp32 expert-GLU tensors and chunk/cat copies; and adds a single-pass masked token-accuracy and shift-invariant online-softmax Shannon entropy Triton kernel (halo/kernels/token_metrics.py) in DistributedSFTTrainer._record_loss_metrics that skips -100 rows and reads non-contiguous [B, S-1, V] logits without copying."
+description: "Fuses Inkling 2 / Inkling-2-Mini's hot sublayers into Triton kernels with load-time warm-up: packed softcapped SwiGLU (halo/kernels/fused_glu.py), single-pass masked SFT accuracy and online-softmax entropy (halo/kernels/token_metrics.py), zero-cat Block/MessageAttentionResidual skipping frozen query grads (halo/kernels/attention_residual.py), unified L2Clip/ScaledL2Clip/LogScaledL2Clip, sigmoid output gating, MessageGate dual RMSNorm+concat and tanh blend (halo/kernels/inkling2_norms.py), and F.rms_norm for Inkling2*RMSNorm/UnweightedRMSNorm."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -159,7 +159,7 @@ artifacts: []       # paths with logs, traces or profiles
 agents:
   - {name: "Antigravity", model: "Antigravity"}          # coding agents used: - {name: "Claude Code", model: "..."}
 notes: "GPU benchmark measurements pending on target hardware; result fields intentionally left unset until measured via compare.py run."           # free form: anything else the judges should know
-limitations: "Softcapped SwiGLU kernel applies to CUDA runs with HALO_FUSED_GLU enabled; token_metrics kernel applies to CUDA fp16/bf16/fp32 SFT runs that materialize logits (skipped on Liger skip_logits paths)."     # free form: where it does not help, what it costs, what you did not test
+limitations: "Triton kernels run on CUDA for fp16/bf16/fp32 (L2Clip falls back to eager for head_dim > 256; softcapped SwiGLU respects HALO_FUSED_GLU; token_metrics runs when logits are materialized); CPU and fp64 fall back to exact eager references."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
