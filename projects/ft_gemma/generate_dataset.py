@@ -30,7 +30,7 @@ PROVIDER_ENDPOINTS: dict[str, dict[str, Any]] = {
     "baseten": {
         "url": "https://inference.baseten.co/v1/chat/completions",
         "api_key_env": "BASETEN_API_KEY",
-        "default_model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "default_model": "zai-org/GLM-5.4",
         "input_usd_per_1m": 0.55,
         "output_usd_per_1m": 1.65,
     },
@@ -51,9 +51,9 @@ PROVIDER_ENDPOINTS: dict[str, dict[str, Any]] = {
     "openrouter": {
         "url": "https://openrouter.ai/api/v1/chat/completions",
         "api_key_env": "OPENROUTER_API_KEY",
-        "default_model": "anthropic/claude-sonnet-4",
-        "input_usd_per_1m": 3.00,
-        "output_usd_per_1m": 15.00,
+        "default_model": "anthropic/claude-sonnet-5.5",
+        "input_usd_per_1m": 2.00,
+        "output_usd_per_1m": 10.00,
     },
 }
 
@@ -242,7 +242,7 @@ def _post_chat(
     system_prompt: str,
     user_prompt: str,
     temperature: float = 0.7,
-    max_tokens: int = 12288,
+    max_tokens: int = 16384,
     timeout: float = 150.0,
     use_json_mode: bool = False,
 ) -> tuple[str, dict[str, int]]:
