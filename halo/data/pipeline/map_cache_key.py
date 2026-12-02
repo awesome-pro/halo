@@ -13,6 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 from datasets import Dataset, DatasetDict
+from tokenizers import Tokenizer as RustTokenizer
 from transformers import ProcessorMixin
 
 from halo.log import warn_once
@@ -78,6 +79,23 @@ def _template_sig(chat_template: Any) -> str | None:
     return None
 
 
+def _rust_backend_canonical_str(backend: RustTokenizer) -> str:
+    """Serialize a Rust ``Tokenizer`` without per-call padding/truncation state, skipping a Python JSON round-trip."""
+    orig_padding = backend.padding
+    orig_truncation = backend.truncation
+    if orig_padding is not None:
+        backend.no_padding()
+    if orig_truncation is not None:
+        backend.no_truncation()
+    try:
+        return backend.to_str()
+    finally:
+        if orig_padding is not None:
+            backend.enable_padding(**orig_padding)
+        if orig_truncation is not None:
+            backend.enable_truncation(**orig_truncation)
+
+
 def _tokenizer_content_sig(val: Any) -> str | None:
     """Content hash of what a tokenizer does to text: its fast backend's state minus the per-call keys, else its
     vocab. ``None`` when neither is readable, warned once per type when reading raised: the ``name_or_path``
@@ -85,6 +103,8 @@ def _tokenizer_content_sig(val: Any) -> str | None:
     try:
         backend = getattr(val, "backend_tokenizer", None)
         if backend is not None:
+            if isinstance(backend, RustTokenizer):
+                return hashlib.md5(_rust_backend_canonical_str(backend).encode()).hexdigest()[:16]
             state = json.loads(backend.to_str())
             for key in _MUTABLE_BACKEND_STATE_KEYS:
                 state.pop(key, None)

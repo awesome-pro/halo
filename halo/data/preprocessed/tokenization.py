@@ -21,7 +21,14 @@ from halo.data.completion_spans import (
     resolve_span_bounds,
 )
 from halo.data.conversation import TEMPLATE_COLUMN_KNOBS, reject_unsupported_media_parts, resolve_json_value
-from halo.data.pipeline.coordinated_map import coordinated_filter, coordinated_map, resolve_map_num_proc
+from halo.data.pipeline.coordinated_map import (
+    coordinated_dataset_operation,
+    coordinated_filter,
+    coordinated_map,
+    resolve_map_num_proc,
+)
+from halo.data.pipeline.fast_text_encoding import encode_text_dataset_to_cache
+from halo.data.pipeline.map_cache_key import map_cache_file_name
 from halo.data.pipeline.rejected_rows import is_valid_example, report_rejected_rows
 from halo.data.pipeline.text_rows import build_chat_row_processor, build_text_row_processor, text_render_kwargs
 from halo.data.pipeline.vlm_rows import build_vlm_history
@@ -103,6 +110,26 @@ def resolve_label_eos_token_ids(config: PreprocessingConfig, tokenizer: PreTrain
     return resolve_eos_token_ids(tokenizer, hf_config, generation_config)
 
 
+def _reject_empty_split(
+    original_len: int,
+    filtered_len: int,
+    config: PreprocessingConfig,
+    split_name: str,
+    *,
+    stage: str,
+    cause: str,
+    context: str,
+) -> None:
+    """Refuse a split that lost every row and report the rejection count."""
+    if original_len > 0 and filtered_len == 0:
+        raise ValueError(
+            f"Every example in the '{split_name}' split was dropped during {stage} "
+            f"({original_len} → 0). The usual cause is {cause}, not max_length={config.max_length}. "
+            f"Inspect one raw example against the config."
+        )
+    report_rejected_rows(original_len, filtered_len, context)
+
+
 def _drop_rejected_rows(
     tokenized: Dataset,
     config: PreprocessingConfig,
@@ -120,16 +147,52 @@ def _drop_rejected_rows(
         desc=f"filtering {split_name}",
         num_proc=resolve_map_num_proc(config.num_proc),
     )
-    filtered_len = len(tokenized)
+    _reject_empty_split(original_len, len(tokenized), config, split_name, stage=stage, cause=cause, context=context)
+    return tokenized
 
-    if original_len > 0 and filtered_len == 0:
-        raise ValueError(
-            f"Every example in the '{split_name}' split was dropped during {stage} "
-            f"({original_len} → 0). The usual cause is {cause}, not max_length={config.max_length}. "
-            f"Inspect one raw example against the config."
-        )
 
-    report_rejected_rows(original_len, filtered_len, context)
+def _tokenize_text_dataset(
+    dataset: Dataset,
+    tokenizer: PreTrainedTokenizer,
+    config: PreprocessingConfig,
+    split_name: str,
+) -> Dataset:
+    """Batched raw-text tokenization directly to int32 Arrow with inline empty-row rejection."""
+    original_len = len(dataset)
+    encode_kwargs = {
+        "max_length": config.max_length,
+        "text_field": config.text_field,
+        "append_eos": config.append_eos,
+        "truncate": not config.pack_sequences,
+        "include_attention_mask": not config.pack_sequences,
+    }
+    desc = f"tokenizing {split_name}"
+    cache_file_name = map_cache_file_name(
+        "map",
+        encode_text_dataset_to_cache,
+        dataset,
+        desc,
+        {"fn_kwargs": {"tokenizer": tokenizer, **encode_kwargs}},
+    )
+    tokenized = coordinated_dataset_operation(
+        functools.partial(encode_text_dataset_to_cache, dataset, tokenizer, **encode_kwargs),
+        dataset=dataset,
+        operation_name=f"map operation ({desc})",
+        num_proc=resolve_map_num_proc(config.num_proc),
+        cache_file_name=cache_file_name,
+    )
+    _reject_empty_split(
+        original_len,
+        len(tokenized),
+        config,
+        split_name,
+        stage="tokenization",
+        cause=(
+            "a wrong field name (check conversation_field / text_field) or an "
+            "assistant_message_template that does not match the rendered assistant turn"
+        ),
+        context=f"tokenization of '{split_name}' (rows over max_length={config.max_length})",
+    )
     return tokenized
 
 
@@ -231,6 +294,8 @@ def tokenize_dataset(
         eos_token_ids = resolve_label_eos_token_ids(config, tokenizer)
 
     logger.info(f"Tokenizing {split_name} split ({len(dataset)} examples)...")
+    if config.mode == "text":
+        return _tokenize_text_dataset(dataset, tokenizer, config, split_name)
     tokenized = coordinated_map(
         dataset,
         _row_processor(config, tokenizer, eos_token_ids),

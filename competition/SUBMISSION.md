@@ -5,38 +5,37 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## Track
 
-- Track: <!-- for example opt-gemma or ft-gpt-oss -->
-- Model: <!-- its Hub ID, for example openai/gpt-oss-20b: the same value as extra.model in submission.yaml -->
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
+- Track: opt-mistral
+- Model: mistralai/Mistral-Small-4-119B-2603
+- Category (optimization tracks): data-processing
+- Reference row (optimization tracks): mistral-small-4-data-processing-cpu16
+- Best-use tracks: none
 - Team lead: @awesome-pro
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Branch of the public fork that holds the final code: opt-mistral
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+Replaced single-row raw-text tokenization and its follow-up `coordinated_filter` pass with a batched raw-text encoder in `halo/data/pipeline/fast_text_encoding.py` wired into `halo/data/preprocessed/tokenization.py`. It writes `int32` Arrow IPC streams directly, drops empty/invalid rows inline, skips allocating `attention_mask` when packing sequences, and uses Linux CoW fork work-stealing over a verified ASCII-regex + non-ASCII-island byte cache (falling back automatically to batched Rust `encode_batch_fast` or single-string `__call__`). Replaced TRL's Python-list BFD packer in `halo/data/pipeline/coordinated_map.py` with a vectorized Arrow/NumPy bitmask BFD packer (`halo/data/pipeline/sequence_packing.py`) that runs in-process on typical dataset sizes to avoid pool startup overhead. Also eliminated the redundant Python JSON round-trip in `halo/data/pipeline/map_cache_key.py` for Rust tokenizers and loaded modest local parquet files straight into Arrow in `halo/data/sources/loading.py`. All changes preserve bit-identical SHA-256 outputs (`input_ids` and `seq_lengths`).
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+Pending official measurement on target hardware via `python scripts/benchmarks/reference/compare.py run mistral-small-4-data-processing-cpu16` (and `mistral-small-4-tokenization-cpu16`).
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+python scripts/benchmarks/reference/compare.py measure mistral-small-4-data-processing-cpu16
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+Requires 16 usable CPU cores (1 GPU node; runs on CPU, no GPU compute required). Runtime pending measurement on target hardware.
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+Nothing.
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+The verified ASCII + non-ASCII island regex cache activates for ByteLevel BPE fast tokenizers without normalizers beyond NFC; other fast tokenizers (such as Gemma 4) automatically fall back to batched Rust `encode_batch_fast` to `int32` Arrow, and slow or custom tokenizers fall back to single-string `__call__`. Chat and VLM tokenization paths are unchanged. Linux CoW fork pooling activates only when CUDA is uninitialized.
 
 ## Acknowledgment
 

@@ -19,7 +19,7 @@ import pyarrow.compute as pc
 from datasets import Dataset, DatasetDict, load_from_disk
 from datasets import fingerprint as hf_fingerprint
 from multiprocess.reduction import ForkingPickler
-from trl.data_utils import _pack_bfd, _pack_wrapped
+from trl.data_utils import _pack_wrapped
 
 from halo.data.pipeline.map_cache_key import (
     map_cache_file_name,
@@ -28,6 +28,7 @@ from halo.data.pipeline.map_cache_key import (
     transform_cache_name,
 )
 from halo.data.pipeline.rejected_rows import dataset_total_size, is_valid_example, report_rejected_rows
+from halo.data.pipeline.sequence_packing import pack_bfd_table
 from halo.data.sources.dataset_cache import publish_cached_download
 from halo.env import env_int
 from halo.hardware import available_cpu_count
@@ -43,6 +44,10 @@ _scratch_cache_dir: str | None = None
 
 # The rows TRL's ``pack_dataset`` packs as one unit: its batched map leaves ``batch_size`` at the datasets default.
 _PACK_BATCH_ROWS = inspect.signature(Dataset.map).parameters["batch_size"].default
+# Below this batch count (~256k docs), vectorized in-process packing beats multi-worker pool startup and pickling.
+_IN_PROCESS_PACK_MAX_BATCHES = 256
+# Packing batches grouped per map call to cut per-batch map dispatch overhead while keeping memory bounded.
+_PACK_BATCHES_PER_CALL = 16
 
 
 def _pack_wrapped_with_document_lengths(examples: pa.Table, seq_length: int) -> pa.Table:
@@ -62,8 +67,8 @@ def _pack_wrapped_with_document_lengths(examples: pa.Table, seq_length: int) -> 
 
 
 _TRL_PACKERS = {
-    "bfd": functools.partial(_pack_bfd, on_seq_length_overflow="truncate"),
-    "bfd_split": functools.partial(_pack_bfd, on_seq_length_overflow="split"),
+    "bfd": functools.partial(pack_bfd_table, on_seq_length_overflow="truncate"),
+    "bfd_split": functools.partial(pack_bfd_table, on_seq_length_overflow="split"),
     "wrapped": _pack_wrapped_with_document_lengths,
 }
 
@@ -423,11 +428,18 @@ def coordinated_map_and_filter(
     return filtered
 
 
+def _slice_pack_batch(rows: Dataset, start: int) -> pa.Table:
+    """Zero-copy Arrow slice when ``rows`` has no index map, else formatted dataset slice."""
+    if isinstance(rows, Dataset) and rows._indices is None:
+        return rows.data.slice(start, _PACK_BATCH_ROWS).table
+    return rows[start : start + _PACK_BATCH_ROWS]
+
+
 def _pack_batches(batch_starts: pa.Table, rows: Dataset, seq_length: int, strategy: str) -> pa.Table:
     """Packed rows of each ``_PACK_BATCH_ROWS``-row batch from a ``batch_start``, packed alone as in TRL's map."""
     packer = _TRL_PACKERS[strategy]
     starts = batch_starts.column("batch_start").to_pylist()
-    return pa.concat_tables([packer(rows[start : start + _PACK_BATCH_ROWS], seq_length) for start in starts])
+    return pa.concat_tables([packer(_slice_pack_batch(rows, start), seq_length) for start in starts])
 
 
 def coordinated_pack(
@@ -449,7 +461,13 @@ def coordinated_pack(
     cache_file_name = packed_cache_file_name(documents, cache_strategy, seq_length, split)
     # Workers split the map's input contiguously at any boundary, so its rows are the batches, never the documents.
     batch_starts = Dataset.from_dict({"batch_start": list(range(0, len(dataset), _PACK_BATCH_ROWS))})
-    num_proc = max(1, min(num_proc, len(batch_starts)))  # no idle worker, and no datasets warning about one
+    num_batches = len(batch_starts)
+    if num_batches <= _IN_PROCESS_PACK_MAX_BATCHES:
+        num_proc = 1
+        pack_batch_size = max(1, min(_PACK_BATCHES_PER_CALL, num_batches))
+    else:
+        num_proc = max(1, min(num_proc, num_batches))  # no idle worker, and no datasets warning about one
+        pack_batch_size = max(1, min(_PACK_BATCHES_PER_CALL, num_batches // num_proc))
     pack = functools.partial(
         _pack_batches, rows=documents.with_format("arrow"), seq_length=seq_length, strategy=strategy
     )
@@ -460,7 +478,12 @@ def coordinated_pack(
         if not len(dataset):  # inside the work, so a rank's empty shard raises on every rank
             raise ValueError(f"Cannot pack the {split} split: it has no rows.")
         return batch_starts.with_format("arrow").map(
-            pack, batched=True, batch_size=1, remove_columns=["batch_start"], desc=operation_name, **operation_kwargs
+            pack,
+            batched=True,
+            batch_size=pack_batch_size,
+            remove_columns=["batch_start"],
+            desc=operation_name,
+            **operation_kwargs,
         )
 
     packed = coordinated_dataset_operation(
