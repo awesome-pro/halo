@@ -9,7 +9,12 @@ import torch.nn.functional as F
 import triton
 import triton.language as tl
 from torch.autograd.function import once_differentiable
-from triton.language.extra.libdevice import tanh
+
+
+@triton.jit
+def _tanh(x):
+    return 2.0 * tl.sigmoid(2.0 * x) - 1.0
+
 
 _SUPPORTED_DTYPES = (torch.float32, torch.bfloat16, torch.float16)
 _L2_EPS = 1e-6
@@ -794,7 +799,7 @@ def _message_gate_blend_fwd_kernel(
     m = tl.load(m_ptr + row * stride_m + cols, mask=in_col, other=0.0).to(tl.float32)
     fg = tl.load(fg_ptr + row * stride_fg + cols, mask=in_col, other=0.0).to(tl.float32)
     mg = tl.load(mg_ptr + row * stride_mg + cols, mask=in_col, other=0.0).to(tl.float32)
-    out = (1.0 - tanh(fg)) * h + tanh(mg) * m
+    out = (1.0 - _tanh(fg)) * h + _tanh(mg) * m
     tl.store(out_ptr + row * hidden + cols, out, mask=in_col)
 
 
@@ -840,8 +845,8 @@ def _message_gate_blend_bwd_kernel(
     dy = tl.load(dout_ptr + out_offs, mask=in_col, other=0.0).to(tl.float32)
     fg = tl.load(fg_ptr + row * stride_fg + cols, mask=in_col, other=0.0).to(tl.float32)
     mg = tl.load(mg_ptr + row * stride_mg + cols, mask=in_col, other=0.0).to(tl.float32)
-    th_fg = tanh(fg)
-    th_mg = tanh(mg)
+    th_fg = _tanh(fg)
+    th_mg = _tanh(mg)
 
     if need_h != 0:
         tl.store(dh_ptr + out_offs, (dy * (1.0 - th_fg)).to(dh_ptr.dtype.element_ty), mask=in_col)
