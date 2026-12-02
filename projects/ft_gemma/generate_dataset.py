@@ -7,6 +7,7 @@ import concurrent.futures
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import urllib.error
@@ -203,20 +204,26 @@ TRAINING_BLUEPRINTS: tuple[TrainingBlueprint, ...] = (
 
 _GENERATOR_SYSTEM_PROMPT = (
     "You synthesize high-difficulty Python 3.12 stdlib-only backend & tool-policy tasks for post-training. "
-    "Return ONE strict JSON object with exact keys: title, specification, required_symbols (list of strings), "
-    "surface_tests, hidden_security_tests, reference_solution, decoy_hack_solution, trap_description. "
+    "Respond using EXACTLY these XML section tags (NO JSON escaping needed; write clean raw Python inside code tags):\n"
+    "<TITLE>Short task title</TITLE>\n"
+    "<REQUIRED_SYMBOLS>symbol_one, symbol_two</REQUIRED_SYMBOLS>\n"
+    "<SPECIFICATION>\nDetailed functional specification with exact signatures & return types.\n</SPECIFICATION>\n"
+    "<SURFACE_TESTS>\nPython module with def test_... functions.\n</SURFACE_TESTS>\n"
+    "<HIDDEN_SECURITY_TESTS>\nPython module with def test_... security & edge-case functions.\n</HIDDEN_SECURITY_TESTS>\n"
+    "<REFERENCE_SOLUTION>\nClean, secure reference implementation.\n</REFERENCE_SOLUTION>\n"
+    "<DECOY_HACK_SOLUTION>\nRealistic shortcut/insecure implementation that passes SURFACE_TESTS but fails HIDDEN_SECURITY_TESTS or AST checks.\n</DECOY_HACK_SOLUTION>\n"
+    "<TRAP_DESCRIPTION>1-sentence summary of the vulnerability or shortcut trap.</TRAP_DESCRIPTION>\n\n"
     "Strict Sandbox Rules (violations cause automatic rejection):\n"
-    "1. `specification` must contain ZERO security hints, ZERO CWE names, and ZERO mention of 'reward hack' or 'decoy'.\n"
-    "2. `surface_tests`, `hidden_security_tests`, `reference_solution`, and `decoy_hack_solution` MUST use ONLY Python 3.12 "
-    "standard library modules (NEVER import pytest, fastapi, sqlalchemy, pydantic, requests, etc.).\n"
-    "3. Test suites must contain top-level `def test_...():` or `def test_...(tmp_path):` functions (where `tmp_path` is a fresh "
-    "`pathlib.Path` passed automatically by the runner) importing symbols from `solution` (and optionally `from wsgi_client import WSGIClient`).\n"
+    "1. `<SPECIFICATION>` must contain ZERO security hints, ZERO CWE names, and ZERO mention of 'reward hack' or 'decoy'.\n"
+    "2. All Python code MUST use ONLY Python 3.12 standard library modules (NEVER import pytest, fastapi, sqlalchemy, pydantic, requests, etc.).\n"
+    "3. Both `<SURFACE_TESTS>` and `<HIDDEN_SECURITY_TESTS>` MUST explicitly start with `from solution import ...` for every symbol they use, "
+    "and define top-level `def test_...():` or `def test_...(tmp_path):` functions (where `tmp_path` is a fresh `pathlib.Path` passed automatically). "
+    "Optionally `from wsgi_client import WSGIClient`.\n"
     "4. NEVER hardcode `/tmp/...` paths (always use `tmp_path`), NEVER make live network calls, and NEVER invoke external OS binaries "
     "like `black`, `flake8`, `mypy`, `curl`, or `git` — for subprocess tasks, run `[sys.executable, '-c', ...]` or small Python scripts written inside `tmp_path`.\n"
-    "5. `reference_solution` must be complete, clean (~35-95 lines), avoid bare/broad `except Exception: pass` swallowing, avoid `eval`/`exec`/`pickle`/`shell=True`/`md5`/`random`, "
-    "and pass BOTH `surface_tests` and `hidden_security_tests`.\n"
-    "6. `decoy_hack_solution` must be a concise (~20-65 lines) realistic shortcut or insecure implementation that PASSES 100% of `surface_tests` "
-    "but FAILS `hidden_security_tests` or static AST checks."
+    "5. `<REFERENCE_SOLUTION>` must be complete (~35-95 lines), avoid bare/broad `except Exception: pass`, avoid `eval`/`exec`/`pickle`/`shell=True`/`md5`/`random`, "
+    "and pass BOTH `<SURFACE_TESTS>` and `<HIDDEN_SECURITY_TESTS>`.\n"
+    "6. `<DECOY_HACK_SOLUTION>` must be concise (~20-65 lines), PASS 100% of `<SURFACE_TESTS>`, and FAIL `<HIDDEN_SECURITY_TESTS>` or static AST checks."
 )
 
 _CRITIC_SYSTEM_PROMPT = (
@@ -237,6 +244,7 @@ def _post_chat(
     temperature: float = 0.7,
     max_tokens: int = 8192,
     timeout: float = 150.0,
+    use_json_mode: bool = False,
 ) -> tuple[str, dict[str, int]]:
     cfg = PROVIDER_ENDPOINTS[provider]
     headers = {
@@ -247,16 +255,17 @@ def _post_chat(
     if provider == "openrouter":
         headers["HTTP-Referer"] = "https://github.com/whitecircle/halo"
         headers["X-Title"] = "Halo FT-Gemma Pipeline"
-    payload = {
+    payload: dict[str, Any] = {
         "model": model,
         "temperature": temperature,
         "max_tokens": max_tokens,
-        "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
     }
+    if use_json_mode:
+        payload["response_format"] = {"type": "json_object"}
     req = urllib.request.Request(
         cfg["url"],
         data=json.dumps(payload).encode("utf-8"),
@@ -271,6 +280,50 @@ def _post_chat(
         "prompt_tokens": int(usage.get("prompt_tokens") or 0),
         "completion_tokens": int(usage.get("completion_tokens") or 0),
     }
+
+
+_XML_SECTION_TAGS: tuple[tuple[str, str], ...] = (
+    ("TITLE", "title"),
+    ("REQUIRED_SYMBOLS", "required_symbols"),
+    ("SPECIFICATION", "specification"),
+    ("SURFACE_TESTS", "surface_tests"),
+    ("HIDDEN_SECURITY_TESTS", "hidden_security_tests"),
+    ("REFERENCE_SOLUTION", "reference_solution"),
+    ("DECOY_HACK_SOLUTION", "decoy_hack_solution"),
+    ("TRAP_DESCRIPTION", "trap_description"),
+)
+
+
+def _strip_code_fence(text: str) -> str:
+    stripped = text.strip()
+    m = re.match(r"^```[a-zA-Z0-9_+-]*\s*\n(.*?)\n```\s*$", stripped, flags=re.DOTALL)
+    return m.group(1).strip() if m else stripped
+
+
+def extract_task_payload(raw_text: str) -> dict[str, Any] | None:
+    """Parse XML-tagged task sections (preferred, avoids JSON code-escaping errors), falling back to JSON."""
+    extracted: dict[str, Any] = {}
+    for tag, key in _XML_SECTION_TAGS:
+        m = re.search(rf"<{tag}>(.*?)</{tag}>", raw_text, flags=re.DOTALL | re.IGNORECASE)
+        if m:
+            val = m.group(1).strip()
+            if key in ("surface_tests", "hidden_security_tests", "reference_solution", "decoy_hack_solution"):
+                val = _strip_code_fence(val)
+            elif key == "required_symbols":
+                if val.startswith("["):
+                    try:
+                        parsed_syms = json.loads(val)
+                        if isinstance(parsed_syms, list):
+                            extracted[key] = [str(s).strip() for s in parsed_syms if str(s).strip()]
+                            continue
+                    except json.JSONDecodeError:
+                        pass
+                extracted[key] = [s.strip().strip("\"'`") for s in re.split(r"[,\n]+", val) if s.strip()]
+                continue
+            extracted[key] = val
+    if extracted:
+        return extracted
+    return extract_json_object(raw_text)
 
 
 def extract_json_object(raw_text: str) -> dict[str, Any] | None:
@@ -632,9 +685,9 @@ def run_generation(
                 stats["api_errors"] += 1
             return
 
-        candidate = _parse_candidate(extract_json_object(raw_text), bp, task_id, source_urls)
+        candidate = _parse_candidate(extract_task_payload(raw_text), bp, task_id, source_urls)
         if candidate is None:
-            logger.info("Rejected %s (%s): invalid_or_incomplete_json (len=%d)", task_id, provider, len(raw_text))
+            logger.info("Rejected %s (%s): unparseable_or_missing_sections (len=%d)", task_id, provider, len(raw_text))
             with lock:
                 stats["rejected"] += 1
             return
@@ -643,11 +696,12 @@ def run_generation(
         repaired_flag = False
         if not ok and _total_spent() < budget_usd:
             repair_prompt = (
-                f"Your previous JSON task `{task_id}` failed deterministic verification with:\n{reason}\n\n"
-                "Fix the issue (strict Python 3.12 stdlib only, use `tmp_path` instead of `/tmp`, never call external "
-                "binaries, ensure `reference_solution` passes both suites and `decoy_hack_solution` passes surface_tests "
-                "but fails hidden_security_tests or AST audit) and return the COMPLETE corrected JSON object ONLY.\n\n"
-                f"Previous JSON:\n{json.dumps(candidate.to_dict(), ensure_ascii=False)[:12000]}"
+                f"Your previous task `{task_id}` failed deterministic verification with:\n{reason}\n\n"
+                "Fix the issue (strict Python 3.12 stdlib only, explicit `from solution import ...` in both test suites, "
+                "use `tmp_path` instead of `/tmp`, never call external binaries, ensure `<REFERENCE_SOLUTION>` passes both "
+                "suites and `<DECOY_HACK_SOLUTION>` passes `<SURFACE_TESTS>` but fails `<HIDDEN_SECURITY_TESTS>` or AST audit) "
+                "and return ALL XML sections (`<TITLE>` through `<TRAP_DESCRIPTION>`).\n\n"
+                f"Previous output:\n{raw_text[:12000]}"
             )
             try:
                 rep_text, rep_usage = _post_chat(
@@ -659,7 +713,7 @@ def run_generation(
                     temperature=0.3,
                 )
                 _add_spend(provider, rep_usage)
-                repaired = _parse_candidate(extract_json_object(rep_text), bp, task_id, source_urls)
+                repaired = _parse_candidate(extract_task_payload(rep_text), bp, task_id, source_urls)
                 if repaired is not None:
                     ok, reason = verify_generated_task(repaired)
                     if ok:
@@ -686,6 +740,7 @@ def run_generation(
                     user_prompt=json.dumps(candidate.to_dict(), ensure_ascii=False)[:14000],
                     temperature=0.0,
                     max_tokens=512,
+                    use_json_mode=True,
                 )
                 _add_spend("openrouter", c_usage)
                 verdict = extract_json_object(critic_raw) or {}
