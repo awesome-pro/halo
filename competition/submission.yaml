@@ -28,7 +28,7 @@ description: >-
   anti-reward-hacking and security policies) inside Modal gVisor rollout sandboxes, using Firecrawl-grounded
   multi-provider synthetic data (Baseten, Nebius Token Factory, OpenRouter critic) audited for zero train/eval
   contamination and scored offline on 72 held-out security and reward-hacking trap tasks.
-base_commit: "e4048dd7cbbfbc71dacf58281fa0f9063675af9f"
+base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 
 # ------------------------------------------------------------------------------------------------------------
 # 2. How we run it                                                                              (every track)
