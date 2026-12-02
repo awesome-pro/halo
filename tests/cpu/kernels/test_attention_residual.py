@@ -150,7 +150,7 @@ def _compile_signature(kernel, ptr_types: dict[str, str], float_args: set[str], 
 def test_attention_residual_kernels_compile_for_every_target(target, num_queries, block_ptr_ty):
     q_pad = triton.next_power_of_2(num_queries)
     block_h = ar._block_h_for_queries(num_queries)
-    constexprs = {"Q": num_queries, "Q_PAD": q_pad, "BLOCK_H": block_h}
+    constexprs = {"Q": num_queries, "Q_PAD": q_pad, "K_PAD": ar._MIN_K_PAD, "BLOCK_H": block_h}
     fwd_ptrs = {
         "block_ptr": block_ptr_ty,
         "partial_ptr": "*fp32",
@@ -164,7 +164,6 @@ def test_attention_residual_kernels_compile_for_every_target(target, num_queries
         **fwd_ptrs,
         "dout_ptr": "*fp32",
         "ds_ptr": "*fp32",
-        "dot_u_ptr": "*fp32",
         "dblock_ptr": block_ptr_ty,
         "dpartial_ptr": "*fp32",
     }

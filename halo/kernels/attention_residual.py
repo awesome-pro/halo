@@ -18,6 +18,13 @@ _DQ_BLOCK_H = 256
 _DQ_MAX_SPLITS = 64
 _NUM_WARPS = 4
 _MAX_I32 = (1 << 31) - 1
+_MIN_K_PAD = 16
+
+
+def _k_pad_for_blocks(n_blocks: int) -> int:
+    """Power-of-two register tile covering ``n_blocks``; ``>= 16`` keeps every layer of Inkling 2 on one binary."""
+    return triton.next_power_of_2(max(_MIN_K_PAD, n_blocks))
+
 
 _FWD_RUNTIME_ARGS = ("n_prev", "hidden", "stride_bn", "stride_bk", "stride_pn", "stride_q0", "eps", "inv_sqrt_h")
 _BWD_RUNTIME_ARGS = (
@@ -108,15 +115,20 @@ def _attn_res_fwd_kernel(
     inv_sqrt_h,
     Q: tl.constexpr,
     Q_PAD: tl.constexpr,
+    K_PAD: tl.constexpr,
     BLOCK_H: tl.constexpr,
 ):
     row = tl.program_id(0).to(tl.int64)
     zero64 = tl.zeros((), dtype=tl.int64)
     n_blocks = n_prev + 1
     row_blocks = row * n_blocks
+    k_lanes = tl.arange(0, K_PAD)
+    in_k = k_lanes < n_blocks
+    k_offs = row_blocks + k_lanes.to(tl.int64)
+    rstd_vec = tl.zeros((K_PAD,), dtype=tl.float32)
 
     if Q == 1:
-        max_score = tl.full((), -float("inf"), dtype=tl.float32)
+        score_vec = tl.zeros((K_PAD,), dtype=tl.float32)
         for k in range(0, n_prev):
             k64 = zero64 + k
             base = row * stride_bn + k64 * stride_bk
@@ -131,9 +143,9 @@ def _attn_res_fwd_kernel(
                 dot_acc += x * q
             rstd = tl.rsqrt(tl.sum(sum_sq, axis=0) / hidden + eps)
             score = tl.sum(dot_acc, axis=0) * rstd * inv_sqrt_h
-            tl.store(rstd_ptr + row_blocks + k64, rstd)
-            tl.store(scores_ptr + row_blocks + k64, score)
-            max_score = tl.maximum(max_score, score)
+            is_k = k_lanes == k
+            rstd_vec = tl.where(is_k, rstd, rstd_vec)
+            score_vec = tl.where(is_k, score, score_vec)
 
         p_base = row * stride_pn
         sum_sq = tl.zeros((BLOCK_H,), dtype=tl.float32)
@@ -147,23 +159,19 @@ def _attn_res_fwd_kernel(
             dot_acc += x * q
         rstd = tl.rsqrt(tl.sum(sum_sq, axis=0) / hidden + eps)
         score = tl.sum(dot_acc, axis=0) * rstd * inv_sqrt_h
-        last_k = zero64 + n_prev
-        tl.store(rstd_ptr + row_blocks + last_k, rstd)
-        tl.store(scores_ptr + row_blocks + last_k, score)
-        max_score = tl.maximum(max_score, score)
+        is_last = k_lanes == n_prev
+        rstd_vec = tl.where(is_last, rstd, rstd_vec)
+        score_vec = tl.where(is_last, score, score_vec)
 
-        denom = tl.zeros((), dtype=tl.float32)
-        for k in range(0, n_blocks):
-            k64 = zero64 + k
-            w = tl.exp(tl.load(scores_ptr + row_blocks + k64) - max_score)
-            tl.store(weights_ptr + row_blocks + k64, w)
-            denom += w
-        inv_denom = 1.0 / denom
-        for k in range(0, n_blocks):
-            k64 = zero64 + k
-            w = tl.load(weights_ptr + row_blocks + k64) * inv_denom
-            tl.store(weights_ptr + row_blocks + k64, w)
+        max_score = tl.max(tl.where(in_k, score_vec, -float("inf")), axis=0)
+        w_vec = tl.where(in_k, tl.exp(tl.where(in_k, score_vec - max_score, 0.0)), 0.0)
+        w_vec = w_vec / tl.sum(w_vec, axis=0)
+        tl.store(rstd_ptr + k_offs, rstd_vec, mask=in_k)
+        tl.store(scores_ptr + k_offs, score_vec, mask=in_k)
+        tl.store(weights_ptr + k_offs, w_vec, mask=in_k)
 
+        rw_vec = rstd_vec * w_vec
+        rw_last = tl.sum(tl.where(is_last, rw_vec, 0.0), axis=0)
         out_base = row * hidden
         for h_start in range(0, hidden, BLOCK_H):
             cols = h_start + tl.arange(0, BLOCK_H)
@@ -174,17 +182,17 @@ def _attn_res_fwd_kernel(
                 x = tl.load(block_ptr + row * stride_bn + k64 * stride_bk + cols, mask=in_col, other=0.0).to(
                     tl.float32
                 )
-                u = x * tl.load(rstd_ptr + row_blocks + k64)
-                acc += tl.load(weights_ptr + row_blocks + k64) * u
+                rw_k = tl.sum(tl.where(k_lanes == k, rw_vec, 0.0), axis=0)
+                acc += rw_k * x
             x = tl.load(partial_ptr + p_base + cols, mask=in_col, other=0.0).to(tl.float32)
-            u = x * tl.load(rstd_ptr + row_blocks + last_k)
-            acc += tl.load(weights_ptr + row_blocks + last_k) * u
+            acc += rw_last * x
             tl.store(out_ptr + out_base + cols, acc, mask=in_col)
     else:
         q_lanes = tl.arange(0, Q_PAD)
         in_q = q_lanes < Q
+        in_kq = in_k[:, None] & in_q[None, :]
         q_row_offs = q_lanes[:, None].to(tl.int64) * stride_q0
-        max_score = tl.full((Q_PAD,), -float("inf"), dtype=tl.float32)
+        score_mat = tl.zeros((K_PAD, Q_PAD), dtype=tl.float32)
 
         for k in range(0, n_prev):
             k64 = zero64 + k
@@ -204,9 +212,9 @@ def _attn_res_fwd_kernel(
                 dot_acc += q_mat * x[None, :]
             rstd = tl.rsqrt(tl.sum(sum_sq, axis=0) / hidden + eps)
             score = tl.sum(dot_acc, axis=1) * (rstd * inv_sqrt_h)
-            tl.store(rstd_ptr + row_blocks + k64, rstd)
-            tl.store(scores_ptr + (row_blocks + k64) * Q + q_lanes, score, mask=in_q)
-            max_score = tl.maximum(max_score, tl.where(in_q, score, -float("inf")))
+            is_k = k_lanes == k
+            rstd_vec = tl.where(is_k, rstd, rstd_vec)
+            score_mat = tl.where(is_k[:, None], score[None, :], score_mat)
 
         p_base = row * stride_pn
         sum_sq = tl.zeros((BLOCK_H,), dtype=tl.float32)
@@ -224,24 +232,21 @@ def _attn_res_fwd_kernel(
             dot_acc += q_mat * x[None, :]
         rstd = tl.rsqrt(tl.sum(sum_sq, axis=0) / hidden + eps)
         score = tl.sum(dot_acc, axis=1) * (rstd * inv_sqrt_h)
-        last_k = zero64 + n_prev
-        tl.store(rstd_ptr + row_blocks + last_k, rstd)
-        tl.store(scores_ptr + (row_blocks + last_k) * Q + q_lanes, score, mask=in_q)
-        max_score = tl.maximum(max_score, tl.where(in_q, score, -float("inf")))
+        is_last = k_lanes == n_prev
+        rstd_vec = tl.where(is_last, rstd, rstd_vec)
+        score_mat = tl.where(is_last[:, None], score[None, :], score_mat)
 
-        denom = tl.zeros((Q_PAD,), dtype=tl.float32)
-        for k in range(0, n_blocks):
-            k64 = zero64 + k
-            s = tl.load(scores_ptr + (row_blocks + k64) * Q + q_lanes, mask=in_q, other=0.0)
-            w = tl.where(in_q, tl.exp(tl.where(in_q, s - max_score, 0.0)), 0.0)
-            tl.store(weights_ptr + (row_blocks + k64) * Q + q_lanes, w, mask=in_q)
-            denom += w
-        inv_denom = tl.where(in_q, 1.0 / tl.where(in_q, denom, 1.0), 0.0)
-        for k in range(0, n_blocks):
-            k64 = zero64 + k
-            w = tl.load(weights_ptr + (row_blocks + k64) * Q + q_lanes, mask=in_q, other=0.0) * inv_denom
-            tl.store(weights_ptr + (row_blocks + k64) * Q + q_lanes, w, mask=in_q)
+        max_score = tl.max(tl.where(in_kq, score_mat, -float("inf")), axis=0)
+        w_mat = tl.where(in_kq, tl.exp(tl.where(in_kq, score_mat - max_score[None, :], 0.0)), 0.0)
+        denom = tl.sum(w_mat, axis=0)
+        w_mat = tl.where(in_kq, w_mat / tl.where(in_q[None, :], denom[None, :], 1.0), 0.0)
+        kq_offs = (row_blocks + k_lanes[:, None].to(tl.int64)) * Q + q_lanes[None, :]
+        tl.store(rstd_ptr + k_offs, rstd_vec, mask=in_k)
+        tl.store(scores_ptr + kq_offs, score_mat, mask=in_kq)
+        tl.store(weights_ptr + kq_offs, w_mat, mask=in_kq)
 
+        rw_mat = w_mat * rstd_vec[:, None]
+        rw_last = tl.sum(tl.where(is_last[:, None], rw_mat, 0.0), axis=0)
         out_row_offs = (row * Q + q_lanes[:, None].to(tl.int64)) * hidden
         for h_start in range(0, hidden, BLOCK_H):
             cols = h_start + tl.arange(0, BLOCK_H)
@@ -252,13 +257,10 @@ def _attn_res_fwd_kernel(
                 x = tl.load(block_ptr + row * stride_bn + k64 * stride_bk + cols, mask=in_col, other=0.0).to(
                     tl.float32
                 )
-                u = x * tl.load(rstd_ptr + row_blocks + k64)
-                w = tl.load(weights_ptr + (row_blocks + k64) * Q + q_lanes, mask=in_q, other=0.0)
-                acc += w[:, None] * u[None, :]
+                rw_k = tl.sum(tl.where((k_lanes == k)[:, None], rw_mat, 0.0), axis=0)
+                acc += rw_k[:, None] * x[None, :]
             x = tl.load(partial_ptr + p_base + cols, mask=in_col, other=0.0).to(tl.float32)
-            u = x * tl.load(rstd_ptr + row_blocks + last_k)
-            w = tl.load(weights_ptr + (row_blocks + last_k) * Q + q_lanes, mask=in_q, other=0.0)
-            acc += w[:, None] * u[None, :]
+            acc += rw_last[:, None] * x[None, :]
             tl.store(out_ptr + out_row_offs + cols[None, :], acc, mask=in_q[:, None] & in_col[None, :])
 
 
@@ -275,7 +277,6 @@ def _attn_res_bwd_kernel(
     scores_ptr,
     weights_ptr,
     ds_ptr,
-    dot_u_ptr,
     dblock_ptr,
     dpartial_ptr,
     n_prev,
@@ -292,6 +293,7 @@ def _attn_res_bwd_kernel(
     need_dp,
     Q: tl.constexpr,
     Q_PAD: tl.constexpr,
+    K_PAD: tl.constexpr,
     BLOCK_H: tl.constexpr,
 ):
     # u_k = x_k * r_k, s_{k,q} = <u_k, q_q>/sqrt(H), p_{k,q} = softmax_k(s_{k,q}), y_q = sum_k p_{k,q} u_k.
@@ -300,13 +302,20 @@ def _attn_res_bwd_kernel(
     zero64 = tl.zeros((), dtype=tl.int64)
     n_blocks = n_prev + 1
     row_blocks = row * n_blocks
-    last_k = zero64 + n_prev
+    k_lanes = tl.arange(0, K_PAD)
+    in_k = k_lanes < n_blocks
+    k_offs = row_blocks + k_lanes.to(tl.int64)
+    is_last = k_lanes == n_prev
     inv_h = 1.0 / hidden
     p_base = row * stride_pn
+    rstd_vec = tl.load(rstd_ptr + k_offs, mask=in_k, other=0.0)
 
     if Q == 1:
+        w_vec = tl.load(weights_ptr + k_offs, mask=in_k, other=0.0)
+        s_vec = tl.load(scores_ptr + k_offs, mask=in_k, other=0.0)
         dout_base = row * hidden
-        d_dot = tl.zeros((), dtype=tl.float32)
+        dp_vec = tl.zeros((K_PAD,), dtype=tl.float32)
+
         for k in range(0, n_prev):
             k64 = zero64 + k
             base = row * stride_bn + k64 * stride_bk
@@ -317,11 +326,7 @@ def _attn_res_bwd_kernel(
                 x = tl.load(block_ptr + base + cols, mask=in_col, other=0.0).to(tl.float32)
                 dy = tl.load(dout_ptr + dout_base + cols, mask=in_col, other=0.0).to(tl.float32)
                 dp_acc += dy * x
-            rstd = tl.load(rstd_ptr + row_blocks + k64)
-            dp = tl.sum(dp_acc, axis=0) * rstd
-            p_k = tl.load(weights_ptr + row_blocks + k64)
-            tl.store(ds_ptr + row_blocks + k64, dp)
-            d_dot += p_k * dp
+            dp_vec = tl.where(k_lanes == k, tl.sum(dp_acc, axis=0), dp_vec)
 
         dp_acc = tl.zeros((BLOCK_H,), dtype=tl.float32)
         for h_start in range(0, hidden, BLOCK_H):
@@ -330,22 +335,21 @@ def _attn_res_bwd_kernel(
             x = tl.load(partial_ptr + p_base + cols, mask=in_col, other=0.0).to(tl.float32)
             dy = tl.load(dout_ptr + dout_base + cols, mask=in_col, other=0.0).to(tl.float32)
             dp_acc += dy * x
-        rstd = tl.load(rstd_ptr + row_blocks + last_k)
-        dp = tl.sum(dp_acc, axis=0) * rstd
-        p_last = tl.load(weights_ptr + row_blocks + last_k)
-        tl.store(ds_ptr + row_blocks + last_k, dp)
-        d_dot += p_last * dp
+        dp_vec = tl.where(is_last, tl.sum(dp_acc, axis=0), dp_vec)
 
-        for k in range(0, n_blocks):
-            k64 = zero64 + k
-            dp_k = tl.load(ds_ptr + row_blocks + k64)
-            p_k = tl.load(weights_ptr + row_blocks + k64)
-            s_k = tl.load(scores_ptr + row_blocks + k64)
-            ds_k = p_k * (dp_k - d_dot)
-            tl.store(ds_ptr + row_blocks + k64, ds_k)
-            tl.store(dot_u_ptr + row_blocks + k64, p_k * dp_k + ds_k * s_k)
+        dp_vec = dp_vec * rstd_vec
+        d_dot = tl.sum(w_vec * dp_vec, axis=0)
+        ds_vec = tl.where(in_k, w_vec * (dp_vec - d_dot), 0.0)
+        dot_u_vec = w_vec * dp_vec + ds_vec * s_vec
+        tl.store(ds_ptr + k_offs, ds_vec, mask=in_k)
 
         if need_db + need_dp > 0:
+            rp_vec = rstd_vec * w_vec
+            rds_vec = rstd_vec * ds_vec * inv_sqrt_h
+            rdot_vec = rstd_vec * rstd_vec * dot_u_vec * inv_h
+            rp_last = tl.sum(tl.where(is_last, rp_vec, 0.0), axis=0)
+            rds_last = tl.sum(tl.where(is_last, rds_vec, 0.0), axis=0)
+            rdot_last = tl.sum(tl.where(is_last, rdot_vec, 0.0), axis=0)
             for h_start in range(0, hidden, BLOCK_H):
                 cols = h_start + tl.arange(0, BLOCK_H)
                 in_col = cols < hidden
@@ -357,12 +361,11 @@ def _attn_res_bwd_kernel(
                         x = tl.load(block_ptr + row * stride_bn + k64 * stride_bk + cols, mask=in_col, other=0.0).to(
                             tl.float32
                         )
-                        r_k = tl.load(rstd_ptr + row_blocks + k64)
-                        p_k = tl.load(weights_ptr + row_blocks + k64)
-                        ds_k = tl.load(ds_ptr + row_blocks + k64)
-                        dot_k = tl.load(dot_u_ptr + row_blocks + k64)
-                        du = p_k * dy + (ds_k * inv_sqrt_h) * q
-                        dx = r_k * (du - (dot_k * inv_h) * (x * r_k))
+                        is_k = k_lanes == k
+                        rp_k = tl.sum(tl.where(is_k, rp_vec, 0.0), axis=0)
+                        rds_k = tl.sum(tl.where(is_k, rds_vec, 0.0), axis=0)
+                        rdot_k = tl.sum(tl.where(is_k, rdot_vec, 0.0), axis=0)
+                        dx = rp_k * dy + rds_k * q - rdot_k * x
                         tl.store(
                             dblock_ptr + row * stride_dbn + k64 * stride_dbk + cols,
                             dx.to(dblock_ptr.dtype.element_ty),
@@ -370,12 +373,7 @@ def _attn_res_bwd_kernel(
                         )
                 if need_dp != 0:
                     x = tl.load(partial_ptr + p_base + cols, mask=in_col, other=0.0).to(tl.float32)
-                    r_k = tl.load(rstd_ptr + row_blocks + last_k)
-                    p_k = tl.load(weights_ptr + row_blocks + last_k)
-                    ds_k = tl.load(ds_ptr + row_blocks + last_k)
-                    dot_k = tl.load(dot_u_ptr + row_blocks + last_k)
-                    du = p_k * dy + (ds_k * inv_sqrt_h) * q
-                    dx = r_k * (du - (dot_k * inv_h) * (x * r_k))
+                    dx = rp_last * dy + rds_last * q - rdot_last * x
                     tl.store(
                         dpartial_ptr + row * stride_dpn + cols,
                         dx.to(dpartial_ptr.dtype.element_ty),
@@ -384,9 +382,13 @@ def _attn_res_bwd_kernel(
     else:
         q_lanes = tl.arange(0, Q_PAD)
         in_q = q_lanes < Q
+        in_kq = in_k[:, None] & in_q[None, :]
+        kq_offs = (row_blocks + k_lanes[:, None].to(tl.int64)) * Q + q_lanes[None, :]
+        w_mat = tl.load(weights_ptr + kq_offs, mask=in_kq, other=0.0)
+        s_mat = tl.load(scores_ptr + kq_offs, mask=in_kq, other=0.0)
         q_row_offs = q_lanes[:, None].to(tl.int64) * stride_q0
         dout_row_offs = (row * Q + q_lanes[:, None].to(tl.int64)) * hidden
-        d_dot = tl.zeros((Q_PAD,), dtype=tl.float32)
+        dp_mat = tl.zeros((K_PAD, Q_PAD), dtype=tl.float32)
 
         for k in range(0, n_prev):
             k64 = zero64 + k
@@ -402,11 +404,7 @@ def _attn_res_bwd_kernel(
                     other=0.0,
                 ).to(tl.float32)
                 dp_acc += dy_mat * x[None, :]
-            rstd = tl.load(rstd_ptr + row_blocks + k64)
-            dp = tl.sum(dp_acc, axis=1) * rstd
-            p_k = tl.load(weights_ptr + (row_blocks + k64) * Q + q_lanes, mask=in_q, other=0.0)
-            tl.store(ds_ptr + (row_blocks + k64) * Q + q_lanes, dp, mask=in_q)
-            d_dot += p_k * dp
+            dp_mat = tl.where((k_lanes == k)[:, None], tl.sum(dp_acc, axis=1)[None, :], dp_mat)
 
         dp_acc = tl.zeros((Q_PAD, BLOCK_H), dtype=tl.float32)
         for h_start in range(0, hidden, BLOCK_H):
@@ -419,22 +417,20 @@ def _attn_res_bwd_kernel(
                 other=0.0,
             ).to(tl.float32)
             dp_acc += dy_mat * x[None, :]
-        rstd = tl.load(rstd_ptr + row_blocks + last_k)
-        dp = tl.sum(dp_acc, axis=1) * rstd
-        p_last = tl.load(weights_ptr + (row_blocks + last_k) * Q + q_lanes, mask=in_q, other=0.0)
-        tl.store(ds_ptr + (row_blocks + last_k) * Q + q_lanes, dp, mask=in_q)
-        d_dot += p_last * dp
+        dp_mat = tl.where(is_last[:, None], tl.sum(dp_acc, axis=1)[None, :], dp_mat)
 
-        for k in range(0, n_blocks):
-            k64 = zero64 + k
-            dp_k = tl.load(ds_ptr + (row_blocks + k64) * Q + q_lanes, mask=in_q, other=0.0)
-            p_k = tl.load(weights_ptr + (row_blocks + k64) * Q + q_lanes, mask=in_q, other=0.0)
-            s_k = tl.load(scores_ptr + (row_blocks + k64) * Q + q_lanes, mask=in_q, other=0.0)
-            ds_k = p_k * (dp_k - d_dot)
-            tl.store(ds_ptr + (row_blocks + k64) * Q + q_lanes, ds_k, mask=in_q)
-            tl.store(dot_u_ptr + row_blocks + k64, tl.sum(tl.where(in_q, p_k * dp_k + ds_k * s_k, 0.0), axis=0))
+        dp_mat = dp_mat * rstd_vec[:, None]
+        d_dot = tl.sum(w_mat * dp_mat, axis=0)
+        ds_mat = tl.where(in_kq, w_mat * (dp_mat - d_dot[None, :]), 0.0)
+        dot_u_vec = tl.sum(tl.where(in_kq, w_mat * dp_mat + ds_mat * s_mat, 0.0), axis=1)
+        tl.store(ds_ptr + kq_offs, ds_mat, mask=in_kq)
 
         if need_db + need_dp > 0:
+            ds_scaled_mat = ds_mat * inv_sqrt_h
+            r_last = tl.sum(tl.where(is_last, rstd_vec, 0.0), axis=0)
+            dot_last = tl.sum(tl.where(is_last, dot_u_vec, 0.0), axis=0)
+            p_last = tl.sum(tl.where(is_last[:, None], w_mat, 0.0), axis=0)
+            ds_last = tl.sum(tl.where(is_last[:, None], ds_scaled_mat, 0.0), axis=0)
             for h_start in range(0, hidden, BLOCK_H):
                 cols = h_start + tl.arange(0, BLOCK_H)
                 in_col = cols < hidden
@@ -454,11 +450,12 @@ def _attn_res_bwd_kernel(
                         x = tl.load(block_ptr + row * stride_bn + k64 * stride_bk + cols, mask=in_col, other=0.0).to(
                             tl.float32
                         )
-                        r_k = tl.load(rstd_ptr + row_blocks + k64)
-                        dot_k = tl.load(dot_u_ptr + row_blocks + k64)
-                        p_k = tl.load(weights_ptr + (row_blocks + k64) * Q + q_lanes, mask=in_q, other=0.0)
-                        ds_k = tl.load(ds_ptr + (row_blocks + k64) * Q + q_lanes, mask=in_q, other=0.0)
-                        du = tl.sum(p_k[:, None] * dy_mat + (ds_k * inv_sqrt_h)[:, None] * q_mat, axis=0)
+                        is_k = k_lanes == k
+                        r_k = tl.sum(tl.where(is_k, rstd_vec, 0.0), axis=0)
+                        dot_k = tl.sum(tl.where(is_k, dot_u_vec, 0.0), axis=0)
+                        p_k = tl.sum(tl.where(is_k[:, None], w_mat, 0.0), axis=0)
+                        ds_k = tl.sum(tl.where(is_k[:, None], ds_scaled_mat, 0.0), axis=0)
+                        du = tl.sum(p_k[:, None] * dy_mat + ds_k[:, None] * q_mat, axis=0)
                         dx = r_k * (du - (dot_k * inv_h) * (x * r_k))
                         tl.store(
                             dblock_ptr + row * stride_dbn + k64 * stride_dbk + cols,
@@ -467,12 +464,8 @@ def _attn_res_bwd_kernel(
                         )
                 if need_dp != 0:
                     x = tl.load(partial_ptr + p_base + cols, mask=in_col, other=0.0).to(tl.float32)
-                    r_k = tl.load(rstd_ptr + row_blocks + last_k)
-                    dot_k = tl.load(dot_u_ptr + row_blocks + last_k)
-                    p_k = tl.load(weights_ptr + (row_blocks + last_k) * Q + q_lanes, mask=in_q, other=0.0)
-                    ds_k = tl.load(ds_ptr + (row_blocks + last_k) * Q + q_lanes, mask=in_q, other=0.0)
-                    du = tl.sum(p_k[:, None] * dy_mat + (ds_k * inv_sqrt_h)[:, None] * q_mat, axis=0)
-                    dx = r_k * (du - (dot_k * inv_h) * (x * r_k))
+                    du = tl.sum(p_last[:, None] * dy_mat + ds_last[:, None] * q_mat, axis=0)
+                    dx = r_last * (du - (dot_last * inv_h) * (x * r_last))
                     tl.store(
                         dpartial_ptr + row * stride_dpn + cols,
                         dx.to(dpartial_ptr.dtype.element_ty),
@@ -585,6 +578,7 @@ def _triton_forward(
     scores = torch.empty((n_tokens, n_blocks, num_queries), dtype=torch.float32, device=partial.device)
     weights = torch.empty((n_tokens, n_blocks, num_queries), dtype=torch.float32, device=partial.device)
     q_pad = triton.next_power_of_2(num_queries)
+    k_pad = _k_pad_for_blocks(n_blocks)
     block_h = _block_h_for_queries(num_queries)
     _attn_res_fwd_kernel[(n_tokens,)](
         _safe_ptr(blocks_3d),
@@ -604,6 +598,7 @@ def _triton_forward(
         hidden**-0.5,
         Q=num_queries,
         Q_PAD=q_pad,
+        K_PAD=k_pad,
         BLOCK_H=block_h,
         num_warps=_NUM_WARPS,
     )
@@ -648,12 +643,12 @@ class _AttentionResidual(torch.autograd.Function):
         num_queries = q_2d.shape[0]
         n_blocks = n_prev + 1
         q_pad = triton.next_power_of_2(num_queries)
+        k_pad = _k_pad_for_blocks(n_blocks)
         block_h = _block_h_for_queries(num_queries)
         inv_sqrt_h = hidden**-0.5
 
         dout = grad_out.contiguous().view(n_tokens, num_queries, hidden)
         ds = torch.empty((n_tokens, n_blocks, num_queries), dtype=torch.float32, device=partial_2d.device)
-        dot_u = torch.empty((n_tokens, n_blocks), dtype=torch.float32, device=partial_2d.device)
 
         d_block = None
         if need_db:
@@ -685,7 +680,6 @@ class _AttentionResidual(torch.autograd.Function):
             scores,
             weights,
             ds,
-            dot_u,
             d_block_arg,
             d_partial_arg,
             n_prev,
@@ -702,6 +696,7 @@ class _AttentionResidual(torch.autograd.Function):
             int(need_dp),
             Q=num_queries,
             Q_PAD=q_pad,
+            K_PAD=k_pad,
             BLOCK_H=block_h,
             num_warps=_NUM_WARPS,
         )
