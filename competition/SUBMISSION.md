@@ -19,10 +19,10 @@ Replaced single-row raw-text tokenization and its follow-up `coordinated_filter`
 
 ## Result
 
-Measured via `python scripts/benchmarks/reference/compare.py run mistral-small-4-data-processing-cpu16 --base e4048dd7cbbfbc71dacf58281fa0f9063675af9f --repeats 3` inside the stock Halo 1.3.0 image (16 pinned CPUs, cold whole-sample runs, 1 warm-up + 3 interleaved repeats per side):
+Measured via `python scripts/benchmarks/reference/compare.py run mistral-small-4-data-processing-cpu16 --base db5cca3f2f529557a50dc9c76d116469dfbbdb32 --repeats 3` inside the stock Halo 1.3.0 image (16 pinned CPUs, cold whole-sample runs, 1 warm-up + 3 interleaved repeats per side):
 
-- **`mistral-small-4-data-processing-cpu16` (whole sample):** `3,347.2` → **`9,222.5` rows/s** (**`2.755×`**, `+175.5%`; `inputs ok`, `batch_digests ok` on all 3 repeats).
-- On the pure tokenization row (`mistral-small-4-tokenization-cpu16`, same commit, 3 interleaved repeats), throughput increases from `3,985,058.9` → **`14,675,036.0` text-tokens/s** (**`3.683×`**, `+268.3%`; `inputs ok`, `batch_digests ok`).
+- **`mistral-small-4-data-processing-cpu16` (whole sample):** `3,317.6` → **`9,071.9` rows/s** (**`2.7345×`**, `+173.45%`; `inputs ok`, `batch_digests ok`, `cold_launches ok`, `whole_launch ok` on all 3 repeats; median launch-to-exit `42.3s → 23.4s`, CPU-sec/CPU `0.79 → 0.56`).
+- On the tokenization row (`mistral-small-4-tokenization-cpu16`, same commit and `db5cca3f2` base, 3 interleaved repeats), throughput increases from `3,488,024.6` → **`9,961,011.9` text-tokens/s** (**`2.8558×`**, `+185.58%`; `inputs ok`, `batch_digests ok`, `cold_launches ok`, `whole_launch ok`; median launch-to-exit `43.2s → 23.3s`).
 
 Artifacts: `competition/artifacts/mistral-small-4-data-processing-cpu16.json`, `competition/artifacts/mistral-small-4-tokenization-cpu16.json`.
 
@@ -40,7 +40,7 @@ Nothing.
 
 ## Limits
 
-The verified ASCII + non-ASCII island regex cache activates for ByteLevel BPE fast tokenizers without normalizers beyond NFC; other fast tokenizers (such as Gemma 4) automatically fall back to batched Rust `encode_batch_fast` to `int32` Arrow, and slow or custom tokenizers fall back to single-string `__call__`. Chat and VLM tokenization paths are unchanged. Linux CoW fork pooling activates only when CUDA is uninitialized.
+The verified ASCII + non-ASCII island regex cache activates for ByteLevel BPE fast tokenizers without normalizers beyond NFC; other fast tokenizers (such as Gemma 4) automatically fall back to batched Rust `encode_batch_fast` to `int32` Arrow, and slow or custom tokenizers fall back to single-string `__call__`. Chat and VLM tokenization paths are unchanged. Linux CoW fork pooling activates only when CUDA has zero live allocations.
 
 ## Acknowledgment
 
