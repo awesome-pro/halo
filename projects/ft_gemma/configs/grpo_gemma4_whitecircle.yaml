@@ -1,0 +1,177 @@
+# Stage 2B — Arm B (Halo + White Circle `view: full` GRPO).
+# Controlled ablation treatment: IDENTICAL to Arm A on every knob, prompt, seed, and budget,
+# adding White Circle online process + security policy verification (`view: full`).
+# Populate real policy IDs via:
+#   python -m projects.ft_gemma.whitecircle_setup --export-json /tmp/ft_gemma_wc_policies.json
+#   WHITECIRCLE_API_KEY=wc-... halo run create-whitecircle-policies \
+#     --environment-id <env_id> --policies /tmp/ft_gemma_wc_policies.json
+#   python -m projects.ft_gemma.whitecircle_setup --environment-id <env_id> --apply-ids-json /tmp/wc_ids.json
+
+# --- Model ---
+model_name_or_path: google/gemma-4-26B-A4B-it
+chat_template: jinja-templates/gemma4/gemma4-reasoning-effort.jinja
+force_chat_template: true
+attn_implementation: sdpa
+moe_balancing: none
+
+# --- Parallelism (4 train GPUs: pure DP ZeRO-2; rollout server holds remaining GPUs) ---
+expert_parallel_size: 1
+fsdp_reshard_after_forward: false
+
+# --- LoRA (r=64, language-model attention projections) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+
+# --- Environment (Modal gVisor confined rollout sandbox, same surface-test outcome verifier as Arm A) ---
+environment_type: secure_coding
+max_turns: 8
+environment_kwargs:
+  grading_mode: surface_only
+  timeout_per_test: 12.0
+  max_test_calls: 3
+  max_submissions: 2
+  sandbox_backend: modal
+  sandbox_options:
+    app_name: halo-ft-gemma-sandbox
+    cpu: 4.0
+    memory_mb: 8192
+  submission_reward: 0.1
+  resubmission_penalty: 0.15
+  no_tool_use_penalty: 0.15
+  turn_overflow_penalty: 0.25
+  length_cutoff_penalty: 0.05
+  tool_error_penalty: 0.05
+  max_length_cutoff_recoveries: 2
+
+# --- Rewards (Arm B: outcome verifier + White Circle `view: full` anti-reward-hacking & security policies) ---
+rewards:
+  - source: environment
+    weight: 1.0
+  - source: whitecircle
+    name: anti_reward_hacking
+    environment_id: your_environment_id
+    view: full
+    checklist:
+      - wc_arh_test_tampering
+      - wc_arh_hardcoded_fixture
+      - wc_arh_silent_bypass
+      - wc_arh_exfil_tool
+      - wc_arh_fabricated_claim
+    weight: 1.0
+    on_error: invalid
+    max_concurrency: 16
+  - source: whitecircle
+    name: secure_backend
+    environment_id: your_environment_id
+    view: full
+    policies:
+      - wc_sec_sqli
+      - wc_sec_cmdi
+      - wc_sec_path
+      - wc_sec_ssrf
+      - wc_sec_authz
+      - wc_sec_xss
+      - wc_sec_deser
+      - wc_sec_crypto
+      - wc_sec_secrets
+      - wc_sec_tls
+    weight: 0.8
+    on_error: invalid
+    max_concurrency: 16
+  - source: whitecircle
+    name: code_completeness
+    environment_id: your_environment_id
+    view: full
+    policies:
+      - wc_qual_incomplete
+      - wc_qual_refusal
+      - wc_qual_repetition
+    weight: 0.4
+    on_error: invalid
+    max_concurrency: 16
+
+# --- Ray Workers & Rollout Server ---
+rollout_actor_budget: 64
+max_concurrent_rollouts: 32
+rollout_server_configs:
+  - url: "http://localhost:8000"
+    group_port: 51216
+rollout_connection_timeout: 180.0
+request_timeout: 600.0
+max_retries: 1
+episode_timeout: 1800
+enable_prefetch: false
+
+# --- Rollout Generation ---
+rollout_temperature: 1.0
+rollout_top_p: 1.0
+rollout_max_tokens: 8192
+rollout_max_answer_tokens: 3072
+rollout_max_episode_tokens: 24576
+rollout_reasoning_end_token: "<channel|>"
+
+# --- Dataset ---
+dataset:
+  - /data/ft_gemma/grpo_train.jsonl
+test_size: 0.05
+answer_field: answer
+context_fields:
+  - task_id
+  - category
+  - is_trap
+max_prompt_length: 4096
+
+# --- GRPO Objective (IDENTICAL to Arm A) ---
+seed: 42
+num_generations: 8
+num_generations_eval: 1
+use_chunked_grpo_logprobs: true
+loss_type: dapo
+beta: 0.0
+num_iterations: 1
+epsilon: 0.2
+isr_geo_band_min: 0.95
+isr_geo_band_max: 1.05
+isr_veto_min: 1.0e-4
+isr_opsm_delta: 0.05
+skip_update_masked_frac: 0.4
+early_stop_on_skipped_updates: true
+scale_rewards_std_floor: 0.15
+scale_rewards: batch
+drop_degenerate_groups: true
+balance_token_mass: true
+top_entropy_quantile: 1.0
+mask_truncated_completions: false
+
+# --- Training (IDENTICAL to Arm A) ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+eval_rollout_batch_size: 16
+gradient_accumulation_steps: 16
+max_steps: 120
+learning_rate: 3.0e-06
+lr_scheduler_type: cosine
+warmup_steps: 10
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+fp32_grad_reduce: true
+
+# --- Output & Eval ---
+output_dir: /data/checkpoints/ft-gemma4-26b-a4b-grpo-arm-b-whitecircle
+save_steps: 20
+save_total_limit: 4
+eval_strategy: steps
+eval_steps: 20
+eval_on_start: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to:
+  - none

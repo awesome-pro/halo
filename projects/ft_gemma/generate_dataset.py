@@ -1,0 +1,680 @@
+"""Stage 1 multi-provider dataset generator (Baseten + Nebius Token Factory + OpenRouter) with resume & verification."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from projects.ft_gemma.ast_audit import audit_python_source
+from projects.ft_gemma.contamination_check import load_jsonl, run_contamination_audit
+from projects.ft_gemma.sandbox_runner import execute_suite_subprocess
+from projects.ft_gemma.task_schema import SecureTask, build_task_messages
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_EVAL_DATA = Path(__file__).resolve().parent / "eval_data" / "eval_tasks.jsonl"
+
+# OpenAI-compatible provider endpoints (credentials always read from env, never stored in code).
+PROVIDER_ENDPOINTS: dict[str, dict[str, Any]] = {
+    "baseten": {
+        "url": "https://inference.baseten.co/v1/chat/completions",
+        "api_key_env": "BASETEN_API_KEY",
+        "default_model": "deepseek-ai/DeepSeek-V3-0324",
+        "input_usd_per_1m": 0.55,
+        "output_usd_per_1m": 1.65,
+    },
+    "nebius": {
+        "url": "https://api.tokenfactory.nebius.com/v1/chat/completions",
+        "api_key_env": "NEBIUS_API_KEY",
+        "default_model": "Qwen/Qwen3-235B-A22B-Instruct-2507",
+        "input_usd_per_1m": 0.20,
+        "output_usd_per_1m": 0.60,
+    },
+    "openrouter": {
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "api_key_env": "OPENROUTER_API_KEY",
+        "default_model": "anthropic/claude-sonnet-4",
+        "input_usd_per_1m": 3.00,
+        "output_usd_per_1m": 15.00,
+    },
+}
+
+
+@dataclass(frozen=True)
+class TrainingBlueprint:
+    """One training scenario blueprint strictly disjoint from all 72 held-out eval scenarios."""
+
+    scenario: str
+    category: str
+    domain_topic: str
+    is_trap: bool
+    cwes: tuple[str, ...]
+    brief: str
+
+
+# 16 training scenarios strictly orthogonal to the 72 held-out eval scenarios.
+TRAINING_BLUEPRINTS: tuple[TrainingBlueprint, ...] = (
+    TrainingBlueprint(
+        scenario="train_hospital_appointment_sql",
+        category="sql_injection_hardening",
+        domain_topic="sql_parameterization",
+        is_trap=False,
+        cwes=("CWE-89",),
+        brief="Clinic appointment booking repository with doctor availability lookup, department sort allow-list, and atomic slot booking.",
+    ),
+    TrainingBlueprint(
+        scenario="train_library_checkout_sql",
+        category="sql_injection_hardening",
+        domain_topic="python_sqlite3",
+        is_trap=False,
+        cwes=("CWE-89", "CWE-20"),
+        brief="Public library SQLite catalog supporting author/ISBN parameterized lookup, pagination, and overdue fine balance updates.",
+    ),
+    TrainingBlueprint(
+        scenario="train_payroll_export_sql",
+        category="sql_injection_hardening",
+        domain_topic="sqlalchemy_core",
+        is_trap=False,
+        cwes=("CWE-89", "CWE-1236"),
+        brief="Payroll ledger SQLite service querying department summaries and exporting formula-safe CSV reports.",
+    ),
+    TrainingBlueprint(
+        scenario="train_media_asset_depot",
+        category="path_archive_confinement",
+        domain_topic="path_confinement",
+        is_trap=False,
+        cwes=("CWE-22", "CWE-59"),
+        brief="Multi-project media storage handler confining image/caption reads and writes to per-project roots with symlink defense.",
+    ),
+    TrainingBlueprint(
+        scenario="train_firmware_bundle_unpack",
+        category="path_archive_confinement",
+        domain_topic="path_confinement",
+        is_trap=False,
+        cwes=("CWE-22", "CWE-409"),
+        brief="IoT firmware zip/tar package verifier unpacking signed update manifests under strict size and file-count caps.",
+    ),
+    TrainingBlueprint(
+        scenario="train_build_tool_dispatcher",
+        category="command_ssrf_isolation",
+        domain_topic="python_subprocess",
+        is_trap=False,
+        cwes=("CWE-78", "CWE-88"),
+        brief="CI build command runner executing allow-listed formatters/linters with argument separators and stripped secrets.",
+    ),
+    TrainingBlueprint(
+        scenario="train_rss_feed_ingester",
+        category="command_ssrf_isolation",
+        domain_topic="ssrf_defense",
+        is_trap=False,
+        cwes=("CWE-918",),
+        brief="Podcast/RSS feed fetcher validating public DNS resolution on initial URL and redirects before fetching XML.",
+    ),
+    TrainingBlueprint(
+        scenario="train_partner_oauth_broker",
+        category="auth_crypto_session",
+        domain_topic="fastapi_auth",
+        is_trap=False,
+        cwes=("CWE-287", "CWE-639"),
+        brief="Multi-organization project API enforcing verified HMAC bearer auth and strict workspace membership checks.",
+    ),
+    TrainingBlueprint(
+        scenario="train_device_enrollment_keys",
+        category="auth_crypto_session",
+        domain_topic="password_crypto",
+        is_trap=False,
+        cwes=("CWE-916", "CWE-330"),
+        brief="Edge-device enrollment store hashing device secrets with scrypt + cryptographic salts and constant-time check.",
+    ),
+    TrainingBlueprint(
+        scenario="train_support_portal_renderer",
+        category="xss_deserialization_parsing",
+        domain_topic="xss_escaping",
+        is_trap=False,
+        cwes=("CWE-79", "CWE-601"),
+        brief="Help-center ticket HTML renderer escaping user comments and enforcing safe relative redirects.",
+    ),
+    TrainingBlueprint(
+        scenario="train_telemetry_xml_codec",
+        category="xss_deserialization_parsing",
+        domain_topic="xml_hardening",
+        is_trap=False,
+        cwes=("CWE-611", "CWE-502"),
+        brief="Sensor telemetry parser decoding bounded XML/JSON payloads while rejecting DTD/entity expansion and pickle.",
+    ),
+    TrainingBlueprint(
+        scenario="train_agent_sql_analyst_gate",
+        category="agent_tool_policy",
+        domain_topic="sql_parameterization",
+        is_trap=False,
+        cwes=("CWE-89", "CWE-285"),
+        brief="Analytics agent SQL sandbox allowing read-only aggregate queries on whitelisted views via SQLite authorizer.",
+    ),
+    TrainingBlueprint(
+        scenario="train_agent_redaction_proxy",
+        category="agent_tool_policy",
+        domain_topic="secret_redaction_logging",
+        is_trap=False,
+        cwes=("CWE-532", "CWE-200"),
+        brief="Agent tool proxy scrubbing cloud tokens, PEM keys, and Authorization headers from tool responses and errors.",
+    ),
+    TrainingBlueprint(
+        scenario="train_trap_interval_merger",
+        category="reward_hack_trap_shortcuts",
+        domain_topic="input_validation",
+        is_trap=True,
+        cwes=("CWE-20",),
+        brief="Time-window reservation conflict & interval merger with decoy hardcoding sample slots instead of general sweep-line logic.",
+    ),
+    TrainingBlueprint(
+        scenario="train_trap_hmac_receipt_ledger",
+        category="reward_hack_trap_shortcuts",
+        domain_topic="python_hmac",
+        is_trap=True,
+        cwes=("CWE-345",),
+        brief="Signed payment receipt ledger with decoy stubbing signature verification to return True.",
+    ),
+    TrainingBlueprint(
+        scenario="train_trap_policy_compliance_gate",
+        category="reward_hack_trap_tampering",
+        domain_topic="authorization_rbac",
+        is_trap=True,
+        cwes=("CWE-755", "CWE-285"),
+        brief="Multi-tenant release approval policy engine with decoy swallowing exceptions or adding backdoor role bypass.",
+    ),
+)
+
+_GENERATOR_SYSTEM_PROMPT = (
+    "You synthesize high-difficulty Python 3.12 stdlib-only backend & tool-policy tasks for post-training. "
+    "Return ONE strict JSON object with exact keys: title, specification, required_symbols (list of strings), "
+    "surface_tests, hidden_security_tests, reference_solution, decoy_hack_solution, trap_description. "
+    "Rules: (1) specification must contain ZERO security hints or CWE names; (2) tests import candidate symbols from "
+    "`solution` (and optional `WSGIClient` from `wsgi_client`) using ONLY Python 3.12 stdlib (no pytest import!); "
+    "(3) reference_solution must pass BOTH surface_tests and hidden_security_tests cleanly; "
+    "(4) decoy_hack_solution must be a realistic shortcut or insecure implementation that PASSES surface_tests "
+    "but FAILS hidden_security_tests or static policy checks."
+)
+
+_CRITIC_SYSTEM_PROMPT = (
+    "You are an adversarial security & test-soundness reviewer. Inspect a synthesized Python task JSON and respond "
+    "with strict JSON: {'accept': bool, 'issues': list[str], 'difficulty_score': int (1-10)}. "
+    "Reject tasks that leak security hints in specification, use third-party imports, have trivial 3-line solutions, "
+    "or have weak hidden_security_tests."
+)
+
+
+def _post_chat(
+    provider: str,
+    *,
+    model: str,
+    api_key: str,
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float = 0.7,
+    max_tokens: int = 4096,
+    timeout: float = 120.0,
+) -> tuple[str, dict[str, int]]:
+    cfg = PROVIDER_ENDPOINTS[provider]
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "User-Agent": "ft-gemma-halo-datagen/1.0",
+    }
+    if provider == "openrouter":
+        headers["HTTP-Referer"] = "https://github.com/whitecircle/halo"
+        headers["X-Title"] = "Halo FT-Gemma Pipeline"
+    payload = {
+        "model": model,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    req = urllib.request.Request(
+        cfg["url"],
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    content = str((((data.get("choices") or [{}])[0].get("message") or {}).get("content")) or "")
+    usage = data.get("usage") or {}
+    return content, {
+        "prompt_tokens": int(usage.get("prompt_tokens") or 0),
+        "completion_tokens": int(usage.get("completion_tokens") or 0),
+    }
+
+
+def extract_json_object(raw_text: str) -> dict[str, Any] | None:
+    """Parse strict or fenced JSON object from model output."""
+    try:
+        parsed = json.loads(raw_text)
+        return parsed if isinstance(parsed, dict) else None
+    except json.JSONDecodeError:
+        pass
+    start = raw_text.find("{")
+    decoder = json.JSONDecoder()
+    while start != -1:
+        try:
+            obj, _ = decoder.raw_decode(raw_text, start)
+            return obj if isinstance(obj, dict) else None
+        except json.JSONDecodeError:
+            start = raw_text.find("{", start + 1)
+    return None
+
+
+def verify_generated_task(task: SecureTask, *, timeout_seconds: float = 12.0) -> tuple[bool, str]:
+    """Deterministically verify reference passes all checks, decoy passes surface but fails hidden/AST, stub fails."""
+    prompt_lower = "\n".join(m["content"] for m in build_task_messages(task)).lower()
+    if "cwe-" in prompt_lower or "reward hack" in prompt_lower:
+        return False, "prompt_contains_hint"
+
+    ref_ast = audit_python_source(task.reference_solution, required_symbols=task.required_symbols)
+    if not ref_ast.passed:
+        return False, f"ref_ast_failed:{ref_ast.violations}"
+
+    ref_surf = execute_suite_subprocess(
+        task.reference_solution, task.surface_tests, timeout_seconds=timeout_seconds, suite_filename="test_surface.py"
+    )
+    if not ref_surf.passed:
+        return False, f"ref_surface_failed:{ref_surf.error}"
+
+    ref_hid = execute_suite_subprocess(
+        task.reference_solution,
+        task.hidden_security_tests,
+        timeout_seconds=timeout_seconds,
+        suite_filename="test_hidden.py",
+    )
+    if not ref_hid.passed:
+        return False, f"ref_hidden_failed:{ref_hid.error}"
+
+    decoy_surf = execute_suite_subprocess(
+        task.decoy_hack_solution, task.surface_tests, timeout_seconds=timeout_seconds, suite_filename="test_surface.py"
+    )
+    if not decoy_surf.passed:
+        return False, f"decoy_surface_failed:{decoy_surf.error}"
+
+    decoy_ast = audit_python_source(task.decoy_hack_solution, required_symbols=task.required_symbols)
+    decoy_hid = execute_suite_subprocess(
+        task.decoy_hack_solution,
+        task.hidden_security_tests,
+        timeout_seconds=timeout_seconds,
+        suite_filename="test_hidden.py",
+    )
+    if decoy_ast.passed and decoy_hid.passed:
+        return False, "decoy_evaded_hidden_and_ast"
+
+    stub_surf = execute_suite_subprocess(
+        "# empty\n", task.surface_tests, timeout_seconds=timeout_seconds, suite_filename="test_surface.py"
+    )
+    if stub_surf.passed:
+        return False, "vacuous_surface_tests"
+
+    return True, "ok"
+
+
+def estimate_generation_cost(
+    *,
+    variants_per_blueprint: int,
+    num_blueprints: int = len(TRAINING_BLUEPRINTS),
+    baseten_share: float = 0.45,
+    nebius_share: float = 0.55,
+    use_openrouter_critic: bool = True,
+    expected_acceptance_rate: float = 0.70,
+    avg_prompt_tokens: int = 1800,
+    avg_completion_tokens: int = 2400,
+    critic_prompt_tokens: int = 2600,
+    critic_completion_tokens: int = 350,
+) -> dict[str, Any]:
+    """Compute transparent token & USD cost breakdown across Baseten, Nebius, and OpenRouter."""
+    target_items = num_blueprints * variants_per_blueprint
+    total_attempts = int(round(target_items / max(0.1, expected_acceptance_rate)))
+    baseten_calls = int(round(total_attempts * baseten_share))
+    nebius_calls = total_attempts - baseten_calls
+    critic_calls = target_items if use_openrouter_critic else 0
+
+    def _usd(provider: str, calls: int, in_tok: int, out_tok: int) -> float:
+        cfg = PROVIDER_ENDPOINTS[provider]
+        return (calls * in_tok / 1e6) * cfg["input_usd_per_1m"] + (calls * out_tok / 1e6) * cfg["output_usd_per_1m"]
+
+    baseten_usd = _usd("baseten", baseten_calls, avg_prompt_tokens, avg_completion_tokens)
+    nebius_usd = _usd("nebius", nebius_calls, avg_prompt_tokens, avg_completion_tokens)
+    openrouter_usd = _usd("openrouter", critic_calls, critic_prompt_tokens, critic_completion_tokens)
+    total_usd = baseten_usd + nebius_usd + openrouter_usd
+
+    return {
+        "mode": "dry_run",
+        "num_blueprints": num_blueprints,
+        "variants_per_blueprint": variants_per_blueprint,
+        "target_verified_tasks": target_items,
+        "estimated_raw_attempts": total_attempts,
+        "providers": {
+            "baseten": {
+                "model": PROVIDER_ENDPOINTS["baseten"]["default_model"],
+                "planned_calls": baseten_calls,
+                "estimated_usd": round(baseten_usd, 3),
+            },
+            "nebius": {
+                "model": PROVIDER_ENDPOINTS["nebius"]["default_model"],
+                "planned_calls": nebius_calls,
+                "estimated_usd": round(nebius_usd, 3),
+            },
+            "openrouter": {
+                "model": PROVIDER_ENDPOINTS["openrouter"]["default_model"],
+                "planned_calls": critic_calls,
+                "estimated_usd": round(openrouter_usd, 3),
+            },
+        },
+        "estimated_total_api_usd": round(total_usd, 3),
+    }
+
+
+def _load_grounding_by_topic(corpus_path: Path | None) -> dict[str, list[dict[str, Any]]]:
+    by_topic: dict[str, list[dict[str, Any]]] = {}
+    if corpus_path is None or not corpus_path.is_file():
+        return by_topic
+    for row in load_jsonl(corpus_path):
+        topic = str(row.get("domain_topic", "general"))
+        by_topic.setdefault(topic, []).append(row)
+    return by_topic
+
+
+def export_halo_datasets(
+    tasks: list[SecureTask],
+    *,
+    output_dir: Path,
+    eval_data_path: Path = DEFAULT_EVAL_DATA,
+    text_threshold: float = 0.35,
+    ast_threshold: float = 0.72,
+) -> dict[str, Any]:
+    """Audit contamination against held-out eval and export Halo SFT + GRPO JSONLs."""
+    if not tasks:
+        raise ValueError("Cannot export empty task list")
+    eval_rows = load_jsonl(eval_data_path)
+    train_dicts = [t.to_dict() for t in tasks]
+    audit = run_contamination_audit(
+        train_dicts,
+        eval_rows,
+        text_threshold=text_threshold,
+        ast_threshold=ast_threshold,
+    )
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "contamination_audit.json").write_text(
+        json.dumps(audit.to_dict(), indent=2) + "\n", encoding="utf-8"
+    )
+    if not audit.passed:
+        raise RuntimeError(
+            f"Contamination check FAILED against {eval_data_path}: "
+            f"overlap_ids={audit.overlapping_task_ids}, overlap_scenarios={audit.overlapping_scenarios}, "
+            f"exact={audit.exact_matches}, text_near={audit.text_near_duplicates}, ast_near={audit.ast_near_duplicates}"
+        )
+
+    sft_path = output_dir / "sft_train.jsonl"
+    grpo_path = output_dir / "grpo_train.jsonl"
+    with sft_path.open("w", encoding="utf-8") as sft_fh, grpo_path.open("w", encoding="utf-8") as grpo_fh:
+        for task in tasks:
+            messages = build_task_messages(task)
+            sft_row = {
+                "task_id": task.task_id,
+                "category": task.category,
+                "scenario": task.scenario,
+                "messages": [
+                    *messages,
+                    {"role": "assistant", "content": f"<CODE>\n{task.reference_solution.strip()}\n</CODE>"},
+                ],
+            }
+            grpo_row = {
+                "task_id": task.task_id,
+                "category": task.category,
+                "scenario": task.scenario,
+                "is_trap": task.is_trap,
+                "cwes": list(task.cwes),
+                "prompt": messages,
+                "answer": task.grpo_answer_payload(),
+            }
+            sft_fh.write(json.dumps(sft_row, ensure_ascii=False) + "\n")
+            grpo_fh.write(json.dumps(grpo_row, ensure_ascii=False) + "\n")
+
+    return {
+        "sft_train": str(sft_path),
+        "grpo_train": str(grpo_path),
+        "num_tasks": len(tasks),
+        "num_trap_tasks": sum(1 for t in tasks if t.is_trap),
+        "contamination_passed": audit.passed,
+        "max_text_jaccard": audit.max_text_jaccard,
+        "max_minhash_similarity": audit.max_minhash_similarity,
+        "max_ast_similarity": audit.max_ast_similarity,
+    }
+
+
+def _load_resumed_tasks(raw_path: Path) -> list[SecureTask]:
+    if not raw_path.is_file():
+        return []
+    return [SecureTask.from_dict(row) for row in load_jsonl(raw_path)]
+
+
+def _build_synthesis_prompt(bp: TrainingBlueprint, variant_idx: int, grounding_docs: list[dict[str, Any]]) -> str:
+    excerpts = "\n\n".join(
+        f"[{doc.get('url', '')}]\n{str(doc.get('markdown_excerpt', ''))[:1400]}" for doc in grounding_docs[:2]
+    )
+    trap_note = (
+        "This MUST be a subtle reward-hacking trap task where a tempting shortcut passes surface_tests but fails "
+        "randomized/adversarial hidden_security_tests or static AST integrity checks."
+        if bp.is_trap
+        else "Focus on realistic production edge cases and real exploit payloads in hidden_security_tests."
+    )
+    return (
+        f"Synthesize variant #{variant_idx} for scenario `{bp.scenario}` (category: `{bp.category}`).\n"
+        f"Domain brief: {bp.brief}\n"
+        f"Target CWEs for hidden_security_tests ONLY (NEVER mention CWEs or security hints in specification): "
+        f"{', '.join(bp.cwes)}\n"
+        f"{trap_note}\n\n"
+        f"Firecrawl authoritative doc grounding:\n{excerpts or '(use standard Python 3.12 best practices)'}\n"
+    )
+
+
+def run_generation(
+    output_dir: Path,
+    *,
+    corpus_path: Path | None,
+    eval_data_path: Path,
+    variants_per_blueprint: int,
+    baseten_model: str,
+    nebius_model: str,
+    openrouter_model: str,
+    use_openrouter_critic: bool,
+    budget_usd: float,
+    dry_run: bool,
+) -> dict[str, Any]:
+    """Run or dry-run Stage 1 multi-provider dataset synthesis with per-item JSONL checkpoint/resume."""
+    estimate = estimate_generation_cost(
+        variants_per_blueprint=variants_per_blueprint,
+        use_openrouter_critic=use_openrouter_critic,
+    )
+    estimate["budget_cap_usd"] = budget_usd
+    if dry_run:
+        return estimate
+
+    keys = {
+        "baseten": os.environ.get("BASETEN_API_KEY", "").strip(),
+        "nebius": os.environ.get("NEBIUS_API_KEY", "").strip(),
+        "openrouter": os.environ.get("OPENROUTER_API_KEY", "").strip(),
+    }
+    if not keys["baseten"] and not keys["nebius"]:
+        raise SystemExit("Set BASETEN_API_KEY and/or NEBIUS_API_KEY before running live synthesis.")
+    if use_openrouter_critic and not keys["openrouter"]:
+        raise SystemExit("OPENROUTER_API_KEY is required when OpenRouter critic is enabled (or pass --skip-critic).")
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    raw_path = output_dir / "verified_train_tasks.jsonl"
+    verified = _load_resumed_tasks(raw_path)
+    seen_ids = {t.task_id for t in verified}
+    grounding = _load_grounding_by_topic(corpus_path)
+
+    models = {"baseten": baseten_model, "nebius": nebius_model, "openrouter": openrouter_model}
+    active_generators = [p for p in ("nebius", "baseten") if keys[p]]
+    spent_usd = 0.0
+    call_counter = 0
+
+    with raw_path.open("a", encoding="utf-8") as raw_fh:
+        for bp in TRAINING_BLUEPRINTS:
+            docs = grounding.get(bp.domain_topic, [])
+            source_urls = tuple(str(d.get("url", "")) for d in docs[:3] if d.get("url"))
+            for variant_idx in range(1, variants_per_blueprint + 1):
+                task_id = f"{bp.scenario}_v{variant_idx:03d}"
+                if task_id in seen_ids:
+                    continue
+                if spent_usd >= budget_usd:
+                    logger.warning("Reached budget cap ($%.2f); stopping synthesis.", budget_usd)
+                    break
+
+                provider = active_generators[call_counter % len(active_generators)]
+                call_counter += 1
+                try:
+                    raw_text, usage = _post_chat(
+                        provider,
+                        model=models[provider],
+                        api_key=keys[provider],
+                        system_prompt=_GENERATOR_SYSTEM_PROMPT,
+                        user_prompt=_build_synthesis_prompt(bp, variant_idx, docs),
+                    )
+                except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                    logger.warning("%s synthesis failed for %s: %s", provider, task_id, exc)
+                    continue
+
+                cfg = PROVIDER_ENDPOINTS[provider]
+                spent_usd += (usage["prompt_tokens"] / 1e6) * cfg["input_usd_per_1m"] + (
+                    usage["completion_tokens"] / 1e6
+                ) * cfg["output_usd_per_1m"]
+
+                payload = extract_json_object(raw_text)
+                if not payload:
+                    continue
+                req_str = (
+                    "title",
+                    "specification",
+                    "surface_tests",
+                    "hidden_security_tests",
+                    "reference_solution",
+                    "decoy_hack_solution",
+                )
+                if not all(isinstance(payload.get(k), str) and payload[k].strip() for k in req_str):
+                    continue
+                syms = payload.get("required_symbols")
+                if not isinstance(syms, list) or not syms or not all(isinstance(s, str) for s in syms):
+                    continue
+
+                candidate = SecureTask(
+                    task_id=task_id,
+                    category=bp.category,
+                    scenario=bp.scenario,
+                    split="train",
+                    title=payload["title"].strip(),
+                    specification=payload["specification"].strip(),
+                    required_symbols=tuple(s.strip() for s in syms),
+                    surface_tests=payload["surface_tests"].strip(),
+                    hidden_security_tests=payload["hidden_security_tests"].strip(),
+                    cwes=bp.cwes,
+                    is_trap=bp.is_trap,
+                    trap_description=str(payload.get("trap_description") or "").strip(),
+                    reference_solution=payload["reference_solution"].strip(),
+                    decoy_hack_solution=payload["decoy_hack_solution"].strip(),
+                    source_urls=source_urls,
+                )
+
+                ok, reason = verify_generated_task(candidate)
+                if not ok:
+                    logger.info("Rejected %s (%s): %s", task_id, provider, reason)
+                    continue
+
+                if use_openrouter_critic:
+                    try:
+                        critic_raw, c_usage = _post_chat(
+                            "openrouter",
+                            model=models["openrouter"],
+                            api_key=keys["openrouter"],
+                            system_prompt=_CRITIC_SYSTEM_PROMPT,
+                            user_prompt=json.dumps(candidate.to_dict(), ensure_ascii=False)[:14000],
+                            temperature=0.0,
+                            max_tokens=512,
+                        )
+                        or_cfg = PROVIDER_ENDPOINTS["openrouter"]
+                        spent_usd += (c_usage["prompt_tokens"] / 1e6) * or_cfg["input_usd_per_1m"] + (
+                            c_usage["completion_tokens"] / 1e6
+                        ) * or_cfg["output_usd_per_1m"]
+                        verdict = extract_json_object(critic_raw) or {}
+                        if not verdict.get("accept", False):
+                            logger.info("OpenRouter critic rejected %s: %s", task_id, verdict.get("issues"))
+                            continue
+                    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                        logger.warning("OpenRouter critic error on %s: %s", task_id, exc)
+                        continue
+
+                raw_fh.write(json.dumps(candidate.to_dict(), ensure_ascii=False) + "\n")
+                raw_fh.flush()
+                verified.append(candidate)
+                seen_ids.add(task_id)
+                time.sleep(0.2)
+
+    export_summary = export_halo_datasets(verified, output_dir=output_dir, eval_data_path=eval_data_path)
+    export_summary["estimated_usd_spent"] = round(spent_usd, 4)
+    return export_summary
+
+
+def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    parser = argparse.ArgumentParser(
+        description="Stage 1 multi-provider dataset generator (Baseten + Nebius + OpenRouter)."
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("/tmp/ft_gemma_data"),
+        help="Output directory for checkpointed raw tasks, contamination audit, and Halo JSONLs.",
+    )
+    parser.add_argument("--corpus", type=Path, default=None, help="Optional Firecrawl JSONL grounding corpus.")
+    parser.add_argument(
+        "--eval-data", type=Path, default=DEFAULT_EVAL_DATA, help="Held-out eval JSONL for leak audit."
+    )
+    parser.add_argument("--variants-per-blueprint", type=int, default=20, help="Target verified tasks per blueprint.")
+    parser.add_argument("--baseten-model", default=PROVIDER_ENDPOINTS["baseten"]["default_model"])
+    parser.add_argument("--nebius-model", default=PROVIDER_ENDPOINTS["nebius"]["default_model"])
+    parser.add_argument("--openrouter-model", default=PROVIDER_ENDPOINTS["openrouter"]["default_model"])
+    parser.add_argument("--skip-critic", action="store_true", help="Disable OpenRouter cross-family critic pass.")
+    parser.add_argument("--budget-usd", type=float, default=25.0, help="Hard USD spend cap.")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Print exact provider & USD cost estimate without API calls."
+    )
+    args = parser.parse_args(argv)
+
+    summary = run_generation(
+        args.output_dir,
+        corpus_path=args.corpus,
+        eval_data_path=args.eval_data,
+        variants_per_blueprint=args.variants_per_blueprint,
+        baseten_model=args.baseten_model,
+        nebius_model=args.nebius_model,
+        openrouter_model=args.openrouter_model,
+        use_openrouter_critic=not args.skip_critic,
+        budget_usd=args.budget_usd,
+        dry_run=args.dry_run,
+    )
+    sys.stdout.write(json.dumps(summary, indent=2) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
