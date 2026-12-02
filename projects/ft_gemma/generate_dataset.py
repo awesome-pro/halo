@@ -245,7 +245,6 @@ def _post_chat(
     max_tokens: int = 16384,
     timeout: float = 150.0,
     use_json_mode: bool = False,
-    disable_reasoning: bool = False,
 ) -> tuple[str, dict[str, int]]:
     cfg = PROVIDER_ENDPOINTS[provider]
     headers = {
@@ -267,8 +266,6 @@ def _post_chat(
     }
     if use_json_mode:
         payload["response_format"] = {"type": "json_object"}
-    if disable_reasoning and provider == "openrouter":
-        payload["reasoning"] = {"enabled": False}
     req = urllib.request.Request(
         cfg["url"],
         data=json.dumps(payload).encode("utf-8"),
@@ -790,8 +787,7 @@ def run_generation(
                     user_prompt=json.dumps(candidate.to_dict(), ensure_ascii=False)[:14000],
                     temperature=0.0,
                     max_tokens=1024,
-                    use_json_mode=True,
-                    disable_reasoning=True,
+                    use_json_mode=False,
                 )
                 _add_spend("openrouter", c_usage)
                 verdict = extract_json_object(critic_raw) or {}
