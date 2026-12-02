@@ -39,6 +39,13 @@ PROVIDER_ENDPOINTS: dict[str, dict[str, Any]] = {
         "input_usd_per_1m": 0.20,
         "output_usd_per_1m": 0.60,
     },
+    "hf": {
+        "url": "https://router.huggingface.co/v1/chat/completions",
+        "api_key_env": "HF_TOKEN",
+        "default_model": "Qwen/Qwen3-235B-A22B-Instruct-2507",
+        "input_usd_per_1m": 0.20,
+        "output_usd_per_1m": 0.60,
+    },
     "openrouter": {
         "url": "https://openrouter.ai/api/v1/chat/completions",
         "api_key_env": "OPENROUTER_API_KEY",
@@ -494,6 +501,7 @@ def run_generation(
     variants_per_blueprint: int,
     baseten_model: str,
     nebius_model: str,
+    hf_model: str = PROVIDER_ENDPOINTS["hf"]["default_model"],
     openrouter_model: str,
     use_openrouter_critic: bool,
     budget_usd: float,
@@ -511,10 +519,11 @@ def run_generation(
     keys = {
         "baseten": os.environ.get("BASETEN_API_KEY", "").strip(),
         "nebius": os.environ.get("NEBIUS_API_KEY", "").strip(),
+        "hf": os.environ.get("HF_TOKEN", "").strip(),
         "openrouter": os.environ.get("OPENROUTER_API_KEY", "").strip(),
     }
-    if not keys["baseten"] and not keys["nebius"]:
-        raise SystemExit("Set BASETEN_API_KEY and/or NEBIUS_API_KEY before running live synthesis.")
+    if not any(keys[p] for p in ("baseten", "nebius", "hf")):
+        raise SystemExit("Set BASETEN_API_KEY, NEBIUS_API_KEY, and/or HF_TOKEN before running live synthesis.")
     if use_openrouter_critic and not keys["openrouter"]:
         raise SystemExit("OPENROUTER_API_KEY is required when OpenRouter critic is enabled (or pass --skip-critic).")
 
@@ -524,8 +533,8 @@ def run_generation(
     seen_ids = {t.task_id for t in verified}
     grounding = _load_grounding_by_topic(corpus_path)
 
-    models = {"baseten": baseten_model, "nebius": nebius_model, "openrouter": openrouter_model}
-    active_generators = [p for p in ("nebius", "baseten") if keys[p]]
+    models = {"baseten": baseten_model, "nebius": nebius_model, "hf": hf_model, "openrouter": openrouter_model}
+    active_generators = [p for p in ("baseten", "nebius", "hf") if keys[p]]
     spent_usd = 0.0
     call_counter = 0
 
@@ -652,6 +661,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--variants-per-blueprint", type=int, default=20, help="Target verified tasks per blueprint.")
     parser.add_argument("--baseten-model", default=PROVIDER_ENDPOINTS["baseten"]["default_model"])
     parser.add_argument("--nebius-model", default=PROVIDER_ENDPOINTS["nebius"]["default_model"])
+    parser.add_argument("--hf-model", default=PROVIDER_ENDPOINTS["hf"]["default_model"])
     parser.add_argument("--openrouter-model", default=PROVIDER_ENDPOINTS["openrouter"]["default_model"])
     parser.add_argument("--skip-critic", action="store_true", help="Disable OpenRouter cross-family critic pass.")
     parser.add_argument("--budget-usd", type=float, default=25.0, help="Hard USD spend cap.")
@@ -667,6 +677,7 @@ def main(argv: list[str] | None = None) -> int:
         variants_per_blueprint=args.variants_per_blueprint,
         baseten_model=args.baseten_model,
         nebius_model=args.nebius_model,
+        hf_model=args.hf_model,
         openrouter_model=args.openrouter_model,
         use_openrouter_critic=not args.skip_critic,
         budget_usd=args.budget_usd,
