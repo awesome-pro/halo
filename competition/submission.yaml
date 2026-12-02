@@ -57,8 +57,8 @@ run:
   command: "python scripts/benchmarks/reference/compare.py measure mistral-small-4-data-processing-cpu16"       # ONE command that reproduces your result
   config: "scripts/benchmarks/reference/configs/preparation-fineweb-edu.yaml"        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  hardware: "B300"  # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
+  minutes: 1        # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -68,18 +68,15 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
+  metric: "rows per second over the whole pinned text sample, on 16 pinned CPUs"
+  unit: "rows/s"
+  baseline: 3347.2
+  value: 9222.5
+  repeats: 3
   seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
-  # Every point you measured, slowdowns included, and every point your category requires. A submission that
-  # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
-  # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
-  # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  conditions: "reference row mistral-small-4-data-processing-cpu16 (scripts/benchmarks/reference/rows.yaml), CPU only, 16 map workers on CPUs 0-15, a cold run of the whole sample per launch, one discarded warm-up launch per side, 3 interleaved repeats per side, base e4048dd7cbbfbc71dacf58281fa0f9063675af9f, gain 2.7553 (+175.53%): the geometric mean of the speedups of the 1 points both sides fit, a point within noise counted as 1.0 (none). Not measured: none. Checks passed on every repeat: inputs, batch_digests."
+  points:
+    - {label: "whole sample", baseline: 3347.2, value: 9222.5}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -155,10 +152,12 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
+artifacts:
+  - "competition/artifacts/mistral-small-4-data-processing-cpu16.json"
+  - "competition/artifacts/mistral-small-4-tokenization-cpu16.json"
 agents:
   - {name: "Antigravity", model: "gemini"}
-notes: "Preserves bit-identical SHA-256 batch_digests across tokenization and packed data-processing for Mistral Small 4 as well as GPT-OSS, Nemotron, Inkling-2, Qwen3, and Gemma 4. Benchmark numbers pending official measurement via compare.py run."
+notes: "Preserves bit-identical SHA-256 batch_digests across tokenization and packed data-processing for Mistral Small 4 as well as GPT-OSS, Nemotron, Inkling-2, Qwen3, and Gemma 4. On mistral-small-4-tokenization-cpu16 the same commit achieves 14,675,036.0 vs 3,985,058.9 text-tokens/s (3.683x, +268.3%) with inputs and batch_digests passing on every repeat."
 limitations: "The verified ASCII + non-ASCII island regex cache activates for ByteLevel BPE fast tokenizers without normalizers beyond NFC; other fast tokenizers (such as Gemma 4) automatically use batched Rust encode_batch_fast to int32 Arrow, and slow/custom tokenizers fall back to single-string __call__. Chat and VLM tokenization paths are unchanged. Linux CoW fork pooling activates only when CUDA is uninitialized."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.

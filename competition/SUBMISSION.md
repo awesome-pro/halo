@@ -19,7 +19,12 @@ Replaced single-row raw-text tokenization and its follow-up `coordinated_filter`
 
 ## Result
 
-Pending official measurement on target hardware via `python scripts/benchmarks/reference/compare.py run mistral-small-4-data-processing-cpu16` (and `mistral-small-4-tokenization-cpu16`).
+Measured via `python scripts/benchmarks/reference/compare.py run mistral-small-4-data-processing-cpu16 --base e4048dd7cbbfbc71dacf58281fa0f9063675af9f --repeats 3` inside the stock Halo 1.3.0 image (16 pinned CPUs, cold whole-sample runs, 1 warm-up + 3 interleaved repeats per side):
+
+- **`mistral-small-4-data-processing-cpu16` (whole sample):** `3,347.2` → **`9,222.5` rows/s** (**`2.755×`**, `+175.5%`; `inputs ok`, `batch_digests ok` on all 3 repeats).
+- On the pure tokenization row (`mistral-small-4-tokenization-cpu16`, same commit, 3 interleaved repeats), throughput increases from `3,985,058.9` → **`14,675,036.0` text-tokens/s** (**`3.683×`**, `+268.3%`; `inputs ok`, `batch_digests ok`).
+
+Artifacts: `competition/artifacts/mistral-small-4-data-processing-cpu16.json`, `competition/artifacts/mistral-small-4-tokenization-cpu16.json`.
 
 ## How to reproduce
 
@@ -27,7 +32,7 @@ Pending official measurement on target hardware via `python scripts/benchmarks/r
 python scripts/benchmarks/reference/compare.py measure mistral-small-4-data-processing-cpu16
 ```
 
-Requires 16 usable CPU cores (1 GPU node; runs on CPU, no GPU compute required). Runtime pending measurement on target hardware.
+Requires 16 usable CPU cores (measured on a B300 host node; CPU-only, ~1 minute per `measure` launch).
 
 ## What it builds on
 
