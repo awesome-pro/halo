@@ -16,6 +16,7 @@ import transformers.models.inkling2_loop.modeling_inkling2_loop as inkling2_loop
 from transformers.loss.loss_utils import ForCausalLMLoss
 
 from halo.kernels.attention_residual import attention_residual, warm_attention_residual_kernels
+from halo.kernels.inkling2_attention import CompactRelativeBias
 from halo.kernels.inkling2_norms import (
     dual_rms_norm_cat,
     l2_clip,
@@ -43,6 +44,7 @@ UPSTREAM_MESSAGE_ATTENTION_RESIDUAL_FORWARD = inkling2_loop_modeling.Inkling2Loo
 # whether a row restarts.
 _CROSSING_TAPS_ATTR = "_inkling2_crossing_taps"
 _RESTARTS_ATTR = "_inkling2_restarts"
+_NO_CROSSING_ATTR = "_inkling2_no_crossing"
 
 
 def _router_forward(self, hidden_states: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -144,8 +146,9 @@ def _relative_distance_forward(upstream):
 
 
 def _relative_position_bias_forward(upstream):
-    """Under ``inkling2_relative_flex``, the ``[batch, heads, q_len, rel_extent]`` logits in place of the dense
-    ``[batch, heads, q_len, kv_len]`` bias the eager path adds."""
+    """Under ``inkling2_relative_flex``, returns an unmaterialized ``CompactRelativeBias(relative_states, proj)`` on
+    CUDA (so attention never saves a full ``[batch, heads, q_len, rel_extent]`` buffer across checkpoint boundaries) or
+    the compact ``[batch, heads, q_len, rel_extent]`` logits off CUDA."""
 
     def forward(self, hidden_states, relative_distance, position_ids):
         # A KV-cache decode step has fewer queries than keys and runs the eager attention.
@@ -157,6 +160,12 @@ def _relative_position_bias_forward(upstream):
             return upstream(self, hidden_states, relative_distance, position_ids)
         relative_states = self.linear(hidden_states).view(*hidden_states.shape[:-1], self.num_heads, -1)
         relative_states = self.norm(relative_states, position_ids)
+        if (
+            relative_states.device.type == "cuda"
+            and relative_states.dtype in (torch.bfloat16, torch.float16, torch.float32)
+            and not hasattr(self.proj, "_local_tensor")
+        ):
+            return CompactRelativeBias(relative_states, self.proj)
         # relative_states: [batch, q_len, num_heads, d_rel] -> [batch, num_heads, q_len, rel_extent]
         return (relative_states @ self.proj).transpose(1, 2)
 
@@ -203,6 +212,8 @@ def _decoder_layer_forward(upstream):
 def crossing_taps(position_ids: torch.Tensor, kernel_size: int) -> tuple[tuple[int, torch.Tensor], ...]:
     """Per lag, the tokens of a one-row ``position_ids`` whose tap at that lag reaches into the previous document:
     ``position < lag <= token index``. Empty on a row holding one document."""
+    if getattr(position_ids, _NO_CROSSING_ATTR, False):
+        return ()
     cache = getattr(position_ids, _CROSSING_TAPS_ATTR, None)
     if cache is None:
         cache = {}
@@ -585,6 +596,9 @@ def _loop_text_model_forward(
         past_seen_tokens = cache.get_seq_length() if cache is not None else 0
         position_ids = torch.arange(inputs_embeds.shape[1], device=inputs_embeds.device) + past_seen_tokens
         position_ids = position_ids.unsqueeze(0)
+        if past_seen_tokens == 0:
+            setattr(position_ids, _RESTARTS_ATTR, False)
+            setattr(position_ids, _NO_CROSSING_ATTR, True)
 
     if not isinstance(causal_mask_mapping := attention_mask, dict):
         mask_kwargs = {
@@ -788,12 +802,14 @@ def _patch_module(modeling, prefix: str, decoder_layers: tuple[str, ...]) -> Non
     causal_lm = cls("ForCausalLM")
     cond_gen = cls("ForConditionalGeneration")
     output_cls = cls("CausalLMOutputWithPast")
-    verify_upstream_parameters(causal_lm.forward, _CAUSAL_LM_PARAMETERS, "_build_fused_causal_lm_forward")
-    verify_upstream_parameters(cond_gen.forward, _COND_GEN_PARAMETERS, "_build_fused_cond_gen_forward")
-    patch_layer_forward(causal_lm, _build_fused_causal_lm_forward(causal_lm.forward, output_cls))
-    patch_layer_forward(cond_gen, _build_fused_cond_gen_forward(cond_gen.forward, output_cls))
-    causal_lm._halo_fused_head_skip_logits = True
-    cond_gen._halo_fused_head_skip_logits = True
+    if not getattr(causal_lm, "_halo_fused_head_skip_logits", False):
+        verify_upstream_parameters(causal_lm.forward, _CAUSAL_LM_PARAMETERS, "_build_fused_causal_lm_forward")
+        patch_layer_forward(causal_lm, _build_fused_causal_lm_forward(causal_lm.forward, output_cls))
+        causal_lm._halo_fused_head_skip_logits = True
+    if not getattr(cond_gen, "_halo_fused_head_skip_logits", False):
+        verify_upstream_parameters(cond_gen.forward, _COND_GEN_PARAMETERS, "_build_fused_cond_gen_forward")
+        patch_layer_forward(cond_gen, _build_fused_cond_gen_forward(cond_gen.forward, output_cls))
+        cond_gen._halo_fused_head_skip_logits = True
 
 
 _BLOCK_RESIDUAL_CLASSES = (
