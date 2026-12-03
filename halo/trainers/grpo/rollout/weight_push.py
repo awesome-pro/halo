@@ -18,6 +18,7 @@ from transformers.core_model_loading import rename_source_key
 from halo.checkpoint.hub_layout import export_conversions, reversed_export_transforms, revert_conversions
 from halo.diagnostics.profiling import log_cuda_memory
 from halo.distributed.expert_parallel.families.roster import ep_layer_classes, ep_layer_classes_for_config
+from halo.distributed.expert_parallel.moe_layer.gather import EPGatherMixin
 from halo.distributed.expert_parallel.moe_layer.layer import EPMoELayerBase, named_ep_layers
 from halo.distributed.fsdp import reshard_fsdp2_modules
 from halo.distributed.lora_fold import lora_folded_data
@@ -82,12 +83,26 @@ def _dense_params(
     """All but the EP experts and the hand-sliced TP shards, which are not DTensors and go gathered through the
     drain."""
     hand_sliced = hand_sliced_suffixes(model)
+    if not ep_layers:
+        for name, param in model.named_parameters():
+            if hand_sliced and name.endswith(hand_sliced):
+                continue
+            yield name, param
+        return
+    # Fast O(1) id lookup for standard EPGatherMixin layers; falls back to is_expert_param if overridden.
+    expert_ids: set[int] = set()
+    custom_ep: list[tuple[str, EPMoELayerBase]] = []
+    for root, layer in ep_layers.items():
+        if type(layer).is_expert_param is EPGatherMixin.is_expert_param:
+            expert_ids.update(id(param) for _, param in layer.expert_named_params())
+        else:
+            custom_ep.append((root, layer))
     for name, param in model.named_parameters():
-        expert = any(
-            name.startswith(root + ".") and layer.is_expert_param(name[len(root) + 1 :])
-            for root, layer in ep_layers.items()
-        )
-        if expert or (hand_sliced and name.endswith(hand_sliced)):
+        if id(param) in expert_ids or (hand_sliced and name.endswith(hand_sliced)):
+            continue
+        if custom_ep and any(
+            name.startswith(root + ".") and layer.is_expert_param(name[len(root) + 1 :]) for root, layer in custom_ep
+        ):
             continue
         yield name, param
 
@@ -657,6 +672,7 @@ def _send_dense_weights(
     *,
     guard: DeferredRankFailure | None = None,
     writer: PackedRingWriter | None = None,
+    dense_params: Iterable[tuple[str, torch.nn.Parameter]] | None = None,
     forwarding_rank: int = FORWARDING_RANK,
 ) -> None:
     """COLLECTIVE. Coalesces uniform 1-D ``Shard(0)`` FSDP2 dense params into bounded byte broadcasts to
@@ -691,7 +707,7 @@ def _send_dense_weights(
         elif forwarder is not None:
             forwarder.send(name, data)
 
-    for name, param in _dense_params(model, ep_layers):
+    for name, param in _dense_params(model, ep_layers) if dense_params is None else dense_params:
         if id(param) in folds:
             folded.add(id(param))
         shard0 = _coalescable_shard0(param, folds)
@@ -794,11 +810,16 @@ def gather_and_send_weights(
         has_hand_sliced=bool(hand_sliced_suffixes(model)),
         has_engine_buffers=has_engine_buffers,
     ):
-        manifest, ep_plan = build_vllm_manifest(ep_layers, _dense_params(model, ep_layers))
+        dense_params = list(_dense_params(model, ep_layers))
+        if ep_layers or dense_params:
+            guard.run(sender.open_streamed_update)
+        manifest, ep_plan = build_vllm_manifest(ep_layers, dense_params)
         writer = guard.run(partial(start_vllm_ring_writer, sender, manifest)) if manifest else None
         try:
             stream_ep_weights_to_vllm(ep_plan, writer, guard, forwarding_rank=FORWARDING_RANK)
-            _send_dense_weights(model, ep_layers, None, folds, guard=guard, writer=writer)
+            _send_dense_weights(model, ep_layers, None, folds, guard=guard, writer=writer, dense_params=dense_params)
+            if writer is not None:
+                guard.run(writer.flush)
         finally:
             if writer is not None:
                 writer.close()
@@ -849,7 +870,7 @@ def sync_weights_to_client(
     flush = DeferredRankFailure("weight-sync flush to the rollout engine")
     if forwarding and client is None:
         flush.run(_reject_missing_client)
-    if sender is not None:
+    if sender is not None and getattr(sender, "CO_LOADED_PARAM_GROUPS", ()):
         sender.scope_co_load_groups(name for name, _ in model.named_modules())
     try:
         gather_and_send_weights(model, sender, fold_adapters=fold_adapters, precision=precision)

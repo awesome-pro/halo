@@ -14,6 +14,7 @@ import datetime
 import json
 import math
 import os
+import threading
 import time
 from types import SimpleNamespace
 
@@ -424,24 +425,27 @@ def test_gather_cat_to_rank_uses_broadcast_and_preserves_bits_and_symmetry(tmp_p
     assert all(c["broadcast"] == 3 * (world - 1) for c in counts), counts
 
 
-def test_interleave_gate_up_out_and_exhaustive_u16_to_u32_bit_packing():
-    """Verifies ``interleave_gate_up(..., out=)`` and proves the Triton kernel's ``int16 -> int32`` bit-packing
-    formula matches PyTorch bit-for-bit across all 65,536 16-bit patterns (including -0.0, NaN, negative ints)."""
-    # Exhaustive check of all 65,536 16-bit bit patterns.
+def test_interleave_gate_up_out_and_bit_exactness():
+    """Verifies ``interleave_gate_up`` with ``out=`` (contiguous & strided) and ``out=None`` across all 65,536 16-bit
+    patterns (including -0.0, NaN payloads), 1D/2D/3D odd/even shapes, and 0-element tensors."""
     all_u16 = torch.arange(65536, dtype=torch.int32).to(torch.int16)
     gate_bf16 = all_u16.view(torch.bfloat16)
     up_bf16 = all_u16.flip(0).view(torch.bfloat16)
 
-    # Exact arithmetic performed inside _interleave_u16_kernel.
-    g_i32 = gate_bf16.view(torch.int16).to(torch.int32) & 0xFFFF
-    u_i32 = up_bf16.view(torch.int16).to(torch.int32)
-    packed_kernel = (g_i32 | (u_i32 << 16)).view(torch.bfloat16)
+    expected = torch.empty(2 * 65536, dtype=torch.bfloat16)
+    expected[0::2] = gate_bf16
+    expected[1::2] = up_bf16
 
-    ref = interleave_gate_up(gate_bf16, up_bf16)
-    assert packed_kernel.view(torch.int16).equal(ref.view(torch.int16))
+    got_alloc = interleave_gate_up(gate_bf16, up_bf16)
+    assert got_alloc.view(torch.int16).equal(expected.view(torch.int16))
 
-    # Direct write into pre-allocated out= buffer across 1D/2D/3D and odd/even widths.
-    for shape in [(3,), (2, 5), (2, 3, 7), (4, 8, 16)]:
+    got_out = torch.empty_like(expected)
+    ret = interleave_gate_up(gate_bf16, up_bf16, out=got_out)
+    assert ret is got_out
+    assert got_out.view(torch.int16).equal(expected.view(torch.int16))
+
+    # Direct write into contiguous & non-contiguous out= buffers across 1D/2D/3D and odd/even/zero widths.
+    for shape in [(0,), (3,), (2, 5), (2, 3, 7), (4, 8, 16)]:
         for dtype in (torch.bfloat16, torch.float16, torch.float32):
             g = torch.randn(*shape, dtype=dtype)
             u = torch.randn(*shape, dtype=dtype)
@@ -449,6 +453,54 @@ def test_interleave_gate_up_out_and_exhaustive_u16_to_u32_bit_packing():
             ret = interleave_gate_up(g, u, out=out)
             assert ret is out
             assert torch.equal(out, interleave_gate_up(g, u))
+            if shape[-1] > 0:
+                padded = torch.empty(*shape[:-1], 2 * shape[-1] + 2, dtype=dtype)
+                strided = padded[..., : 2 * shape[-1]]
+                ret_s = interleave_gate_up(g, u, out=strided)
+                assert ret_s is strided
+                assert torch.equal(strided, interleave_gate_up(g, u))
+
+
+def test_streamed_vllm_defers_open_wait_across_ring_slots(monkeypatch):
+    """While session open is in flight, PackedRingWriter pre-gathers into rotating ring slabs instead of stalling on
+    buffer 0, then drains all pre-gathered buffers in manifest order once slots wrap or flush runs."""
+    monkeypatch.setattr(packed_broadcast, "PACKED_BUFFER_BYTES", 2400)
+    real_hub = gather_module.to_hub_expert_tensors
+    monkeypatch.setattr(
+        gather_module,
+        "to_hub_expert_tensors",
+        lambda layout, tensors, *, device: real_hub(layout, tensors, device="cpu"),
+    )
+    model = _wrap_single_rank_ep(_tiny_gptoss_model(seed=19))
+    ref_sender = RecordingSender(keep_values=True)
+    sync_weights_to_client(model, ref_sender, is_main=True, is_tp_main=True)
+    expected = {p.name: p.value for p in ref_sender.params}
+
+    server = FakeVLLMServer()
+    try:
+        client = VLLMWeightSyncClient(base_url=server.url, connection_timeout=5.0)
+        comm = _CapturingCommunicator(torch.device("cpu"))
+        client._transport = comm
+        client._sync_device = torch.device("cpu")
+
+        # Slow down _open_update briefly so layers 0..N pre-gather into ring slabs while open_call is alive.
+        orig_open = client._open_update
+        opened_gate = threading.Event()
+
+        def slow_open():
+            opened_gate.wait(timeout=0.05)
+            orig_open()
+
+        monkeypatch.setattr(client, "_open_update", slow_open)
+        sync_weights_to_client(model, client, is_main=True, is_tp_main=True)
+
+        update_info = server.bodies["/update_weights"]["update_info"]
+        unpacked = _unpack_vllm_packed_consumer(update_info, comm.buffers, buffer_size_bytes=2400)
+        assert set(unpacked) == set(expected)
+        for name, ref_tensor in expected.items():
+            assert unpacked[name].view(torch.uint8).equal(ref_tensor.contiguous().view(torch.uint8)), name
+    finally:
+        server.close()
 
 
 class _MixedDenseModel(nn.Module):

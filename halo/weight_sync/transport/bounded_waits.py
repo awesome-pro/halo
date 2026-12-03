@@ -11,8 +11,8 @@ from halo.env import env_positive_float
 # Covers the update RPC that declares a chunk and the drain of its broadcasts. Read once at import so a malformed
 # value cannot raise mid-RL-step.
 CHUNK_SYNC_TIMEOUT_S = env_positive_float("HALO_NCCL_SYNC_TIMEOUT_SECONDS", 600.0)
-# Short adaptive poll backoff (50 us -> 200 us -> 1 ms) trims per-buffer tail latency while still yielding the GIL.
-_POLL_BACKOFF_S = (0.00005, 0.0002, 0.001)
+# Short adaptive poll backoff (50 us -> 100 us -> 200 us -> 500 us) trims per-buffer tail latency while yielding GIL.
+_POLL_BACKOFF_S = (0.00005, 0.0001, 0.0002, 0.0005)
 
 
 @contextmanager

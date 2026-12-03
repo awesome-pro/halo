@@ -51,7 +51,8 @@ class ExpertGather:
             stream = torch.cuda.current_stream()
             stream.wait_event(self._ready)
             for tensor in gathered.values():
-                tensor.record_stream(stream)
+                if tensor.is_cuda:
+                    tensor.record_stream(stream)
         return to_hub_expert_tensors(self._layout, gathered, device=self._device) if gathered else {}
 
 

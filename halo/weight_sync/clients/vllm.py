@@ -344,6 +344,9 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
             self._transport.abort()
         self._packed_streams = None
         self._stream_state = None
+        if self._early_open_call is not None:
+            self._early_open_call.join(CLEANUP_TIMEOUT_S)
+            self._early_open_call = None
         if self._unique_id_store is not None:
             # Frees group_port; a comm thread parked in ncclCommInitRank still holds the store.
             self._unique_id_store.close()
@@ -354,6 +357,7 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
         # Created once on the communicator's device; flushes are serialized.
         self._packed_streams: list[torch.cuda.Stream] | None = None
         self._stream_state: _StreamedUpdateState | None = None
+        self._early_open_call: AsyncCall | None = None
 
     def _ensure_packed_streams(self, device: torch.device) -> list[torch.cuda.Stream] | None:
         if self._packed_streams is None and torch.device(device).type == "cuda":
@@ -388,8 +392,22 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
                 f"taken there once init_communicator ran."
             )
 
+    @property
+    def is_stream_opening(self) -> bool:
+        """Whether the background session-open RPC (verify + pause + start_weight_update) is still in flight."""
+        state = self._stream_state
+        return state is not None and state.open_call is not None and state.open_call.is_alive()
+
+    def open_streamed_update(self) -> None:
+        """Start the background session-open RPC ahead of manifest planning so pause overlaps manifest prep."""
+        if self._unusable_reason is not None:
+            raise RuntimeError(self._unusable_reason)
+        self._ensure_packed_streams(self._require_communicator().device)
+        if self._early_open_call is None:
+            self._early_open_call = AsyncCall(self._open_update, name="weight-update session open")
+
     def begin_streamed_update(self, manifest: Sequence[tuple[str, torch.dtype, tuple[int, ...]]]) -> None:
-        """Overlap session open with Layer 0's gather; ``/update_weights`` fires once buffer 0 is ready."""
+        """Overlap session open with initial gathers; ``/update_weights`` fires once ready to send."""
         if self._unusable_reason is not None:
             raise RuntimeError(self._unusable_reason)
         self._ensure_packed_streams(self._require_communicator().device)
@@ -400,11 +418,14 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
             names.append(name)
             dtype_names.append(str(dtype).split(".")[-1])
             shapes.append(list(shape))
+        open_call, self._early_open_call = self._early_open_call, None
+        if open_call is None:
+            open_call = AsyncCall(self._open_update, name="weight-update session open")
         self._stream_state = _StreamedUpdateState(
             names=names,
             dtype_names=dtype_names,
             shapes=shapes,
-            open_call=AsyncCall(self._open_update, name="weight-update session open"),
+            open_call=open_call,
         )
 
     def _await_stream_declared(self) -> AsyncCall:
@@ -495,6 +516,9 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
         self._chunks_sent = 0
 
     def abort_weight_update(self) -> None:
+        early, self._early_open_call = self._early_open_call, None
+        if early is not None:
+            early.join(CLEANUP_TIMEOUT_S)
         state, self._stream_state = self._stream_state, None
         if state is not None:
             if state.open_call is not None:

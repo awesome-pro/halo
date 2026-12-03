@@ -1,7 +1,7 @@
 """Single-RPC streamed packed broadcast driver for :class:`~halo.weight_sync.clients.vllm.VLLMWeightSyncClient`.
 
-Pre-declares the BF16 hub manifest in one ``/update_weights`` RPC while overlapping session open with Layer 0's EP
-gather, streaming packed buffers through 2-slot rotating GPU ring slabs with GPU-event handoff."""
+Pre-declares the BF16 hub manifest in one ``/update_weights`` RPC while overlapping session open with initial EP
+gathers, streaming packed buffers through rotating GPU ring slabs with GPU-event handoff."""
 
 from __future__ import annotations
 
@@ -27,11 +27,15 @@ ManifestEntry = tuple[str, torch.dtype, tuple[int, ...]]
 
 
 def hub_param_name(name: str, ep_layers: dict[str, EPMoELayerBase]) -> str:
-    """Resolve a parameter path through its owning EP layer's ``to_hub_key`` mapping."""
-    for layer_name, layer in ep_layers.items():
-        prefix = f"{layer_name}."
-        if name.startswith(prefix):
-            return prefix + layer.FAMILY.to_hub_key(name[len(prefix) :])
+    """Resolve a parameter path through its owning EP layer's ``to_hub_key`` mapping in O(path depth)."""
+    if not ep_layers:
+        return name
+    idx = name.find(".")
+    while idx != -1:
+        layer = ep_layers.get(name[:idx])
+        if layer is not None:
+            return f"{name[:idx]}.{layer.FAMILY.to_hub_key(name[idx + 1 :])}"
+        idx = name.find(".", idx + 1)
     return name
 
 
@@ -123,6 +127,7 @@ class PackedRingWriter:
         self._slot_sizes = [max((p.nbytes for p in plans[s::num_slots]), default=0) for s in range(num_slots)]
         self._send_done: list[torch.cuda.Event | None] = [None] * num_slots
         self._inflight: deque[torch.cuda.Event] = deque()
+        self._pending_sends: list[tuple[torch.Tensor, int, torch.cuda.Event | None]] = []
         self._buf_idx = 0
         self._slice_idx = 0
 
@@ -130,10 +135,32 @@ class PackedRingWriter:
     def device(self) -> torch.device:
         return self._device
 
+    def _submit(self, buf: torch.Tensor, slot: int, ready: torch.cuda.Event | None) -> None:
+        done = self._client.send_streamed_buffer(buf, slot=slot, ready=ready)
+        self._send_done[slot] = done
+        if done is not None:
+            self._inflight.append(done)
+            if len(self._inflight) > _MAX_INFLIGHT_BUFFERS:
+                self._client.wait_streamed_event(self._inflight.popleft())
+
+    def _drain_pending_sends(self) -> None:
+        if not self._pending_sends:
+            return
+        pending, self._pending_sends = self._pending_sends, []
+        for buf, slot, ready in pending:
+            self._submit(buf, slot, ready)
+
+    def flush(self) -> None:
+        """Dispatch any buffers pre-gathered while the session-open RPC was still in flight."""
+        self._drain_pending_sends()
+
     def close(self) -> None:
+        self._pending_sends.clear()
         self._slabs.clear()
 
     def _ensure_slab(self, slot: int, stream: torch.cuda.Stream | None, *, wait_slot: bool) -> torch.Tensor:
+        if wait_slot and self._pending_sends and any(s == slot for _, s, _ in self._pending_sends):
+            self._drain_pending_sends()
         slab = self._slabs[slot]
         if slab is None:
             # Allocate on default stream so freed slabs return to the training caching-allocator pool.
@@ -187,13 +214,13 @@ class PackedRingWriter:
             return None, None
         buf0, idx0 = self._buf_idx, self._slice_idx
         buf1, idx1 = (buf0, idx0 + 1) if idx0 + 1 < len(self._plans[buf0].slices) else (buf0 + 1, 0)
-        view0 = self._slot_view(buf0, idx0, first, stream, 4)
+        view0 = self._slot_view(buf0, idx0, first, stream, 1)
         can_second = buf1 == buf0 or (buf1 % len(self._slabs)) != (buf0 % len(self._slabs))
         view1 = self._slot_view(buf1, idx1, second, stream, 1) if can_second else None
         return view0, view1
 
     def commit(self, *, stream: torch.cuda.Stream | None = None, ready: torch.cuda.Event | None = None) -> None:
-        """Advance past one written slice, broadcasting the buffer once complete."""
+        """Advance past one written slice, broadcasting the buffer once complete (or deferring while session opens)."""
         plan = self._plans[self._buf_idx]
         slot = self._buf_idx % len(self._slabs)
         self._slice_idx += 1
@@ -204,12 +231,12 @@ class PackedRingWriter:
         if ready is None and self._device.type == "cuda":
             ready = torch.cuda.Event()
             ready.record(stream if stream is not None else torch.cuda.current_stream(self._device))
-        done = self._client.send_streamed_buffer(slab[: plan.nbytes], slot=slot, ready=ready)
-        self._send_done[slot] = done
-        if done is not None:
-            self._inflight.append(done)
-            if len(self._inflight) > _MAX_INFLIGHT_BUFFERS:
-                self._client.wait_streamed_event(self._inflight.popleft())
+        buf = slab[: plan.nbytes]
+        if self._client.is_stream_opening:
+            self._pending_sends.append((buf, slot, ready))
+        else:
+            self._drain_pending_sends()
+            self._submit(buf, slot, ready)
         self._buf_idx += 1
         self._slice_idx = 0
 
