@@ -570,7 +570,10 @@ if triton is not None:
             s1 = tl.load(s_base + d_offs, mask=d_mask, other=0.0).to(tl.float32)[None, :]
             s2 = tl.load(s_base + half_dim + d_offs, mask=d_mask, other=0.0).to(tl.float32)[None, :]
         else:
-            c1 = c2 = s1 = s2 = 0.0
+            c1 = 0.0
+            c2 = 0.0
+            s1 = 0.0
+            s2 = 0.0
 
         if grp < n_q_groups:
             _qk_norm_rope_group_fwd(
@@ -701,7 +704,10 @@ if triton is not None:
             s1 = tl.load(s_base + d_offs, mask=d_mask, other=0.0).to(tl.float32)[None, :]
             s2 = tl.load(s_base + half_dim + d_offs, mask=d_mask, other=0.0).to(tl.float32)[None, :]
         else:
-            c1 = c2 = s1 = s2 = 0.0
+            c1 = 0.0
+            c2 = 0.0
+            s1 = 0.0
+            s2 = 0.0
 
         if grp < n_q_groups:
             if NEED_DQ:
