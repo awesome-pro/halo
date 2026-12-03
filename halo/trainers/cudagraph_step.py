@@ -19,6 +19,8 @@ from halo.models.introspection.unwrapping import base_transformers_model
 logger = logging.getLogger(__name__)
 
 MAX_CUDAGRAPH_TOKENS = 16384
+_LARGE_MEM_CUDAGRAPH_TOKENS = 32768
+_LARGE_MEM_GIB_THRESHOLD = 120.0
 _ALLOWED_INPUT_KEYS = frozenset(
     {
         "input_ids",
@@ -37,17 +39,41 @@ def _cudagraph_enabled_by_env() -> bool:
     return env_flag("HALO_SFT_CUDAGRAPH", True)
 
 
-def _all_dropouts_zero(model: nn.Module) -> bool:
+def _max_cudagraph_tokens(device: torch.device) -> int:
+    if device.type == "cuda":
+        try:
+            total_gib = torch.cuda.get_device_properties(device).total_memory / (1024**3)
+            if total_gib >= _LARGE_MEM_GIB_THRESHOLD:
+                return _LARGE_MEM_CUDAGRAPH_TOKENS
+        except Exception:
+            pass
+    return MAX_CUDAGRAPH_TOKENS
+
+
+def _attention_dropouts_zero(model: nn.Module) -> bool:
     for mod in model.modules():
-        if isinstance(mod, nn.Dropout) and mod.p != 0.0:
-            return False
         attn_drop = getattr(mod, "attention_dropout", 0.0)
         if isinstance(attn_drop, (int, float)) and attn_drop != 0.0:
             return False
     cfg = getattr(base_transformers_model(model), "config", None)
     if cfg is not None:
         text_cfg = getattr(cfg, "text_config", cfg)
-        for attr in ("attention_dropout", "hidden_dropout", "dropout", "mlp_dropout"):
+        val = getattr(text_cfg, "attention_dropout", 0.0)
+        if isinstance(val, (int, float)) and val != 0.0:
+            return False
+    return True
+
+
+def _all_dropouts_zero(model: nn.Module) -> bool:
+    if not _attention_dropouts_zero(model):
+        return False
+    for mod in model.modules():
+        if isinstance(mod, nn.Dropout) and mod.p != 0.0:
+            return False
+    cfg = getattr(base_transformers_model(model), "config", None)
+    if cfg is not None:
+        text_cfg = getattr(cfg, "text_config", cfg)
+        for attr in ("hidden_dropout", "dropout", "mlp_dropout"):
             val = getattr(text_cfg, attr, 0.0)
             if isinstance(val, (int, float)) and val != 0.0:
                 return False
@@ -150,7 +176,7 @@ class StaticSFTCudaGraphRunner:
             and getattr(t, "compute_loss_func", None) is None
             and getattr(t, "_model_supports_halo_fused_head", False)
             and not getattr(t, "LOSS_READS_LOGITS", False)
-            and _all_dropouts_zero(model)
+            and _attention_dropouts_zero(model)
         )
         self._eligible_static = bool(ok)
         if not ok:
@@ -172,7 +198,7 @@ class StaticSFTCudaGraphRunner:
         ):
             return None
         batch, seq_len = input_ids.shape
-        if batch * seq_len == 0 or batch * seq_len > MAX_CUDAGRAPH_TOKENS:
+        if batch * seq_len == 0 or batch * seq_len > _max_cudagraph_tokens(input_ids.device):
             return None
         cond: torch.Tensor | None = None
         attn_mask = inputs.get("attention_mask")
@@ -226,10 +252,11 @@ class StaticSFTCudaGraphRunner:
                 static_num_items.fill_(float(num_items_in_batch))
 
         static_grads = tuple(torch.zeros_like(p) for p in trainable_params)
+        static_grads_list = list(static_grads)
+        use_no_rng_ckpt = _all_dropouts_zero(model)
 
         def _forward_and_backward():
-            for sg in static_grads:
-                sg.zero_()
+            torch._foreach_zero_(static_grads_list)
             kwargs = {
                 "input_ids": static_input_ids,
                 "labels": static_labels,
@@ -250,17 +277,18 @@ class StaticSFTCudaGraphRunner:
                 p.grad = sg
             stream = torch.cuda.Stream(device=device)
             stream.wait_stream(torch.cuda.current_stream(device=device))
-            with torch.cuda.stream(stream), _no_rng_checkpoint_context(model):
+            ckpt_ctx = _no_rng_checkpoint_context(model) if use_no_rng_ckpt else contextlib.nullcontext()
+            with torch.cuda.stream(stream), ckpt_ctx:
                 for _ in range(2):
                     loss_w, _ = _forward_and_backward()
                     del loss_w
-                    for sg in static_grads:
-                        sg.zero_()
+                    torch._foreach_zero_(static_grads_list)
             torch.cuda.current_stream(device=device).wait_stream(stream)
             torch.cuda.synchronize(device)
 
             graph = torch.cuda.CUDAGraph()
-            with torch.cuda.graph(graph, stream=stream), _no_rng_checkpoint_context(model):
+            ckpt_ctx = _no_rng_checkpoint_context(model) if use_no_rng_ckpt else contextlib.nullcontext()
+            with torch.cuda.graph(graph, stream=stream), ckpt_ctx:
                 static_loss, static_metrics = _forward_and_backward()
 
             cap = _CapturedGraph(

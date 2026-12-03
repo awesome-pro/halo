@@ -290,6 +290,81 @@ def test_fast_lora_horizontal_fusion_and_packed_swiglu_parity():
             torch.testing.assert_close(g_f, g_r, atol=4e-2, rtol=4e-2)
 
 
+def test_fast_lora_nonzero_dropout_exact_parity():
+    device = torch.device("cuda")
+    torch.manual_seed(42)
+    apply_muse_glimmer_patches()
+    base = MuseGlimmerForConditionalGeneration(_tiny_config()).to(device=device, dtype=torch.bfloat16)
+    lora_cfg = LoraConfig(
+        r=8,
+        lora_alpha=16,
+        lora_dropout=0.05,
+        target_modules=r".*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))",
+    )
+    peft_ref = get_peft_model(copy.deepcopy(base), lora_cfg)
+    peft_fast = get_peft_model(copy.deepcopy(base), lora_cfg)
+    # Give lora_B non-zero weights so dropout actively changes outputs and dx_lora!
+    for p in peft_ref.parameters():
+        if p.requires_grad:
+            p.data = (torch.randn_like(p, dtype=torch.float32) * 0.05).to(torch.bfloat16)
+    peft_fast.load_state_dict(peft_ref.state_dict())
+    for p in peft_fast.parameters():
+        if p.requires_grad:
+            p.data = p.data.to(torch.bfloat16)
+
+    peft_ref.train()
+    peft_fast.train()
+    assert pack_muse_glimmer_lora_weights(peft_fast) == 8
+
+    layer_ref = peft_ref.base_model.model.model.language_model.layers[0]
+    layer_fast = peft_fast.base_model.model.model.language_model.layers[0]
+
+    # Batch=4 verifies strided split views with B > 1 and exact Philox mask parity!
+    x_ref = torch.randn(4, 16, 256, device=device, dtype=torch.bfloat16, requires_grad=True)
+    x_fast = x_ref.detach().clone().requires_grad_(True)
+
+    torch.cuda.manual_seed(777)
+    qr = layer_ref.self_attn.q_proj(x_ref)
+    kr = layer_ref.self_attn.k_proj(x_ref)
+    vr = layer_ref.self_attn.v_proj(x_ref)
+    gr = layer_ref.self_attn.gate_proj(x_ref)
+
+    torch.cuda.manual_seed(777)
+    qf, kf, vf, gf = try_fused_muse_qkvg_lora(layer_fast.self_attn, x_fast)
+    for a, b_t in ((qf, qr), (kf, kr), (vf, vr), (gf, gr)):
+        torch.testing.assert_close(a, b_t, atol=2e-2, rtol=2e-2)
+    w_out = [torch.randn_like(t) for t in (qr, kr, vr, gr)]
+    ((qr * w_out[0]).sum() + (kr * w_out[1]).sum() + (vr * w_out[2]).sum() + (gr * w_out[3]).sum()).backward()
+    ((qf * w_out[0]).sum() + (kf * w_out[1]).sum() + (vf * w_out[2]).sum() + (gf * w_out[3]).sum()).backward()
+    torch.testing.assert_close(x_fast.grad, x_ref.grad, atol=3e-2, rtol=3e-2)
+    for proj in ("q_proj", "k_proj", "v_proj"):
+        for side in ("lora_A", "lora_B"):
+            g_r = getattr(getattr(layer_ref.self_attn, proj), side)["default"].weight.grad
+            g_f = getattr(getattr(layer_fast.self_attn, proj), side)["default"].weight.grad
+            torch.testing.assert_close(g_f, g_r, atol=3e-2, rtol=3e-2)
+
+    # MLP Gate+Up + Packed SwiGLU + fast down_proj with dropout=0.05!
+    x_ref2 = torch.randn(4, 16, 256, device=device, dtype=torch.bfloat16, requires_grad=True)
+    x_fast2 = x_ref2.detach().clone().requires_grad_(True)
+    torch.cuda.manual_seed(888)
+    y_ref = layer_ref.mlp.down_proj(
+        torch.nn.functional.silu(layer_ref.mlp.gate_proj(x_ref2)) * layer_ref.mlp.up_proj(x_ref2)
+    )
+    torch.cuda.manual_seed(888)
+    gu_fast = try_fused_muse_gate_up_lora(layer_fast.mlp, x_fast2)
+    y_fast = fast_lora_linear(layer_fast.mlp.down_proj, GluCombine.silu().packed(gu_fast))
+    torch.testing.assert_close(y_fast, y_ref, atol=3e-2, rtol=3e-2)
+    dy = torch.randn_like(y_ref)
+    y_ref.backward(dy)
+    y_fast.backward(dy)
+    torch.testing.assert_close(x_fast2.grad, x_ref2.grad, atol=4e-2, rtol=4e-2)
+    for proj in ("gate_proj", "up_proj", "down_proj"):
+        for side in ("lora_A", "lora_B"):
+            g_r = getattr(getattr(layer_ref.mlp, proj), side)["default"].weight.grad
+            g_f = getattr(getattr(layer_fast.mlp, proj), side)["default"].weight.grad
+            torch.testing.assert_close(g_f, g_r, atol=4e-2, rtol=4e-2)
+
+
 def test_full_lora_model_vision_offload_restore_and_cudagraph_with_nonreentrant_gc():
     device = torch.device("cuda")
     torch.manual_seed(5)
@@ -373,10 +448,91 @@ def test_full_lora_model_vision_offload_restore_and_cudagraph_with_nonreentrant_
     assert img_out.pooler_output[0].shape == (4, 256)
 
 
+def test_cudagraph_with_nonzero_lora_dropout_and_preserve_rng_state():
+    device = torch.device("cuda")
+    torch.manual_seed(6)
+    apply_muse_glimmer_patches()
+    cfg = _tiny_config()
+    cfg._attn_implementation = cfg.text_config._attn_implementation = "sdpa"
+    base = MuseGlimmerForConditionalGeneration(cfg).to(device=device, dtype=torch.bfloat16)
+    lora_cfg = LoraConfig(
+        r=8,
+        lora_alpha=16,
+        lora_dropout=0.05,
+        target_modules=r".*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))",
+    )
+    model = get_peft_model(base, lora_cfg)
+    for p in model.parameters():
+        if p.requires_grad:
+            p.data = (torch.randn_like(p, dtype=torch.float32) * 0.02).to(torch.bfloat16)
+    warm_muse_glimmer_kernels(model)
+    assert pack_muse_glimmer_lora_weights(model) == 8
+
+    # Default preserve_rng_state=True with use_reentrant=False (matches reference benchmark config!)
+    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    model.train()
+    ids = torch.randint(1, 180, (2, 32), device=device)
+    labels = ids.clone()
+    labels[:, :16] = -100
+
+    # Eager reference from fixed CUDA seed
+    torch.cuda.manual_seed(999)
+    out_eager = model(input_ids=ids, labels=labels, use_cache=False, skip_logits=True)
+    out_eager.loss.backward()
+    eager_loss = out_eager.loss.detach().clone()
+    del out_eager
+    trainable = tuple(p for p in model.parameters() if p.requires_grad)
+    eager_grads = [p.grad.detach().clone() for p in trainable]
+    model.zero_grad(set_to_none=True)
+    gc.collect()
+
+    # Capture CUDA graph with preserve_rng_state=True and foreach_zero_
+    static_ids = ids.clone()
+    static_labels = labels.clone()
+    static_grads = tuple(torch.zeros_like(p) for p in trainable)
+    static_grads_list = list(static_grads)
+    for p, sg in zip(trainable, static_grads, strict=True):
+        p.grad = sg
+    s = torch.cuda.Stream()
+    s.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(s):
+        for _ in range(2):
+            torch._foreach_zero_(static_grads_list)
+            out_w = model(input_ids=static_ids, labels=static_labels, use_cache=False, skip_logits=True)
+            out_w.loss.backward()
+            del out_w
+        torch._foreach_zero_(static_grads_list)
+    torch.cuda.current_stream().wait_stream(s)
+    torch.cuda.synchronize()
+    g = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(g, stream=s):
+        torch._foreach_zero_(static_grads_list)
+        out_g = model(input_ids=static_ids, labels=static_labels, use_cache=False, skip_logits=True)
+        out_g.loss.backward()
+        static_loss = out_g.loss.detach()
+
+    # Replay 1 from same seed 999 must match eager loss + grads!
+    torch.cuda.manual_seed(999)
+    g.replay()
+    torch.cuda.synchronize()
+    loss_r1 = static_loss.item()
+    torch.testing.assert_close(static_loss, eager_loss, atol=1e-4, rtol=1e-4)
+    for sg, eg in zip(static_grads, eager_grads, strict=True):
+        torch.testing.assert_close(sg, eg, atol=1e-3, rtol=1e-3)
+
+    # Replay 2 must advance Philox RNG (fresh dropout masks)!
+    g.replay()
+    torch.cuda.synchronize()
+    loss_r2 = static_loss.item()
+    assert loss_r2 != loss_r1
+
+
 if __name__ == "__main__":
     test_triton_softcap_linear_ce_and_compaction_parity()
     test_triton_token_metrics_parity()
     test_triton_muse_block_ops_parity()
     test_fast_lora_horizontal_fusion_and_packed_swiglu_parity()
+    test_fast_lora_nonzero_dropout_exact_parity()
     test_full_lora_model_vision_offload_restore_and_cudagraph_with_nonreentrant_gc()
+    test_cudagraph_with_nonzero_lora_dropout_and_preserve_rng_state()
     print("ALL_MUSE_GLIMMER_GPU_TESTS_PASSED")

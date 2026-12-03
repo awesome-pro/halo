@@ -13,6 +13,7 @@ from halo.trainers.cudagraph_step import (
     MAX_CUDAGRAPH_TOKENS,
     StaticSFTCudaGraphRunner,
     _all_dropouts_zero,
+    _attention_dropouts_zero,
     _single_document_varlen_ok,
 )
 
@@ -94,11 +95,17 @@ def test_batch_key_eligibility_and_env_switch(monkeypatch):
     assert runner._batch_key_if_eligible(model, big, None) is None
 
 
-def test_all_dropouts_zero_check():
+def test_all_dropouts_zero_and_attention_dropout_checks():
     m_ok = nn.Sequential(nn.Linear(4, 4), nn.Dropout(0.0))
-    m_bad = nn.Sequential(nn.Linear(4, 4), nn.Dropout(0.1))
+    m_lora_drop = nn.Sequential(nn.Linear(4, 4), nn.Dropout(0.05))
     assert _all_dropouts_zero(m_ok)
-    assert not _all_dropouts_zero(m_bad)
+    assert not _all_dropouts_zero(m_lora_drop)
+    assert _attention_dropouts_zero(m_lora_drop)
+
+    m_attn_drop = nn.Linear(4, 4)
+    m_attn_drop.attention_dropout = 0.1
+    assert not _attention_dropouts_zero(m_attn_drop)
+    assert not _all_dropouts_zero(m_attn_drop)
 
 
 if __name__ == "__main__":
