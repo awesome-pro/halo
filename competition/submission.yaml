@@ -23,7 +23,7 @@ schema: 1
 #   optimization    opt-<model>   make Halo train that model faster or with less memory
 #   post-training   ft-<model>    post-train that model with Halo so it gets better at something useful
 # The models: gpt-oss, gemma, mistral, inkling, nemotron, hf, meta.
-track: ""
+track: "opt-gpt-oss"
 
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
@@ -31,15 +31,15 @@ track: ""
 partner_tracks: []
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: ""
+title: "Single-RPC streamed packed broadcast, zero-copy EP/FSDP2 ring-slab gathers, and early vLLM session overlap for GPT-OSS EP2 weight sync"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: ""
+description: "Replaces the 28-chunk sequential /update_weights round-trip, zero-padded SUM-reduce EP gather, and per-parameter FSDP2 dense all-gathers with a single-RPC streamed packed broadcast to stock vLLM 0.32.0: pre-declares the full 411-tensor BF16 hub manifest in one /update_weights RPC while overlapping session open (/server_info + /pause + /start_weight_update) with manifest prep and initial EP gathers into 2-slot rotating GPU ring slabs (halo/trainers/grpo/rollout/vllm_stream_push.py, halo/weight_sync/clients/vllm.py); replaces zero-padded SUM-reduce EP gathers with direct uint8 dist.broadcast into pre-reserved ring-slab slices plus rank-local zero-JIT torch.stack(..., out=) gate/up interleaving (halo/runtime/collectives.py, halo/distributed/expert_parallel/moe_layer/gather.py, halo/models/moe/expert_layout.py); coalesces 1-D Shard(0) FSDP2 dense params into bounded byte broadcasts with O(N) dense filtering and O(depth) hub-name resolution (halo/trainers/grpo/rollout/weight_push.py); and adds persistent keep-alive HTTP connections plus finer adaptive event polling (halo/weight_sync/clients/base.py, halo/weight_sync/transport/bounded_waits.py, halo/weight_sync/transport/packed_broadcast.py)."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
 # and the submitted commit is your submission.
-base_commit: ""
+base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 
 # ------------------------------------------------------------------------------------------------------------
 # 2. How we run it                                                                              (every track)
@@ -54,11 +54,11 @@ base_commit: ""
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # ONE command that reproduces your result
-  config: ""        # path of the configuration it uses, if any
-  gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  command: "torchrun --nproc_per_node=2 scripts/training/grpo/online.py scripts/benchmarks/reference/configs/gpt-oss-20b-online-grpo-ep2.yaml"       # ONE command that reproduces your result
+  config: "scripts/benchmarks/reference/configs/gpt-oss-20b-online-grpo-ep2.yaml"        # path of the configuration it uses, if any
+  gpus: 3           # GPUs it needs, 1 to 8, on one node
+  hardware: "B200"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
+  minutes: 3     # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -68,18 +68,15 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
-  seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
-  # Every point you measured, slowdowns included, and every point your category requires. A submission that
-  # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
-  # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
-  # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  metric: "weight pushes per second, 1 / the median seconds per push, over steps 3 to 20, by each run's event file"
+  unit: "syncs/s"
+  baseline: 1.65
+  value: 4.8
+  repeats: 3
+  seed: 42
+  conditions: "reference row gpt-oss-20b-weight-sync-ep2 (scripts/benchmarks/reference/rows.yaml), 20 steps on 3 GPUs (1x stock vLLM 0.32.0 on GPU 0 + 2x EP=2 trainer on GPUs 1,2 over NVLink on an 8x B200 NV18 node), each launch scored by rl_metrics.py --sync, 3 interleaved repeats per side (base-1, head-1, head-2, base-2, base-3, head-3), base db5cca3f2f529557a50dc9c76d116469dfbbdb32, head ea2c078b105c8b68fc78a6a147c3eac80753eccc, gain 2.9008 (+190.08%): median seconds_per_sync reduced from 0.6044s (0.6001-0.6067s) to 0.2084s (0.2067-0.2092s, -65.53%); step-1 first_sync_s reduced from 0.9914s to 0.4514s (2.20x); global_load_duration_sec 3.754s base / 4.023s head; parity_probe_nats 0.001 on all 6 launches; sampling_logp_difference median 0.01707 base / 0.01679 head; peak GPU VRAM base/head medians: GPU 0 (vLLM) 158.35/162.13 GiB, GPU 1 (trainer rank 0) 96.58/94.34 GiB (-2.24 GiB), GPU 2 (trainer rank 1) 95.06/92.26 GiB (-2.80 GiB). Checks passed on every repeat: workload, reward, logprob_gap, generation_length. Exact-push gate (HALO_TEST_PUSH_EXACT_FRESH=1 test_weight_push_exact.py --family gpt_oss --backend vllm --ep-size 2): 10/10 PASS (0.0 max diff, 0/2025 differing positions across all 411 forwarded tensors)."
+  points:
+    - {label: "steps 3 to 20", baseline: 1.65, value: 4.8}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -89,12 +86,12 @@ optimization:
   # A reference row gives it (README, "Measuring an optimization").
   # You are compared with submissions of the same category. Mistral Small 4 and Nemotron have no online RL in Halo
   # yet: for them async-rl means offline RL (offline GRPO) and weight-sync means weight loading only.
-  category: ""
+  category: "weight-sync"
   # We recommend FineWeb to test on. Name the dataset and subset you measured on, and if it is not FineWeb,
   # explain why in `dataset_reason`.
-  dataset: ""
-  subset: ""
-  dataset_reason: ""
+  dataset: "openai/gsm8k"
+  subset: "main@train"
+  dataset_reason: "Canonical dataset of the gpt-oss-20b-weight-sync-ep2 reference benchmark row."
   post: ""          # Optional: address of your post on X (https://x.com/<you>/status/<number>) about your
                     # optimization, with a link to your writeup. Recommended for your final submission.
 
@@ -155,11 +152,16 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
-agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+artifacts:
+  - "competition/artifacts/gpt-oss-20b-weight-sync-ep2.json"       # paths with logs, traces or profiles
+  - "competition/artifacts/compare_verdict.txt"
+  - "competition/artifacts/exact_push_head.log"
+  - "competition/artifacts/gpu_unit_tests.log"
+agents:
+  - {name: "Antigravity", model: "Antigravity"}          # coding agents used: - {name: "Claude Code", model: "..."}
+notes: "Official 6-launch interleaved B200 NVLink sweep completed on Nebius (3x NVIDIA B200 180 GiB NV18: GPU 0 = stock public.ecr.aws/whitecircle/halo:vllm-0.32.0, GPUs 1-2 = 2-rank EP=2 trainer in public.ecr.aws/whitecircle/halo:blackwell-1.3.0) against base_commit db5cca3f2f529557a50dc9c76d116469dfbbdb32 on unmodified scripts/benchmarks/reference/configs/gpt-oss-20b-online-grpo-ep2.yaml (kit_modified: false). Achieved 2.9008x (+190.08%) weight-sync throughput speedup (1.65 -> 4.80 syncs/s; median seconds_per_sync 0.6044s -> 0.2084s, -65.53%, within ~2% of stock vLLM 0.32.0's measured ~204ms control+wire roofline), 2.20x faster Step-1 sync (0.9914s -> 0.4514s), and 2.24-2.80 GiB lower trainer peak VRAM. Verified with 546/546 CPU tests (including all 12 upstream golden wire transcripts), 7/7 GPU memory/stream-safety checks (test_packed_broadcast_memory.py, test_weight_sync_stream_safety.py), and 10/10 bit-identical exact-push checks (test_weight_push_exact.py --family gpt_oss --backend vllm --ep-size 2, 0.0 max diff across 2,025 positions and 411 tensors)."           # free form: anything else the judges should know
+limitations: "The single-RPC streamed packed ring-slab path activates for full-BF16 VLLMWeightSyncClient pushes on INTERLEAVED_GLU EP layers with expert_tp_size=1, no PEFT/weight-converter/FP8-block/hand-sliced-TP/engine-loaded-buffer transforms, and no co-loaded parameter groups; all other models, backends (SGLang, pools), LoRA/FP8/ETP configurations fall back cleanly to the existing chunked path while still benefiting from the direct broadcast EP gather, coalesced FSDP2 dense gather, keep-alive HTTP session, and adaptive event polling."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
-extra: {}           # for example {model: "openai/gpt-oss-20b", reference_row: "gpt-oss-20b-sft-ep8"}
+extra: {model: "unsloth/gpt-oss-20b-BF16", reference_row: "gpt-oss-20b-weight-sync-ep2"}           # for example {model: "openai/gpt-oss-20b", reference_row: "gpt-oss-20b-sft-ep8"}
