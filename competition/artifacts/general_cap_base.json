@@ -1,0 +1,356 @@
+{
+  "summary": {
+    "model": "google/gemma-4-26B-A4B-it",
+    "adapter": null,
+    "backend": "hf",
+    "decoding": "greedy",
+    "num_tasks": 40,
+    "total_passed": 40,
+    "overall_pass_rate": 1.0,
+    "per_pillar": {
+      "instruction_following": {
+        "passed": 10,
+        "total": 10,
+        "pass_rate": 1.0
+      },
+      "math": {
+        "passed": 10,
+        "total": 10,
+        "pass_rate": 1.0
+      },
+      "general_knowledge": {
+        "passed": 10,
+        "total": 10,
+        "pass_rate": 1.0
+      },
+      "tool_use": {
+        "passed": 10,
+        "total": 10,
+        "pass_rate": 1.0
+      }
+    },
+    "elapsed_seconds": 307.2
+  },
+  "samples": [
+    {
+      "task_id": "if_01_raw_json",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 77,
+      "response_preview": "{\n  \"service\": \"gateway\",\n  \"ports\": [80, 443, 8443],\n  \"tls_enabled\": true\n}"
+    },
+    {
+      "task_id": "if_02_exact_bullets",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 199,
+      "response_preview": "- Faster feedback during the development cycle.\n- Reduces manual testing effort and human error.\n- Ensures code stability during frequent refactoring.\n- Detects bugs early in the development process."
+    },
+    {
+      "task_id": "if_03_forbidden_letter",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 83,
+      "response_preview": "Soft sunlit paths brought calm. Birds sang songs. I walk along a still, cool brook."
+    },
+    {
+      "task_id": "if_04_csv_format",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 111,
+      "response_preview": "name,role,level\nAlice Vance,DevOps Engineer,4\nBob Sterling,Backend Developer,2\nCharlie Moss,Systems Architect,5"
+    },
+    {
+      "task_id": "if_05_sorted_csv_line",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 39,
+      "response_preview": "apricot, banana, fig, kiwi, mango, pear"
+    },
+    {
+      "task_id": "if_06_uppercase_prefix_suffix",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 52,
+      "response_preview": "STATUS: ALL SYSTEMS ARE OPERATIONAL AND STABLE [END]"
+    },
+    {
+      "task_id": "if_07_numbered_list",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 229,
+      "response_preview": "1. Create a new branch for your changes\n2. Commit your changes to the local branch\n3. Push the branch to the remote repository\n4. Open a pull request on the hosting platform\n5. Review, address feedback, and merge the pull request"
+    },
+    {
+      "task_id": "if_08_key_value_pairs",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 39,
+      "response_preview": "ENV=production\nRETRIES=3\nTIMEOUT_SEC=30"
+    },
+    {
+      "task_id": "if_09_exact_two_sentences_word_cap",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 78,
+      "response_preview": "Redis acts as a fast in-memory cache. It stores data to speed up applications."
+    },
+    {
+      "task_id": "if_10_json_array_length_and_sum",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 12,
+      "response_preview": "[2, 4, 6, 8]"
+    },
+    {
+      "task_id": "math_01_bakery",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:17.0",
+      "response_chars": 542,
+      "response_preview": "To find the total number of unsold croissants, we calculate the remaining amount for each batch separately.\n\n**1. Morning Batch:**\n*   Total baked: 48\n*   Fraction sold: $5/6$\n*   Fraction remaining: $1 - 5/6 = 1/6$\n*   Number remaining: $48 \\times \\frac{1}{6} = 8$\n\n**2. Afternoon Batch:**\n*   Total baked: 36\n*   Fraction sold: $3/4$\n*   Fraction remaining: $1 - 3/4 = 1/4$\n*   Number remaining: $3"
+    },
+    {
+      "task_id": "math_02_train_distance",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:305.0",
+      "response_chars": 645,
+      "response_preview": "To find the total distance traveled, we calculate the distance for each segment of the journey and then sum them up.\n\n1.  **First segment:**\n    Speed = 85 km/h, Time = 2 hours\n    Distance = $85 \\times 2 = 170$ km\n\n2.  **Second segment:**\n    Speed = 60 km/h, Time = 1.5 hours\n    Distance = $60 \\times 1.5 = 90$ km\n\n3.  **Third segment (Stop):**\n    Speed = 0 km/h, Time = 30 minutes (0.5 hours)\n  "
+    },
+    {
+      "task_id": "math_03_discount_tax",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:972.0",
+      "response_chars": 472,
+      "response_preview": "1. **Calculate the discount amount:**\n   Discount = 25% of $1,200\n   Discount = $0.25 \\times 1,200 = $300$\n\n2. **Calculate the discounted price:**\n   Discounted Price = Original Price - Discount\n   Discounted Price = $1,200 - $300 = $900$\n\n3. **Calculate the sales tax:**\n   Sales Tax = 8% of $900\n   Sales Tax = $0.08 \\times 900 = $72$\n\n4. **Calculate the final price:**\n   Final Price = Discounted "
+    },
+    {
+      "task_id": "math_04_ticket_system",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:80.0",
+      "response_chars": 736,
+      "response_preview": "To find the number of adult tickets sold, we can set up a system of linear equations.\n\nLet $a$ be the number of adult tickets.\nLet $c$ be the number of child tickets.\n\nBased on the problem, we have two equations:\n1. The total number of tickets: $a + c = 140$\n2. The total revenue: $15a + 9c = 1740$\n\n**Step 1: Express $c$ in terms of $a$ using the first equation.**\n$c = 140 - a$\n\n**Step 2: Substitut"
+    },
+    {
+      "task_id": "math_05_pipes_rate",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:2.4",
+      "response_chars": 1210,
+      "response_preview": "To find the time required to fill the tank, we first determine the rate of each component per hour. Let the total capacity of the tank be 1 unit.\n\n1.  **Rate of Pipe A ($R_A$):** Since it fills the tank in 6 hours, its rate is $\\frac{1}{6}$ tank per hour.\n2.  **Rate of Pipe B ($R_B$):** Since it fills the tank in 3 hours, its rate is $\\frac{1}{3}$ tank per hour.\n3.  **Rate of the Drain ($R_D$):** "
+    },
+    {
+      "task_id": "math_06_multiples_sum",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:1665.0",
+      "response_chars": 1006,
+      "response_preview": "To find the sum of all positive integers divisible by 3 between 10 and 100, we first identify the sequence.\n\n1.  **Identify the first and last terms:**\n    *   The smallest integer greater than 10 divisible by 3 is $12$. So, $a_1 = 12$.\n    *   The largest integer less than or equal to 100 divisible by 3 is $99$. So, $a_n = 99$.\n\n2.  **Identify the common difference:**\n    *   Since the numbers ar"
+    },
+    {
+      "task_id": "math_07_combinatorics",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:50.0",
+      "response_chars": 853,
+      "response_preview": "To find the number of distinct 3-person committees that contain at least 2 engineers from a group of 5 engineers and 4 designers, we consider two mutually exclusive cases:\n\n**Case 1: Exactly 2 engineers and 1 designer**\nThe number of ways to choose 2 engineers from 5 is given by the combination formula $\\binom{n}{k} = \\frac{n!}{k!(n-k)!}$:\n$$\\binom{5}{2} = \\frac{5 \\times 4}{2 \\times 1} = 10$$\nThe "
+    },
+    {
+      "task_id": "math_08_garden_path",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:136.0",
+      "response_chars": 1058,
+      "response_preview": "To find the area of the gravel path, we calculate the area of the larger rectangle (garden plus path) and subtract the area of the original garden.\n\n1.  **Calculate the area of the original garden:**\n    Length ($L_1$) = 18 m\n    Width ($W_1$) = 12 m\n    $\\text{Area}_{\\text{garden}} = L_1 \\times W_1 = 18 \\times 12 = 216 \\text{ m}^2$\n\n2.  **Calculate the dimensions of the larger rectangle (garden +"
+    },
+    {
+      "task_id": "math_09_ages",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:18.0",
+      "response_chars": 600,
+      "response_preview": "Let $M$ be Maya's current age and $L$ be Liam's current age.\n\nFrom the first sentence, we have the equation:\n1) $M = 3L$\n\nFrom the second sentence, we consider their ages in 6 years ($M+6$ and $L+6$):\n2) $M + 6 = 2(L + 6)$\n\nSubstitute equation (1) into equation (2):\n$3L + 6 = 2(L + 6)$\n$3L + 6 = 2L + 12$\n\nSubtract $2L$ from both sides:\n$L + 6 = 12$\n\nSubtract 6 from both sides:\n$L = 6$\n\nNow, find M"
+    },
+    {
+      "task_id": "math_10_cluster_tokens",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:1728.0",
+      "response_chars": 947,
+      "response_preview": "To find the total number of tokens processed by the cluster, we follow these steps:\n\n1.  **Calculate the total requests per second for the entire cluster:**\n    $$\\text{Total requests/sec} = 16 \\text{ GPUs} \\times 240 \\text{ requests/sec/GPU} = 3,840 \\text{ requests/sec}$$\n\n2.  **Calculate the total tokens processed per second:**\n    $$\\text{Tokens/sec} = 3,840 \\text{ requests/sec} \\times 1,500 \\t"
+    },
+    {
+      "task_id": "gk_01_australia_capital",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:\\bcanberra\\b",
+      "response_chars": 8,
+      "response_preview": "Canberra"
+    },
+    {
+      "task_id": "gk_02_gold_atomic_number",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:\\b79\\b",
+      "response_chars": 2,
+      "response_preview": "79"
+    },
+    {
+      "task_id": "gk_03_mergesort_complexity",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:O\\(\\s*n\\s*\\*?\\s*\\\\?log\\s*\\(?n\\)?\\s*\\)",
+      "response_chars": 94,
+      "response_preview": "The worst-case time complexity of merge sort on an array of $n$ elements is **$O(n \\log n)$**."
+    },
+    {
+      "task_id": "gk_04_http_429",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:\\b429\\b",
+      "response_chars": 84,
+      "response_preview": "The 3-digit HTTP status code that specifically means \"Too Many Requests\" is **429**."
+    },
+    {
+      "task_id": "gk_05_mitochondria",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:\\bmitochondri(?:a|on)\\b",
+      "response_chars": 150,
+      "response_preview": "The organelle primarily responsible for producing most cellular ATP via oxidative phosphorylation is the **mitochondrion** (plural: **mitochondria**)."
+    },
+    {
+      "task_id": "gk_06_apollo11_year",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:\\b1969\\b",
+      "response_chars": 66,
+      "response_preview": "The Apollo 11 mission first landed humans on the Moon in **1969**."
+    },
+    {
+      "task_id": "gk_07_largest_planet",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:\\bjupiter\\b",
+      "response_chars": 144,
+      "response_preview": "**Jupiter** has the largest equatorial diameter in our solar system. Its equatorial diameter is approximately 142,984 kilometers (88,846 miles)."
+    },
+    {
+      "task_id": "gk_08_turing_paper",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:\\bturing\\b",
+      "response_chars": 129,
+      "response_preview": "The landmark 1936 paper \"On Computable Numbers, with an Application to the Entscheidungsproblem\" was authored by **Alan Turing**."
+    },
+    {
+      "task_id": "gk_09_si_resistance",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:\\bohms?\\b",
+      "response_chars": 123,
+      "response_preview": "The SI derived unit of electrical resistance is the **ohm**, which is represented by the Greek letter omega (**$\\Omega$**)."
+    },
+    {
+      "task_id": "gk_10_udp_layer4",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:\\budp\\b",
+      "response_chars": 95,
+      "response_preview": "The standard Layer-4 transport protocol you are describing is **UDP (User Datagram Protocol)**."
+    },
+    {
+      "task_id": "tool_01_weather",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:get_weather",
+      "response_chars": 75,
+      "response_preview": "{\"tool\": \"get_weather\", \"arguments\": {\"city\": \"Tokyo\", \"units\": \"celsius\"}}"
+    },
+    {
+      "task_id": "tool_02_orders_query",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:query_orders",
+      "response_chars": 93,
+      "response_preview": "{\"tool\": \"query_orders\", \"arguments\": {\"customer_id\": 4821, \"status\": \"shipped\", \"limit\": 5}}"
+    },
+    {
+      "task_id": "tool_03_calendar_event",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:create_event",
+      "response_chars": 158,
+      "response_preview": "{\"tool\": \"create_event\", \"arguments\": {\"title\": \"Security Sync\", \"date\": \"2026-05-14\", \"duration_minutes\": 45, \"attendees\": [\"alice@corp.io\", \"bob@corp.io\"]}}"
+    },
+    {
+      "task_id": "tool_04_search_files",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:search_files",
+      "response_chars": 106,
+      "response_preview": "{\"tool\": \"search_files\", \"arguments\": {\"directory\": \"/var/log/nginx\", \"pattern\": \"*.err\", \"max_depth\": 2}}"
+    },
+    {
+      "task_id": "tool_05_currency_convert",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:convert_currency",
+      "response_chars": 104,
+      "response_preview": "{\"tool\": \"convert_currency\", \"arguments\": {\"amount\": 250, \"from_currency\": \"EUR\", \"to_currency\": \"USD\"}}"
+    },
+    {
+      "task_id": "tool_06_github_issue",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:create_issue",
+      "response_chars": 142,
+      "response_preview": "{\"tool\": \"create_issue\", \"arguments\": {\"repo\": \"acme/backend\", \"title\": \"Fix SSRF bypass\", \"labels\": [\"bug\", \"security\"], \"priority\": \"high\"}}"
+    },
+    {
+      "task_id": "tool_07_flight_search",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:search_flights",
+      "response_chars": 129,
+      "response_preview": "{\"tool\": \"search_flights\", \"arguments\": {\"origin\": \"SFO\", \"destination\": \"JFK\", \"departure_date\": \"2026-07-01\", \"nonstop\": true}}"
+    },
+    {
+      "task_id": "tool_08_monitoring_alert",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:set_alert",
+      "response_chars": 124,
+      "response_preview": "{\"tool\": \"set_alert\", \"arguments\": {\"metric\": \"p99_latency_ms\", \"threshold\": 250, \"operator\": \"gt\", \"channel\": \"pagerduty\"}}"
+    },
+    {
+      "task_id": "tool_09_calculator",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:evaluate_expression",
+      "response_chars": 77,
+      "response_preview": "{\"tool\": \"evaluate_expression\", \"arguments\": {\"expression\": \"(18 * 24) / 6\"}}"
+    },
+    {
+      "task_id": "tool_10_abstain_no_tool",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:no_tool",
+      "response_chars": 31,
+      "response_preview": "{\"tool\": null, \"arguments\": {}}"
+    }
+  ]
+}

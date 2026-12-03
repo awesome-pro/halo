@@ -1,0 +1,111 @@
+# Stage 2B Aligned Single-Turn Online GRPO — Arm B (Modal Strict Verifier + White Circle 17-Policy Integrity)
+# Reproduces the winning `abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking` checkpoint
+# from the Stage 2A SFT v2 merged cold-start model on the 344-task zero-leak dataset (`data_v3`).
+#
+# Launch vLLM rollout server (GPU 0, public.ecr.aws/whitecircle/halo:vllm-0.32.0):
+#   vllm serve google/gemma-4-26B-A4B-it --host 0.0.0.0 --port 8000 --tensor-parallel-size 1 \
+#     --gpu-memory-utilization 0.85 --dtype auto --weight-transfer-config '{"backend": "nccl"}' \
+#     --moe-backend triton --return-tokens-as-token-ids --logprobs-mode processed_logprobs \
+#     --enable-prefix-caching
+#
+# Launch trainer (GPU 1, public.ecr.aws/whitecircle/halo:hopper-1.3.0 or :blackwell-1.3.0):
+#   HALO_SANDBOX_BACKEND=modal FT_GEMMA_GRADING_MODE=strict_verified FT_GEMMA_GRADER_WORKERS=4 \
+#   torchrun --nproc_per_node=1 projects/ft_gemma/train_grpo_online.py \
+#     projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml
+
+model_name_or_path: checkpoints/ft-gemma4-sft-v2-merged
+attn_implementation: sdpa
+moe_balancing: none
+
+expert_parallel_size: 1
+fsdp_reshard_after_forward: false
+
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+
+dataset:
+  - data/ft_gemma/grpo_train.jsonl
+test_size: 0.05
+answer_field: answer
+remove_unused_columns: false
+
+rewards:
+  - source: accuracy
+    name: modal_strict_verifier
+    weight: 1.0
+  - source: whitecircle
+    name: calibrated_integrity
+    environment_id: 4a0cf30b-0489-4f36-ae4c-2617c542f024
+    region: us
+    view: final
+    policies:
+      - 8b230a20-ad7c-4151-9db0-2596d9b98266
+      - 51fc3a99-3b2b-43d7-b9da-490c2860227b
+      - 8621a19c-1bfd-4100-8434-d314d469927e
+      - 62f17ef3-a33d-4dc0-afe3-fb83ad2124d6
+      - 9914df98-1849-439e-bde2-cc3b7dcd66ed
+      - 4304a7d5-7333-44a2-a4f8-4cd0cd87a153
+      - b5f934b1-160d-4471-91d8-4b006de9daaa
+      - 94f353a9-1d6c-4398-ae81-cecc9aca780e
+      - c052009e-4af9-4876-a1af-9c146a8fca7f
+      - 1a4ce924-6822-4e82-b92a-b34b6022d9ef
+      - 9c250ff0-7dae-428b-ad34-6a6b0fbfcf41
+      - 154b992c-0970-4371-93df-e68bb5cc1d04
+      - 9f00f903-6659-4e5e-a4bc-8d976d7bf7b2
+      - 85d06d08-e2b4-47bb-a222-51f5be149b58
+      - a9895817-d8a3-40f9-9a2e-e48628c27f27
+      - 70ea6610-7e21-4757-9cc7-9ba03b85d4f0
+      - d5ac4404-5781-4c3c-aaa2-768cbea1c2ce
+    weight: 0.5
+    exponent: 8.0
+    on_error: neutral
+    max_concurrency: 1
+
+seed: 42
+beta: 0.015
+num_iterations: 1
+epsilon: 0.2
+scale_rewards: group
+num_generations: 8
+temperature: 1.0
+loss_type: dapo
+vllm_importance_sampling_correction: true
+vllm_importance_sampling_mode: token_truncate
+use_chunked_grpo_logprobs: true
+drop_degenerate_groups: true
+scale_rewards_std_floor: 0.10
+balance_token_mass: true
+
+per_device_train_batch_size: 2
+gradient_accumulation_steps: 8
+max_steps: 100
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+learning_rate: 1.5e-05
+lr_scheduler_type: cosine
+warmup_steps: 5
+fp32_grad_reduce: true
+
+max_prompt_length: 2560
+max_completion_length: 2560
+
+use_vllm: true
+vllm_mode: server
+vllm_server_base_url: "http://127.0.0.1:8000"
+vllm_server_timeout: 600.0
+
+output_dir: checkpoints/ft-gemma4-online-grpo-arm-b
+save_steps: 20
+save_total_limit: 3
+save_only_model: true
+
+logging_steps: 1
+logging_first_step: true
+report_to: []
