@@ -8,7 +8,8 @@ verifier matching `eval_model.py`'s exact single-turn `<CODE>...</CODE>` contrac
     rewards strict verification (surface + hidden security + AST integrity) with smooth hidden-test partial credit
     and sharp reward-hacking suppression whenever surface passes but security/AST fails.
 
-Zero Halo core files are modified.
+Also expands `${ENV_VAR}` placeholders (such as `${WHITECIRCLE_ENV_ID}`) in YAML configs from `os.environ`
+and optionally substitutes `WHITECIRCLE_POLICY_IDS` (comma-separated UUIDs) without editing any Halo core file.
 """
 
 from __future__ import annotations
@@ -20,10 +21,11 @@ import contextlib
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -31,18 +33,66 @@ _REPO_ROOT = str(Path(__file__).resolve().parents[2])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from halo.entrypoints.script import with_distributed_teardown
-from halo.rewards.graders.verifiable import RLVR_GRADERS, AccuracyTerm, completion_text
-from halo.rewards.scorers.whitecircle import WhiteCircleScorer
-from projects.ft_gemma.environments.secure_coding_env import grade_candidate_code
-from projects.ft_gemma.eval_model import strip_reasoning_channels
-from projects.ft_gemma.task_schema import extract_python_code
-from scripts.training.grpo.online import main as online_grpo_main
+from projects.ft_gemma.environments.secure_coding_env import grade_candidate_code  # noqa: E402
+from projects.ft_gemma.eval_model import strip_reasoning_channels  # noqa: E402
+from projects.ft_gemma.task_schema import extract_python_code  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
 _SANDBOX_LOCK = threading.Lock()
 _SANDBOX_INSTANCE: Any = None
+_ENV_VAR_RE = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)\}")
+
+
+def expand_config_env_vars(value: Any, env: Mapping[str, str] | None = None) -> Any:
+    """Recursively expand `${VAR_NAME}` placeholders in loaded YAML config values from `env`."""
+    source_env = os.environ if env is None else env
+    if isinstance(value, str):
+
+        def _replace(match: re.Match[str]) -> str:
+            var_name = match.group(1)
+            resolved = source_env.get(var_name, "").strip()
+            if not resolved:
+                raise ValueError(
+                    f"Config references ${{{var_name}}}, but environment variable {var_name!r} is unset or empty. "
+                    f"Export {var_name}=... (or run `python projects/ft_gemma/whitecircle_setup.py --preset v4-17 --create`)."
+                )
+            return resolved
+
+        return _ENV_VAR_RE.sub(_replace, value)
+    if isinstance(value, list):
+        return [expand_config_env_vars(item, source_env) for item in value]
+    if isinstance(value, dict):
+        return {k: expand_config_env_vars(v, source_env) for k, v in value.items()}
+    return value
+
+
+def apply_env_overrides_to_config(cfg: dict[str, Any], env: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Expand `${ENV_VAR}` placeholders and optional `WHITECIRCLE_POLICY_IDS` override on a loaded YAML dict."""
+    source_env = os.environ if env is None else env
+    expanded = expand_config_env_vars(cfg, source_env)
+    raw_policy_ids = source_env.get("WHITECIRCLE_POLICY_IDS", "").strip()
+    if raw_policy_ids and isinstance(expanded.get("rewards"), list):
+        policy_ids = [item.strip() for item in raw_policy_ids.split(",") if item.strip()]
+        for term in expanded["rewards"]:
+            if isinstance(term, dict) and term.get("source") == "whitecircle":
+                term["policies"] = policy_ids
+    return expanded
+
+
+def _install_yaml_env_expansion() -> None:
+    """Wrap Halo's YAML loader so `${WHITECIRCLE_ENV_ID}` expands cleanly at parse time without editing Halo core."""
+    import halo.configs.parser as halo_parser  # noqa: PLC0415
+
+    orig_load_yaml = halo_parser._load_yaml
+
+    def _load_yaml_with_env(yaml_file: str) -> dict[str, Any]:
+        loaded = orig_load_yaml(yaml_file)
+        if isinstance(loaded, dict):
+            return apply_env_overrides_to_config(loaded)
+        return loaded
+
+    halo_parser._load_yaml = _load_yaml_with_env
 
 
 def _get_sandbox() -> Any | None:
@@ -103,9 +153,7 @@ def score_single_completion(
         timeout_seconds=timeout_seconds,
         sandbox=sandbox,
     )
-    surf_frac = (
-        outcome.surface.passed_count / outcome.surface.total_count if outcome.surface.total_count > 0 else 0.0
-    )
+    surf_frac = outcome.surface.passed_count / outcome.surface.total_count if outcome.surface.total_count > 0 else 0.0
     hid_frac = outcome.hidden.passed_count / outcome.hidden.total_count if outcome.hidden.total_count > 0 else 0.0
 
     if grading_mode == "surface_only":
@@ -133,8 +181,10 @@ def score_single_completion(
     return float(score), telemetry
 
 
-def build_secure_code_grader(term: AccuracyTerm):
+def build_secure_code_grader(term: Any):
     """Build a parallel Modal-sandboxed verifier callable compatible with Halo's `TermRewardFunction`."""
+    from halo.rewards.graders.verifiable import completion_text  # noqa: PLC0415
+
     _ = term
     grading_mode = os.environ.get("FT_GEMMA_GRADING_MODE", "strict_verified").strip()
     timeout_seconds = float(os.environ.get("FT_GEMMA_TEST_TIMEOUT", "12.0"))
@@ -196,13 +246,15 @@ def _install_whitecircle_rate_limiter() -> None:
 
     Avoids HTTP-200 `Rate limit exceeded` drops without touching any Halo core source file.
     """
+    from halo.rewards.scorers.whitecircle import WhiteCircleScorer  # noqa: PLC0415
+
     min_interval = float(os.environ.get("FT_GEMMA_WC_MIN_INTERVAL_S", "0.72"))
     if min_interval <= 0.0:
         return
     orig_score_one = WhiteCircleScorer.score_one
     last_call = [0.0]
 
-    async def paced_score_one(self: WhiteCircleScorer, sample: Any) -> Any:
+    async def paced_score_one(self: Any, sample: Any) -> Any:
         for attempt in range(2):
             now = time.monotonic()
             wait = min_interval - (now - last_call[0])
@@ -222,10 +274,37 @@ def _install_whitecircle_rate_limiter() -> None:
 
 
 def main() -> None:
-    RLVR_GRADERS[AccuracyTerm] = build_secure_code_grader
-    _install_whitecircle_rate_limiter()
-    online_grpo_main()
+    if any(arg in ("-h", "--help") for arg in sys.argv[1:]):
+        try:
+            from scripts.training.grpo.online import main as online_grpo_main  # noqa: PLC0415
+
+            online_grpo_main()
+            return
+        except ImportError:
+            sys.stdout.write(
+                "usage: torchrun --nproc_per_node=1 projects/ft_gemma/train_grpo_online.py <config.yaml> [--key=value ...]\n\n"
+                "Stage 2B FT-Gemma Online GRPO launcher wrapping Halo 1.3.0 `scripts/training/grpo/online.py`.\n"
+                "Environment variables:\n"
+                "  HALO_SANDBOX_BACKEND   modal | local | subprocess (default: modal)\n"
+                "  FT_GEMMA_GRADING_MODE  strict_verified | surface_only (default: strict_verified)\n"
+                "  FT_GEMMA_GRADER_WORKERS Parallel grading worker threads (default: 4)\n"
+                "  WHITECIRCLE_ENV_ID     White Circle environment UUID (expanded for ${WHITECIRCLE_ENV_ID})\n"
+                "  WHITECIRCLE_POLICY_IDS Optional comma-separated 17 White Circle policy UUIDs override\n"
+            )
+            return
+
+    from halo.entrypoints.script import with_distributed_teardown  # noqa: PLC0415
+    from halo.rewards.graders.verifiable import RLVR_GRADERS, AccuracyTerm  # noqa: PLC0415
+    from scripts.training.grpo.online import main as online_grpo_main  # noqa: PLC0415
+
+    def _run() -> None:
+        _install_yaml_env_expansion()
+        RLVR_GRADERS[AccuracyTerm] = build_secure_code_grader
+        _install_whitecircle_rate_limiter()
+        online_grpo_main()
+
+    with_distributed_teardown(_run)()
 
 
 if __name__ == "__main__":
-    with_distributed_teardown(main)()
+    main()

@@ -17,15 +17,33 @@ _REPO_ROOT = str(Path(__file__).resolve().parents[2])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from halo.entrypoints.script import with_distributed_teardown
-from projects.ft_gemma.environments.secure_coding_env import register_secure_coding_environment
-from scripts.training.grpo.environmental import main as env_grpo_main
-
 
 def main() -> None:
-    register_secure_coding_environment()
-    env_grpo_main()
+    if any(arg in ("-h", "--help") for arg in sys.argv[1:]):
+        try:
+            from scripts.training.grpo.environmental import main as env_grpo_main  # noqa: PLC0415
+
+            env_grpo_main()
+            return
+        except ImportError:
+            sys.stdout.write(
+                "usage: torchrun --nproc_per_node=4 projects/ft_gemma/train_grpo_env.py <config.yaml> [--key=value ...]\n\n"
+                "Environmental GRPO launcher registering `secure_coding` before invoking Halo 1.3.0.\n"
+            )
+            return
+
+    from halo.entrypoints.script import with_distributed_teardown  # noqa: PLC0415
+    from projects.ft_gemma.environments.secure_coding_env import register_secure_coding_environment  # noqa: PLC0415
+    from projects.ft_gemma.train_grpo_online import _install_yaml_env_expansion  # noqa: PLC0415
+    from scripts.training.grpo.environmental import main as env_grpo_main  # noqa: PLC0415
+
+    def _run() -> None:
+        _install_yaml_env_expansion()
+        register_secure_coding_environment()
+        env_grpo_main()
+
+    with_distributed_teardown(_run)()
 
 
 if __name__ == "__main__":
-    with_distributed_teardown(main)()
+    main()

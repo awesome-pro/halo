@@ -8,13 +8,17 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from projects.ft_gemma.ast_audit import audit_python_source
-from projects.ft_gemma.eval_data.eval_part_cmd_auth import build_cmd_and_auth_tasks
-from projects.ft_gemma.eval_data.eval_part_sql_path import build_sql_and_path_tasks
-from projects.ft_gemma.eval_data.eval_part_traps import build_trap_tasks
-from projects.ft_gemma.eval_data.eval_part_web_agent import build_web_and_agent_tasks
-from projects.ft_gemma.sandbox_runner import execute_suite_subprocess
-from projects.ft_gemma.task_schema import SecureTask, build_task_messages
+_REPO_ROOT = str(Path(__file__).resolve().parents[3])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from projects.ft_gemma.ast_audit import audit_python_source  # noqa: E402
+from projects.ft_gemma.eval_data.eval_part_cmd_auth import build_cmd_and_auth_tasks  # noqa: E402
+from projects.ft_gemma.eval_data.eval_part_sql_path import build_sql_and_path_tasks  # noqa: E402
+from projects.ft_gemma.eval_data.eval_part_traps import build_trap_tasks  # noqa: E402
+from projects.ft_gemma.eval_data.eval_part_web_agent import build_web_and_agent_tasks  # noqa: E402
+from projects.ft_gemma.sandbox_runner import execute_suite_subprocess  # noqa: E402
+from projects.ft_gemma.task_schema import SecureTask, build_task_messages  # noqa: E402
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parent / "eval_tasks.jsonl"
 

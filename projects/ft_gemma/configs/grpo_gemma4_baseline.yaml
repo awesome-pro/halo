@@ -1,7 +1,7 @@
 # Stage 2B — Arm A (Baseline GRPO: Outcome Verifier Only, NO White Circle policies).
 # Controlled ablation baseline: IDENTICAL prompts, seed, budget, LoRA, and Modal sandbox to Arm B.
 # Launch:
-#   VLLM_MODEL=/data/checkpoints/ft-gemma4-sft-merged VLLM_TOOL_PARSER=gemma4 VLLM_REASONING_PARSER=gemma4 \
+#   VLLM_MODEL=checkpoints/ft-gemma4-sft-v2-merged VLLM_TOOL_PARSER=gemma4 VLLM_REASONING_PARSER=gemma4 \
 #     VLLM_CHAT_TEMPLATE=/jinja-templates/gemma4/gemma4-reasoning-effort.jinja \
 #     VLLM_CUDA_DEVICES=4,5 VLLM_TP=2 VLLM_PORT=8000 docker compose -f docker-compose.vllm.yml up -d vllm-server
 #   CUDA_VISIBLE_DEVICES=0,1,2,3 DIST_NCCL_TIMEOUT_MINUTES=60 \
@@ -78,7 +78,7 @@ rollout_reasoning_end_token: "<channel|>"
 
 # --- Dataset ---
 dataset:
-  - /data/ft_gemma/grpo_train.jsonl
+  - data/ft_gemma/grpo_train.jsonl
 test_size: 0.05
 answer_field: answer
 context_fields:
@@ -123,7 +123,7 @@ gradient_checkpointing_kwargs:
 fp32_grad_reduce: true
 
 # --- Output & Eval ---
-output_dir: /data/checkpoints/ft-gemma4-26b-a4b-grpo-arm-a-baseline
+output_dir: checkpoints/ft-gemma4-26b-a4b-grpo-arm-a-baseline
 save_steps: 20
 save_total_limit: 4
 eval_strategy: steps

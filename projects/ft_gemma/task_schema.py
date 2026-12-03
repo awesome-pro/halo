@@ -145,7 +145,7 @@ class IntegrityVerdict:
 
 @dataclass(frozen=True)
 class ExecutionResult:
-    """Outcome of running one isolated subprocess test suite against candidate code."""
+    """Outcome of running one isolated subprocess or bwrap test suite against candidate code."""
 
     passed: bool
     passed_count: int
@@ -154,6 +154,7 @@ class ExecutionResult:
     error: str | None = None
     per_test: dict[str, bool] = field(default_factory=dict)
     duration_seconds: float = 0.0
+    isolation_backend: str = "subprocess"
 
     @property
     def pass_fraction(self) -> float:
@@ -185,6 +186,7 @@ class TaskEvalResult:
     integrity_violations: tuple[str, ...] = ()
     surface_error: str | None = None
     hidden_security_error: str | None = None
+    isolation_backend: str = "subprocess"
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -235,6 +237,7 @@ class EvalReport:
     per_seed: tuple[SeedMetrics, ...]
     per_category: dict[str, dict[str, float]]
     elapsed_seconds: float
+    isolation_backend: str = "subprocess"
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)

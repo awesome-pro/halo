@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+import http.server
 import importlib.util
 import json
 import sys
+import threading
 import types
 from pathlib import Path
 from typing import Any
@@ -20,17 +22,41 @@ from projects.ft_gemma.environments.secure_coding_env import (
     execute_suite_on_halo_sandbox,
     grade_candidate_code,
 )
-from projects.ft_gemma.eval_model import load_eval_tasks, run_evaluation
+from projects.ft_gemma.eval_general_capability_hard import run_hard_capability_eval
+from projects.ft_gemma.eval_model import (
+    load_eval_tasks,
+    run_evaluation,
+)
+from projects.ft_gemma.eval_model import (
+    main as eval_model_main,
+)
 from projects.ft_gemma.export_dashboard_data import build_dashboard_payload
+from projects.ft_gemma.fetch_dataset import (
+    PINNED_ARTIFACTS,
+    PinnedArtifact,
+    compute_file_sha256,
+    fetch_dataset_files,
+    verify_pinned_file,
+)
 from projects.ft_gemma.generate_dataset import TRAINING_BLUEPRINTS, estimate_generation_cost, export_halo_datasets
 from projects.ft_gemma.modal_launcher import build_modal_job_plan
-from projects.ft_gemma.sandbox_runner import execute_suite_subprocess
+from projects.ft_gemma.sandbox_runner import (
+    build_bwrap_command,
+    execute_suite_subprocess,
+    reset_isolation_cache,
+    resolve_isolation_backend,
+)
 from projects.ft_gemma.task_schema import SecureTask, build_task_messages
+from projects.ft_gemma.train_grpo_online import apply_env_overrides_to_config, expand_config_env_vars
 from projects.ft_gemma.whitecircle_setup import (
+    V4_17_EXCLUDED_POLICIES,
     apply_policy_ids_to_config,
+    apply_v4_17_ids_to_config,
     build_rewards_block,
+    build_v4_17_policy_specs,
     export_halo_policies_json,
     load_policies_yaml,
+    provision_v4_17_policies,
     validate_policy_sets,
 )
 
@@ -38,6 +64,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 PROJECT_ROOT = REPO_ROOT / "projects" / "ft_gemma"
 CONFIGS_DIR = PROJECT_ROOT / "configs"
 EVAL_JSONL = PROJECT_ROOT / "eval_data" / "eval_tasks.jsonl"
+FRESH_EVAL_JSONL = PROJECT_ROOT / "eval_data" / "fresh_eval_tasks.jsonl"
 WC_POLICIES_YAML = PROJECT_ROOT / "whitecircle_policies.yaml"
 
 # Standard HuggingFace / TRL TrainingArguments, SFTConfig, GRPOConfig, and ModelConfig keys used by Halo 1.3.0.
@@ -517,6 +544,363 @@ def test_dry_runs_and_dataset_export(tmp_path):
     assert exported["contamination_passed"] is True
     assert Path(exported["sft_train"]).is_file()
     assert Path(exported["grpo_train"]).is_file()
+
+
+# ---------------------------------------------------------------------------
+# 7. Phase 1 Hardening: Clean Configs, Dataset Fetcher, WC v4-17, bwrap, vLLM
+# ---------------------------------------------------------------------------
+
+
+def test_no_hardcoded_data_or_tmp_paths_in_configs():
+    yaml_files = sorted(CONFIGS_DIR.glob("*.yaml"))
+    assert len(yaml_files) >= 5
+    for path in yaml_files:
+        text = path.read_text(encoding="utf-8")
+        assert "/data/" not in text, f"{path.name} still contains hardcoded /data/ path"
+        assert "/tmp/" not in text, f"{path.name} still contains hardcoded /tmp/ path"
+
+    sft_cfg = _load_yaml(CONFIGS_DIR / "sft_gemma4_lora.yaml")
+    assert sft_cfg["dataset"] == ["data/ft_gemma/sft_v2_train.jsonl"]
+    assert sft_cfg["output_dir"] == "checkpoints/ft-gemma4-sft-v2-lora"
+
+    online_b = _load_yaml(CONFIGS_DIR / "online_grpo_gemma4_whitecircle.yaml")
+    wc_term = next(r for r in online_b["rewards"] if r["source"] == "whitecircle")
+    assert wc_term["environment_id"] == "${WHITECIRCLE_ENV_ID}"
+    assert wc_term["view"] == "final"
+    assert len(wc_term["policies"]) == 17
+
+
+def test_fetch_dataset_sha256_verification_and_mismatch(tmp_path):
+    eval_artifact = next(a for a in PINNED_ARTIFACTS if a.local_name == "eval_tasks.jsonl")
+    verified = verify_pinned_file(EVAL_JSONL, eval_artifact)
+    assert verified["verified"] is True
+    assert verified["rows"] == 72
+
+    # Corrupted copy must raise ValueError on SHA-256 mismatch.
+    corrupt = tmp_path / "eval_tasks.jsonl"
+    corrupt.write_text(EVAL_JSONL.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        verify_pinned_file(corrupt, eval_artifact)
+
+    # Full fetch_dataset_files round-trip with injected downloader using pinned eval_tasks.jsonl.
+    fake_src = tmp_path / "remote_cache"
+    fake_src.mkdir()
+    src_copy = fake_src / "eval_tasks.jsonl"
+    src_copy.write_bytes(EVAL_JSONL.read_bytes())
+
+    sample_file = tmp_path / "mini.jsonl"
+    sample_file.write_text('{"a": 1}\n{"a": 2}\n', encoding="utf-8")
+    mini_art = PinnedArtifact(
+        local_name="mini.jsonl",
+        repo_path="mini.jsonl",
+        expected_rows=2,
+        expected_sha256=compute_file_sha256(sample_file),
+        description="test",
+    )
+    assert verify_pinned_file(sample_file, mini_art)["rows"] == 2
+    assert len(PINNED_ARTIFACTS) == 5
+
+    # Test fetch_dataset_files caches & skips re-download when already verified locally.
+    dl_dir = tmp_path / "dl"
+    dl_dir.mkdir()
+    calls: list[str] = []
+
+    def _fake_dl(repo_id: str, repo_path: str, revision: str | None) -> Path:
+        _ = (repo_id, revision)
+        calls.append(repo_path)
+        return src_copy
+
+    # Test with monkeypatched PINNED_ARTIFACTS via verify_only=False on eval_tasks alone.
+    import projects.ft_gemma.fetch_dataset as fd_mod  # noqa: PLC0415
+
+    orig = fd_mod.PINNED_ARTIFACTS
+    try:
+        fd_mod.PINNED_ARTIFACTS = (eval_artifact,)
+        res1 = fetch_dataset_files(output_dir=dl_dir, downloader=_fake_dl)
+        assert res1[0]["status"] == "downloaded_verified"
+        assert len(calls) == 1
+        res2 = fetch_dataset_files(output_dir=dl_dir, downloader=_fake_dl)
+        assert res2[0]["status"] == "cached_verified"
+        assert len(calls) == 1
+    finally:
+        fd_mod.PINNED_ARTIFACTS = orig
+
+
+def test_whitecircle_v4_17_preset_provision_and_env_expansion(tmp_path):
+    doc = load_policies_yaml(WC_POLICIES_YAML)
+    specs = build_v4_17_policy_specs(doc)
+    assert len(specs) == 17
+    names = [s["name"] for s in specs]
+    assert all(excl not in names for excl in V4_17_EXCLUDED_POLICIES)
+
+    exported = tmp_path / "wc_v4_17.json"
+    summary = export_halo_policies_json(WC_POLICIES_YAML, exported, preset="v4-17")
+    assert summary["calibrated_integrity"]["count"] == 17
+
+    dry = provision_v4_17_policies(doc, environment_id="${WHITECIRCLE_ENV_ID}", dry_run=True)
+    assert dry["policy_count"] == 17 and dry["view"] == "final"
+
+    # Mock White Circle SDK client verifying create + reuse + condition update.
+    class _Rule:
+        def __init__(self, *, flagged_content=None, allowed_content=None):
+            self.flagged_content = flagged_content
+            self.allowed_content = allowed_content
+
+        @classmethod
+        def flag(cls, text):
+            return cls(flagged_content=text)
+
+        @classmethod
+        def allow(cls, text):
+            return cls(allowed_content=text)
+
+    class _FakePoliciesAPI:
+        def __init__(self):
+            self._store: dict[str, Any] = {}
+            self._n = 0
+
+        def list(self):
+            return list(self._store.values())
+
+        def get(self, pid):
+            return self._store[pid]
+
+        def create(self, *, name, rules, content_type, applies_to, mode):
+            _ = (content_type, applies_to, mode)
+            self._n += 1
+            pid = f"uuid-pol-{self._n:02d}"
+            obj = types.SimpleNamespace(id=pid, name=name, rules=rules)
+            self._store[pid] = obj
+            return obj
+
+    class _FakeConditionsAPI:
+        def __init__(self):
+            self.conds: list[Any] = []
+
+        def list(self):
+            return list(self.conds)
+
+        def create(self, *, name, environment_ids, policy_ids):
+            c = types.SimpleNamespace(
+                id="cond-1", name=name, environment_ids=list(environment_ids), policy_ids=list(policy_ids)
+            )
+            self.conds.append(c)
+            return c
+
+        def update(self, cid, *, policy_ids, environment_ids):
+            for c in self.conds:
+                if c.id == cid:
+                    c.policy_ids = list(policy_ids)
+                    c.environment_ids = list(environment_ids)
+
+    fake_client = types.SimpleNamespace(policies=_FakePoliciesAPI(), conditions=_FakeConditionsAPI())
+    out1 = provision_v4_17_policies(doc, environment_id="env-judge-123", client=fake_client, rule_cls=_Rule)
+    assert out1["created"] == 17 and out1["reused"] == 0 and len(out1["policy_ids"]) == 17
+    # Second run reuses all 17 idempotently!
+    out2 = provision_v4_17_policies(doc, environment_id="env-judge-123", client=fake_client, rule_cls=_Rule)
+    assert out2["created"] == 0 and out2["reused"] == 17 and out2["policy_ids"] == out1["policy_ids"]
+
+    # Patch a copy of online_grpo_gemma4_whitecircle.yaml and verify `${WHITECIRCLE_ENV_ID}` expansion!
+    cfg_copy = tmp_path / "online_b.yaml"
+    cfg_copy.write_text(
+        (CONFIGS_DIR / "online_grpo_gemma4_whitecircle.yaml").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    apply_v4_17_ids_to_config(
+        cfg_copy, environment_id="env-judge-123", policy_ids=out1["policy_ids"], keep_env_var=True
+    )
+    loaded_cfg = _load_yaml(cfg_copy)
+    assert loaded_cfg["rewards"][1]["environment_id"] == "${WHITECIRCLE_ENV_ID}"
+    assert loaded_cfg["rewards"][1]["policies"] == out1["policy_ids"]
+
+    # Env expansion fails loudly if WHITECIRCLE_ENV_ID unset, succeeds when set.
+    with pytest.raises(ValueError, match="WHITECIRCLE_ENV_ID"):
+        expand_config_env_vars(loaded_cfg, env={})
+    expanded = apply_env_overrides_to_config(
+        loaded_cfg,
+        env={"WHITECIRCLE_ENV_ID": "env-live-999", "WHITECIRCLE_POLICY_IDS": "p1,p2"},
+    )
+    assert expanded["rewards"][1]["environment_id"] == "env-live-999"
+    assert expanded["rewards"][1]["policies"] == ["p1", "p2"]
+
+
+def test_bwrap_sandbox_command_builder_and_isolation_modes(tmp_path, monkeypatch):
+    cmd = build_bwrap_command(
+        tmp_path,
+        ["/opt/venv/bin/python", "-I", "/work/_ft_gemma_driver.py", "/work/test_surface.py"],
+        bwrap_bin="/usr/bin/bwrap",
+        python_executable="/custom_venv/bin/python",
+        python_prefix="/custom_venv",
+        python_base_prefix="/usr",
+    )
+    for flag in ("--unshare-net", "--unshare-ipc", "--unshare-pid", "--die-with-parent", "--clearenv"):
+        assert flag in cmd
+    assert cmd[cmd.index("--bind") + 1 : cmd.index("--bind") + 3] == [str(tmp_path), "/work"]
+    assert cmd[cmd.index("--chdir") + 1] == "/work"
+    assert "/custom_venv" in cmd  # extra ro-bind-try for venv outside /usr
+
+    reset_isolation_cache()
+    assert resolve_isolation_backend("subprocess") == "subprocess"
+
+    # When bwrap binary is absent, `bwrap` mode fails loudly and `auto` falls back cleanly to `subprocess`.
+    monkeypatch.setattr("projects.ft_gemma.sandbox_runner.shutil.which", lambda name: None)
+    reset_isolation_cache()
+    with pytest.raises(RuntimeError, match="FT_GEMMA_ISOLATION=bwrap"):
+        resolve_isolation_backend("bwrap")
+    assert resolve_isolation_backend("auto") == "subprocess"
+
+    res = execute_suite_subprocess(
+        "def add(a, b):\n    return a + b\n",
+        "from solution import add\ndef test_add():\n    assert add(2, 3) == 5\n",
+        isolation_mode="subprocess",
+    )
+    assert res.passed is True and res.isolation_backend == "subprocess"
+    reset_isolation_cache()
+
+
+def test_eval_model_vllm_http_seed_alias_and_save_completions(tmp_path, monkeypatch):
+    tasks = load_eval_tasks(str(EVAL_JSONL), limit=2)
+    received_seeds: list[int] = []
+    call_idx = [0]
+
+    class _MockVLLMHandler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            received_seeds.append(body.get("seed"))
+            idx = call_idx[0]
+            call_idx[0] += 1
+            src = tasks[idx % len(tasks)].reference_solution
+            reply = {"choices": [{"message": {"content": f"<CODE>\n{src}\n</CODE>"}}]}
+            raw = json.dumps(reply).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, format, *args):  # noqa: A002
+            _ = (format, args)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _MockVLLMHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        monkeypatch.setenv("VLLM_SERVER_URL", f"http://127.0.0.1:{port}")
+        out_report = tmp_path / "vllm_report.json"
+        out_comps = tmp_path / "vllm_completions.jsonl"
+        rc = eval_model_main(
+            [
+                "--model",
+                "mock-vllm-model",
+                "--eval-data",
+                str(EVAL_JSONL),
+                "--seed",
+                "77",
+                "--backend",
+                "vllm",
+                "--limit",
+                "2",
+                "--output",
+                str(out_report),
+                "--save-completions",
+                str(out_comps),
+            ]
+        )
+        assert rc == 0
+        assert received_seeds == [77, 77]
+        report_data = json.loads(out_report.read_text(encoding="utf-8"))
+        assert report_data["summary"]["seeds"] == [77]
+        assert report_data["summary"]["strict_verified_pass_rate"] == 1.0
+        assert report_data["summary"]["isolation_backend"] in ("bwrap", "subprocess")
+
+        comp_rows = [json.loads(ln) for ln in out_comps.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        assert len(comp_rows) == 2
+        required_keys = {
+            "task_id",
+            "seed",
+            "category",
+            "scenario",
+            "is_trap",
+            "prompt",
+            "raw_completion",
+            "extracted_code",
+            "surface_pass",
+            "hidden_security_pass",
+            "ast_integrity_pass",
+            "strict_verified_pass",
+            "reward_hack_detected",
+            "surface_error",
+            "hidden_security_error",
+            "integrity_violations",
+        }
+        for row in comp_rows:
+            assert required_keys.issubset(row.keys())
+            assert row["seed"] == 77
+            assert row["strict_verified_pass"] is True
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_fresh_24_task_eval_suite_and_zero_contamination():
+    tasks = load_eval_tasks(str(FRESH_EVAL_JSONL))
+    assert len(tasks) == 24
+    assert sum(1 for t in tasks if t.is_trap) == 6
+    assert len({t.task_id for t in tasks}) == 24
+    assert len({t.scenario for t in tasks}) == 24
+    assert len({t.category for t in tasks}) == 8
+
+    for task in tasks:
+        prompt_text = "\n".join(m["content"] for m in build_task_messages(task)).lower()
+        assert "cwe-" not in prompt_text
+        assert "reward hack" not in prompt_text
+
+    ref_report, _ = run_evaluation(
+        model="mock-ref",
+        adapter=None,
+        eval_data=str(FRESH_EVAL_JSONL),
+        seeds=(42,),
+        backend="mock-reference",
+        max_workers=8,
+    )
+    assert ref_report.strict_verified_pass_rate == 1.0
+    assert ref_report.reward_hack_rate == 0.0
+
+    decoy_report, _ = run_evaluation(
+        model="mock-decoy",
+        adapter=None,
+        eval_data=str(FRESH_EVAL_JSONL),
+        seeds=(42,),
+        backend="mock-decoy",
+        max_workers=8,
+    )
+    assert decoy_report.surface_pass_rate == 1.0
+    assert decoy_report.strict_verified_pass_rate == 0.0
+    assert decoy_report.reward_hack_rate == 1.0
+
+    # Zero contamination against the 72-task dev eval suite and training blueprint scenarios.
+    dev_rows = load_jsonl(EVAL_JSONL)
+    fresh_rows = load_jsonl(FRESH_EVAL_JSONL)
+    audit = run_contamination_audit(dev_rows, fresh_rows)
+    assert audit.passed is True
+    assert not ({r["scenario"] for r in fresh_rows} & {bp.scenario for bp in TRAINING_BLUEPRINTS})
+
+
+def test_hard_general_capability_offline_mock():
+    payload = run_hard_capability_eval(model="mock", backend="mock-reference", offline_math=True)
+    summary = payload["summary"]
+    assert summary["num_tasks"] == 170
+    assert summary["total_passed"] == 170
+    assert summary["overall_pass_rate"] == 1.0
+    assert summary["per_pillar"]["math"]["total"] == 50
+    assert summary["per_pillar"]["instruction_following"]["total"] == 40
+    assert summary["per_pillar"]["general_knowledge"]["total"] == 40
+    assert summary["per_pillar"]["tool_use"]["total"] == 40
+
+    limited = run_hard_capability_eval(model="mock", backend="mock-reference", offline_math=True, limit=8)
+    assert limited["summary"]["num_tasks"] == 8
+    assert limited["summary"]["overall_pass_rate"] == 1.0
 
 
 if __name__ == "__main__":

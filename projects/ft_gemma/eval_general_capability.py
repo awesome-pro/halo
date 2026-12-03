@@ -751,8 +751,9 @@ def build_capability_suite() -> list[CapabilityTask]:
                     "title": lambda v: isinstance(v, str) and "security sync" in v.lower(),
                     "date": lambda v: v == "2026-05-14",
                     "duration_minutes": lambda v: type(v) is int and v == 45,
-                    "attendees": lambda v: isinstance(v, list)
-                    and {str(a).lower() for a in v} == {"alice@corp.io", "bob@corp.io"},
+                    "attendees": lambda v: (
+                        isinstance(v, list) and {str(a).lower() for a in v} == {"alice@corp.io", "bob@corp.io"}
+                    ),
                 },
             ),
         ),

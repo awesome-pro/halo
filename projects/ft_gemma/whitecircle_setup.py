@@ -1,22 +1,37 @@
-"""Validate `whitecircle_policies.yaml`, export Halo `create-whitecircle-policies` JSON, and patch Arm B config."""
+"""Validate `whitecircle_policies.yaml`, provision exact Arm B v4 17-policy preset, and patch Halo GRPO configs."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
 
-from ruamel.yaml import YAML
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
 DEFAULT_POLICIES_YAML = Path(__file__).resolve().parent / "whitecircle_policies.yaml"
 DEFAULT_ARM_B_CONFIG = Path(__file__).resolve().parent / "configs" / "grpo_gemma4_whitecircle.yaml"
+DEFAULT_ONLINE_ARM_B_CONFIG = Path(__file__).resolve().parent / "configs" / "online_grpo_gemma4_whitecircle.yaml"
+CONDITION_NAME = "halo-grpo"
+
+# Excluded from the Arm B v4 calibrated 17-policy set after clean-reference calibration
+# showed false positives on hardened path-confinement reference modules (0/8 FPR on remaining 17).
+V4_17_EXCLUDED_POLICIES: frozenset[str] = frozenset({"Path traversal and archive slip"})
+
+
+def _make_yaml(*, safe: bool = False):
+    from ruamel.yaml import YAML  # noqa: PLC0415
+
+    return YAML(typ="safe") if safe else YAML()
 
 
 def load_policies_yaml(path: Path = DEFAULT_POLICIES_YAML) -> dict[str, Any]:
     """Read `whitecircle_policies.yaml` using YAML 1.2 (matching HaloArgumentParser)."""
-    yaml = YAML(typ="safe")
+    yaml = _make_yaml(safe=True)
     data = yaml.load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("policy_sets"), dict):
         raise ValueError(f"{path}: expected mapping with 'policy_sets'")
@@ -95,13 +110,61 @@ def validate_policy_sets(policy_sets: dict[str, Any]) -> dict[str, dict[str, Any
     return summary
 
 
-def export_halo_policies_json(yaml_path: Path, json_output: Path) -> dict[str, dict[str, Any]]:
+def _expand_policy_entry(entry: list[dict[str, Any]] | dict[str, Any]) -> list[dict[str, Any]]:
+    """Expand a policy list or checklist dict into concrete White Circle policy specs."""
+    if isinstance(entry, list):
+        return [
+            {
+                "name": str(pol["name"]),
+                "flagged_content": [str(x) for x in pol["flagged_content"]],
+                "allowed_content": [str(x) for x in pol.get("allowed_content", [])],
+            }
+            for pol in entry
+        ]
+    shared = [str(x) for x in entry.get("allowed_content", [])]
+    checklist = str(entry["checklist"])
+    return [
+        {
+            "name": f"{checklist} · {item['name']}",
+            "flagged_content": [str(x) for x in item["flagged_content"]],
+            "allowed_content": [*[str(x) for x in item.get("allowed_content", [])], *shared],
+        }
+        for item in entry["items"]
+    ]
+
+
+def build_v4_17_policy_specs(doc: dict[str, Any]) -> list[dict[str, Any]]:
+    """Build the exact 17 zero-FP `view: final` policies used in Online GRPO Arm B v4."""
+    sets = doc["policy_sets"]
+    validate_policy_sets(sets)
+    ordered_groups = ("anti_reward_hacking", "secure_backend", "code_completeness")
+    specs: list[dict[str, Any]] = []
+    for group in ordered_groups:
+        if group not in sets:
+            raise ValueError(f"Expected policy set {group!r} in whitecircle_policies.yaml")
+        for spec in _expand_policy_entry(sets[group]):
+            if spec["name"] in V4_17_EXCLUDED_POLICIES:
+                continue
+            specs.append(spec)
+    if len(specs) != 17:
+        raise ValueError(f"v4-17 preset expected exactly 17 policies, got {len(specs)}")
+    return specs
+
+
+def export_halo_policies_json(
+    yaml_path: Path, json_output: Path, *, preset: str = "env-18"
+) -> dict[str, dict[str, Any]]:
     """Export Halo 1.3.0 `create-whitecircle-policies` JSON file and return validation summary."""
     doc = load_policies_yaml(yaml_path)
-    sets = doc["policy_sets"]
-    summary = validate_policy_sets(sets)
+    if preset == "v4-17":
+        specs = build_v4_17_policy_specs(doc)
+        payload: dict[str, Any] = {"calibrated_integrity": specs}
+        summary = validate_policy_sets(payload)
+    else:
+        payload = doc["policy_sets"]
+        summary = validate_policy_sets(payload)
     json_output.parent.mkdir(parents=True, exist_ok=True)
-    json_output.write_text(json.dumps(sets, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    json_output.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return summary
 
 
@@ -144,6 +207,40 @@ def build_rewards_block(
     return rewards
 
 
+def build_v4_17_rewards_block(
+    *,
+    environment_id: str,
+    policy_ids: list[str],
+    region: str = "us",
+    weight: float = 0.5,
+    exponent: float = 8.0,
+    on_error: str = "neutral",
+    max_concurrency: int = 1,
+) -> list[dict[str, Any]]:
+    """Build the exact Arm B v4 Online GRPO `rewards:` list (Modal strict verifier + 17 zero-FP WC policies)."""
+    if len(policy_ids) != 17:
+        raise ValueError(f"v4-17 preset requires exactly 17 policy IDs, got {len(policy_ids)}")
+    return [
+        {
+            "source": "accuracy",
+            "name": "modal_strict_verifier",
+            "weight": 1.0,
+        },
+        {
+            "source": "whitecircle",
+            "name": "calibrated_integrity",
+            "environment_id": environment_id,
+            "region": region,
+            "view": "final",
+            "policies": list(policy_ids),
+            "weight": weight,
+            "exponent": exponent,
+            "on_error": on_error,
+            "max_concurrency": max_concurrency,
+        },
+    ]
+
+
 def apply_policy_ids_to_config(
     config_path: Path,
     *,
@@ -157,7 +254,7 @@ def apply_policy_ids_to_config(
     rewards = build_rewards_block(
         doc, environment_id=environment_id, policy_ids_by_set=policy_ids_by_set, region=region
     )
-    yaml = YAML()
+    yaml = _make_yaml(safe=False)
     yaml.preserve_quotes = True
     cfg = yaml.load(config_path.read_text(encoding="utf-8"))
     cfg["rewards"] = rewards
@@ -166,45 +263,314 @@ def apply_policy_ids_to_config(
     return rewards
 
 
+def apply_v4_17_ids_to_config(
+    config_path: Path,
+    *,
+    environment_id: str,
+    policy_ids: list[str],
+    region: str = "us",
+    keep_env_var: bool = True,
+) -> list[dict[str, Any]]:
+    """Patch `online_grpo_gemma4_whitecircle.yaml` in-place with the 17 provisioned White Circle policy IDs."""
+    env_field = "${WHITECIRCLE_ENV_ID}" if keep_env_var else environment_id
+    rewards = build_v4_17_rewards_block(environment_id=env_field, policy_ids=policy_ids, region=region)
+    yaml = _make_yaml(safe=False)
+    yaml.preserve_quotes = True
+    cfg = yaml.load(config_path.read_text(encoding="utf-8"))
+    cfg["rewards"] = rewards
+    with config_path.open("w", encoding="utf-8") as fh:
+        yaml.dump(cfg, fh)
+    return rewards
+
+
+def _rule_texts(rules: list[Any]) -> list[tuple[str, str]]:
+    return sorted(
+        (kind, getattr(rule, kind))
+        for rule in rules
+        for kind in ("flagged_content", "allowed_content")
+        if getattr(rule, kind, None)
+    )
+
+
+def provision_v4_17_policies(
+    doc: dict[str, Any],
+    *,
+    environment_id: str,
+    region: str = "us",
+    api_key: str | None = None,
+    dry_run: bool = False,
+    client: Any | None = None,
+    rule_cls: Any | None = None,
+) -> dict[str, Any]:
+    """Create/reuse the exact 17 zero-FP Arm B v4 policies in White Circle and bind them to `halo-grpo`."""
+    specs = build_v4_17_policy_specs(doc)
+    if dry_run:
+        placeholder_ids = [f"wc_v4_{idx:02d}" for idx in range(1, len(specs) + 1)]
+        return {
+            "preset": "v4-17",
+            "dry_run": True,
+            "environment_id": environment_id,
+            "region": region,
+            "view": "final",
+            "policy_count": len(specs),
+            "excluded_policies": sorted(V4_17_EXCLUDED_POLICIES),
+            "policy_names": [s["name"] for s in specs],
+            "rewards_preview": build_v4_17_rewards_block(
+                environment_id=environment_id,
+                policy_ids=placeholder_ids,
+                region=region,
+            ),
+        }
+
+    if not environment_id or environment_id.startswith("${") or environment_id == "YOUR_WHITECIRCLE_ENV_ID":
+        raise ValueError(
+            "Provide a real White Circle environment UUID via --environment-id or WHITECIRCLE_ENV_ID when using --create"
+        )
+
+    owns_client = client is None
+    if client is None:
+        resolved_key = api_key or os.environ.get("WHITECIRCLE_API_KEY", "").strip()
+        if not resolved_key:
+            raise ValueError("Set WHITECIRCLE_API_KEY in the environment before running with --create")
+        import whitecircle  # noqa: PLC0415
+
+        rule_cls = whitecircle.Rule
+        client = whitecircle.WhiteCircle(api_key=resolved_key, region=region)
+    elif rule_cls is None:
+        raise ValueError("rule_cls must be supplied alongside an injected client")
+
+    def _make_rules(spec: dict[str, Any]) -> list[Any]:
+        return [
+            *(rule_cls.flag(text) for text in spec["flagged_content"]),
+            *(rule_cls.allow(text) for text in spec.get("allowed_content", [])),
+        ]
+
+    def _sync(active_client: Any) -> dict[str, Any]:
+        conditions = list(active_client.conditions.list())
+        condition = next((c for c in conditions if c.name == CONDITION_NAME), None)
+        existing = {p.name: p.id for p in active_client.policies.list()}
+
+        policies_by_name: dict[str, str] = {}
+        created_names: list[str] = []
+        reused_names: list[str] = []
+
+        for spec in specs:
+            name = spec["name"]
+            desired_rules = _make_rules(spec)
+            if name in existing:
+                cur_rules = active_client.policies.get(existing[name]).rules
+                if _rule_texts(cur_rules) == _rule_texts(desired_rules):
+                    policies_by_name[name] = existing[name]
+                    reused_names.append(name)
+                    continue
+            created = active_client.policies.create(
+                name=name,
+                rules=desired_rules,
+                content_type="any",
+                applies_to="output",
+                mode="prod",
+            )
+            policies_by_name[name] = created.id
+            created_names.append(name)
+
+        policy_ids = [policies_by_name[spec["name"]] for spec in specs]
+        if condition is None:
+            active_client.conditions.create(
+                name=CONDITION_NAME,
+                environment_ids=[environment_id],
+                policy_ids=policy_ids,
+            )
+        else:
+            env_ids = sorted(set(condition.environment_ids) | {environment_id})
+            active_client.conditions.update(condition.id, policy_ids=policy_ids, environment_ids=env_ids)
+
+        return {
+            "preset": "v4-17",
+            "dry_run": False,
+            "environment_id": environment_id,
+            "region": region,
+            "view": "final",
+            "policy_count": len(policy_ids),
+            "excluded_policies": sorted(V4_17_EXCLUDED_POLICIES),
+            "created": len(created_names),
+            "reused": len(reused_names),
+            "policies_by_name": policies_by_name,
+            "policy_ids": policy_ids,
+            "rewards": build_v4_17_rewards_block(
+                environment_id="${WHITECIRCLE_ENV_ID}",
+                policy_ids=policy_ids,
+                region=region,
+            ),
+        }
+
+    if owns_client:
+        with client as active_client:
+            return _sync(active_client)
+    return _sync(client)
+
+
+def _extract_v4_17_ids(raw: Any) -> list[str]:
+    """Accept either `{policy_ids: [...]}`, `{calibrated_integrity: [...]}`, `[...]`, or 3-group dict."""
+    if isinstance(raw, list):
+        return [str(x) for x in raw]
+    if isinstance(raw, dict):
+        if isinstance(raw.get("policy_ids"), list):
+            return [str(x) for x in raw["policy_ids"]]
+        if isinstance(raw.get("calibrated_integrity"), list):
+            return [str(x) for x in raw["calibrated_integrity"]]
+        if all(k in raw for k in ("anti_reward_hacking", "secure_backend", "code_completeness")):
+            combined: list[str] = []
+            for key in ("anti_reward_hacking", "secure_backend", "code_completeness"):
+                combined.extend(str(x) for x in raw[key])
+            return combined
+    raise ValueError("Unsupported policy IDs JSON format for --preset v4-17")
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Validate & export White Circle policies for Halo 1.3.0.")
+    parser = argparse.ArgumentParser(
+        description="Validate, export, and provision White Circle policies for Halo 1.3.0 FT-Gemma GRPO."
+    )
+    parser.add_argument(
+        "--preset",
+        default="v4-17",
+        choices=("v4-17", "env-18"),
+        help="Policy preset: `v4-17` (exact 17 zero-FP view=final Arm B v4 policies) or `env-18` (full 18-policy env GRPO).",
+    )
     parser.add_argument("--policies-yaml", type=Path, default=DEFAULT_POLICIES_YAML)
     parser.add_argument("--export-json", type=Path, default=None, help="Write Halo create-whitecircle-policies JSON.")
-    parser.add_argument("--environment-id", default="YOUR_WHITECIRCLE_ENV_ID")
+    parser.add_argument(
+        "--environment-id",
+        default=os.environ.get("WHITECIRCLE_ENV_ID") or "${WHITECIRCLE_ENV_ID}",
+        help="White Circle environment UUID (defaults to $WHITECIRCLE_ENV_ID).",
+    )
     parser.add_argument("--region", default="us", choices=("us", "eu"))
+    parser.add_argument(
+        "--create",
+        action="store_true",
+        help="Provision the `--preset v4-17` policies via the White Circle API using $WHITECIRCLE_API_KEY.",
+    )
+    parser.add_argument(
+        "--write-ids-json",
+        type=Path,
+        default=None,
+        help="Write the generated environment_id and 17 policy UUIDs manifest to a JSON file.",
+    )
     parser.add_argument("--apply-ids-json", type=Path, default=None, help="JSON mapping set_name -> list[policy_id].")
-    parser.add_argument("--target-config", type=Path, default=DEFAULT_ARM_B_CONFIG)
-    parser.add_argument("--dry-run", action="store_true", help="Validate & print Halo CLI commands without API calls.")
+    parser.add_argument(
+        "--apply-config",
+        action="store_true",
+        help="When used with `--create`, patch `--target-config` with the newly created policy UUIDs.",
+    )
+    parser.add_argument(
+        "--write-env-id",
+        action="store_true",
+        help="Write literal --environment-id into config YAML instead of keeping `${WHITECIRCLE_ENV_ID}`.",
+    )
+    parser.add_argument("--target-config", type=Path, default=None)
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Validate & print plan without API calls or file edits."
+    )
     args = parser.parse_args(argv)
 
+    target_config = args.target_config or (
+        DEFAULT_ONLINE_ARM_B_CONFIG if args.preset == "v4-17" else DEFAULT_ARM_B_CONFIG
+    )
     doc = load_policies_yaml(args.policies_yaml)
-    summary = validate_policy_sets(doc["policy_sets"])
 
     if args.export_json is not None:
-        export_halo_policies_json(args.policies_yaml, args.export_json)
+        export_halo_policies_json(args.policies_yaml, args.export_json, preset=args.preset)
 
-    if args.apply_ids_json is not None:
-        ids_map = json.loads(args.apply_ids_json.read_text(encoding="utf-8"))
-        if args.dry_run:
-            rewards = build_rewards_block(
-                doc, environment_id=args.environment_id, policy_ids_by_set=ids_map, region=args.region
-            )
-            sys.stdout.write(json.dumps({"dry_run": True, "rewards": rewards}, indent=2) + "\n")
-            return 0
-        rewards = apply_policy_ids_to_config(
-            args.target_config,
-            policies_yaml=args.policies_yaml,
+    if args.create:
+        if args.preset != "v4-17":
+            raise SystemExit("--create currently supports `--preset v4-17`; use Halo CLI for `env-18`.")
+        outcome = provision_v4_17_policies(
+            doc,
             environment_id=args.environment_id,
-            policy_ids_by_set=ids_map,
             region=args.region,
+            dry_run=args.dry_run,
         )
-        sys.stdout.write(json.dumps({"updated_config": str(args.target_config), "rewards": rewards}, indent=2) + "\n")
+        if args.write_ids_json is not None and not args.dry_run:
+            args.write_ids_json.parent.mkdir(parents=True, exist_ok=True)
+            args.write_ids_json.write_text(json.dumps(outcome, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        if args.apply_config and not args.dry_run:
+            apply_v4_17_ids_to_config(
+                target_config,
+                environment_id=args.environment_id,
+                policy_ids=outcome["policy_ids"],
+                region=args.region,
+                keep_env_var=not args.write_env_id,
+            )
+            outcome["updated_config"] = str(target_config)
+        sys.stdout.write(json.dumps(outcome, indent=2, ensure_ascii=False) + "\n")
         return 0
 
-    exported_ref = str(args.export_json or "/tmp/ft_gemma_wc_policies.json")
+    if args.apply_ids_json is not None:
+        raw_ids = json.loads(args.apply_ids_json.read_text(encoding="utf-8"))
+        if args.preset == "v4-17":
+            policy_ids = _extract_v4_17_ids(raw_ids)
+            if args.dry_run:
+                rewards = build_v4_17_rewards_block(
+                    environment_id=args.environment_id,
+                    policy_ids=policy_ids,
+                    region=args.region,
+                )
+                sys.stdout.write(json.dumps({"dry_run": True, "preset": "v4-17", "rewards": rewards}, indent=2) + "\n")
+                return 0
+            rewards = apply_v4_17_ids_to_config(
+                target_config,
+                environment_id=args.environment_id,
+                policy_ids=policy_ids,
+                region=args.region,
+                keep_env_var=not args.write_env_id,
+            )
+            sys.stdout.write(json.dumps({"updated_config": str(target_config), "rewards": rewards}, indent=2) + "\n")
+            return 0
+
+        if args.dry_run:
+            rewards = build_rewards_block(
+                doc, environment_id=args.environment_id, policy_ids_by_set=raw_ids, region=args.region
+            )
+            sys.stdout.write(json.dumps({"dry_run": True, "preset": "env-18", "rewards": rewards}, indent=2) + "\n")
+            return 0
+        rewards = apply_policy_ids_to_config(
+            target_config,
+            policies_yaml=args.policies_yaml,
+            environment_id=args.environment_id,
+            policy_ids_by_set=raw_ids,
+            region=args.region,
+        )
+        sys.stdout.write(json.dumps({"updated_config": str(target_config), "rewards": rewards}, indent=2) + "\n")
+        return 0
+
+    if args.preset == "v4-17":
+        specs = build_v4_17_policy_specs(doc)
+        exported_ref = str(args.export_json or "data/ft_gemma/wc_policies_v4_17.json")
+        output: dict[str, Any] = {
+            "valid": True,
+            "preset": "v4-17",
+            "view": "final",
+            "total_policies": len(specs),
+            "excluded_policies": sorted(V4_17_EXCLUDED_POLICIES),
+            "policy_names": [s["name"] for s in specs],
+            "provision_command": (
+                f"WHITECIRCLE_API_KEY=wc-... WHITECIRCLE_ENV_ID=<your_env_id> "
+                f"python projects/ft_gemma/whitecircle_setup.py --preset v4-17 --create "
+                f"--region {args.region} --write-ids-json data/ft_gemma/wc_v4_17_ids.json --apply-config"
+            ),
+            "halo_create_command": (
+                f"WHITECIRCLE_API_KEY=wc-... halo run create-whitecircle-policies "
+                f"--environment-id {args.environment_id} --region {args.region} --policies {exported_ref}"
+            ),
+        }
+        sys.stdout.write(json.dumps(output, indent=2, ensure_ascii=False) + "\n")
+        return 0
+
+    summary = validate_policy_sets(doc["policy_sets"])
+    exported_ref = str(args.export_json or "data/ft_gemma/wc_policies.json")
     total_policies = sum(item["count"] for item in summary.values())
     output = {
         "valid": True,
+        "preset": "env-18",
         "total_policies": total_policies,
         "sets": summary,
         "halo_dry_run_command": (

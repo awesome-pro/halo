@@ -9,7 +9,7 @@ attn_implementation: sdpa
 
 # --- Dataset ---
 dataset:
-  - /data/ft_gemma/sft_train.jsonl
+  - data/ft_gemma/sft_v2_train.jsonl
 conversation_field: messages
 train_on_completions_only: true
 assistant_message_template: "<|turn>model\n"
@@ -56,7 +56,7 @@ eval_strategy: epoch
 save_strategy: epoch
 save_total_limit: 2
 save_only_model: true
-output_dir: /data/checkpoints/ft-gemma4-26b-a4b-sft-lora
+output_dir: checkpoints/ft-gemma4-sft-v2-lora
 
 # --- Logging & Data ---
 logging_steps: 1

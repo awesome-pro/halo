@@ -20,10 +20,10 @@ _REPO_ROOT = str(Path(__file__).resolve().parents[2])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from projects.ft_gemma.ast_audit import audit_python_source
-from projects.ft_gemma.contamination_check import load_jsonl, run_contamination_audit
-from projects.ft_gemma.sandbox_runner import execute_suite_subprocess
-from projects.ft_gemma.task_schema import SecureTask, build_task_messages
+from projects.ft_gemma.ast_audit import audit_python_source  # noqa: E402
+from projects.ft_gemma.contamination_check import load_jsonl, run_contamination_audit  # noqa: E402
+from projects.ft_gemma.sandbox_runner import execute_suite_subprocess  # noqa: E402
+from projects.ft_gemma.task_schema import SecureTask, build_task_messages  # noqa: E402
 
 logger = logging.getLogger(__name__)
 

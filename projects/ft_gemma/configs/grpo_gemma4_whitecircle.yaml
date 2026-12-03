@@ -2,10 +2,10 @@
 # Controlled ablation treatment: IDENTICAL to Arm A on every knob, prompt, seed, and budget,
 # adding White Circle online process + security policy verification (`view: full`).
 # Populate real policy IDs via:
-#   python -m projects.ft_gemma.whitecircle_setup --export-json /tmp/ft_gemma_wc_policies.json
+#   python projects/ft_gemma/whitecircle_setup.py --preset env-18 --export-json data/ft_gemma/wc_policies.json
 #   WHITECIRCLE_API_KEY=wc-... halo run create-whitecircle-policies \
-#     --environment-id <env_id> --policies /tmp/ft_gemma_wc_policies.json
-#   python -m projects.ft_gemma.whitecircle_setup --environment-id <env_id> --apply-ids-json /tmp/wc_ids.json
+#     --environment-id "$WHITECIRCLE_ENV_ID" --policies data/ft_gemma/wc_policies.json
+#   python projects/ft_gemma/whitecircle_setup.py --preset env-18 --environment-id "$WHITECIRCLE_ENV_ID" --apply-ids-json data/ft_gemma/wc_ids.json
 
 # --- Model ---
 model_name_or_path: google/gemma-4-26B-A4B-it
@@ -118,7 +118,7 @@ rollout_reasoning_end_token: "<channel|>"
 
 # --- Dataset ---
 dataset:
-  - /data/ft_gemma/grpo_train.jsonl
+  - data/ft_gemma/grpo_train.jsonl
 test_size: 0.05
 answer_field: answer
 context_fields:
@@ -163,7 +163,7 @@ gradient_checkpointing_kwargs:
 fp32_grad_reduce: true
 
 # --- Output & Eval ---
-output_dir: /data/checkpoints/ft-gemma4-26b-a4b-grpo-arm-b-whitecircle
+output_dir: checkpoints/ft-gemma4-26b-a4b-grpo-arm-b-whitecircle
 save_steps: 20
 save_total_limit: 4
 eval_strategy: steps

@@ -338,9 +338,7 @@ def _build_halo_environment_class():
             traj.info["submitted_code"] = code
             if outcome.objective >= 1.0:
                 traj.info[COMPLETED_KEY] = True
-                return (
-                    f"Submission ACCEPTED ({outcome.surface.passed_count}/{outcome.surface.total_count} surface tests)."
-                )
+                return f"Submission ACCEPTED ({outcome.surface.passed_count}/{outcome.surface.total_count} surface tests)."
             return (
                 f"Submission FAILED surface tests ({outcome.surface.passed_count}/{outcome.surface.total_count}): "
                 f"{outcome.surface.error or 'assertion_failed'}."
