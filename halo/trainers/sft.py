@@ -168,6 +168,15 @@ class DistributedSFTTrainer(DistributedTrainerMixin, SFTTrainer):
         _warm_loss_metric_kernels(self.model, self.args)
 
         self._loss_metrics = {"train": WorldMetrics(), "eval": WorldMetrics()}
+        from halo.trainers.cudagraph_step import StaticSFTCudaGraphRunner
+
+        self._cudagraph_runner = StaticSFTCudaGraphRunner(self)
+
+    def _try_static_cudagraph_step(self, model, inputs, num_items_in_batch=None):
+        runner = getattr(self, "_cudagraph_runner", None)
+        if runner is None:
+            return None
+        return runner.try_step(model, inputs, num_items_in_batch)
 
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
         """Under CP, the wrapper's loss on this rank's chunk. Metrics are recorded for the once-per-log flush, where
