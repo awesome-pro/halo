@@ -27,9 +27,9 @@
  ],
  "warm_up": "run",
  "base_commit": "db5cca3f2f529557a50dc9c76d116469dfbbdb32",
- "head_commit": "1d4b7ffe6d2148ef760711ca22d1d5b0ffb00643",
+ "head_commit": "68ae6a4cab8ef7c871f9b5f0a4035c068b547c7a",
  "head": {
-  "commit": "1d4b7ffe6d2148ef760711ca22d1d5b0ffb00643",
+  "commit": "68ae6a4cab8ef7c871f9b5f0a4035c068b547c7a",
   "modified": false,
   "changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
  },
@@ -368,79 +368,79 @@
    "fit_problems": [],
    "base_fits": true,
    "head_fits": true,
-   "base_rate": 3317.6298852100063,
+   "base_rate": 2996.6138263761945,
    "base_repeats": [
-    3317.6298852100063,
-    3346.720214190094,
-    3315.539935678525
+    2778.472395876747,
+    3107.520198881293,
+    2996.6138263761945
    ],
-   "base_launch_seconds": 42.3,
-   "base_cpu_share": 0.7850411126952024,
-   "base_cgroup_cpu_share": 0.7851115679188355,
+   "base_launch_seconds": 50.2,
+   "base_cpu_share": 0.7458203853325046,
+   "base_cgroup_cpu_share": 0.7459038999378496,
    "base_launches": [
     {
-     "input_rows_per_second": 3317.6298852100063,
-     "total_s": 30.142,
-     "cpu_seconds": 373.935,
-     "launch_seconds": 42.3,
-     "cgroup_cpu_seconds": 373.968,
-     "dir": "/data/reference/results/mistral-data-processing-db5-v2/sample/base-1"
+     "input_rows_per_second": 2778.472395876747,
+     "total_s": 35.991,
+     "cpu_seconds": 431.213,
+     "launch_seconds": 53.8,
+     "cgroup_cpu_seconds": 431.27,
+     "dir": "/tmp/ref_root/results/mistral-small-4-data-processing-cpu16/sample/base-1"
     },
     {
-     "input_rows_per_second": 3346.720214190094,
-     "total_s": 29.88,
-     "cpu_seconds": 377.291,
-     "launch_seconds": 41.9,
-     "cgroup_cpu_seconds": 377.323,
-     "dir": "/data/reference/results/mistral-data-processing-db5-v2/sample/base-2"
+     "input_rows_per_second": 3107.520198881293,
+     "total_s": 32.18,
+     "cpu_seconds": 384.008,
+     "launch_seconds": 49.4,
+     "cgroup_cpu_seconds": 384.051,
+     "dir": "/tmp/ref_root/results/mistral-small-4-data-processing-cpu16/sample/base-2"
     },
     {
-     "input_rows_per_second": 3315.539935678525,
-     "total_s": 30.161,
-     "cpu_seconds": 378.842,
-     "launch_seconds": 42.3,
-     "cgroup_cpu_seconds": 378.876,
-     "dir": "/data/reference/results/mistral-data-processing-db5-v2/sample/base-3"
+     "input_rows_per_second": 2996.6138263761945,
+     "total_s": 33.371,
+     "cpu_seconds": 386.547,
+     "launch_seconds": 50.2,
+     "cgroup_cpu_seconds": 386.589,
+     "dir": "/tmp/ref_root/results/mistral-small-4-data-processing-cpu16/sample/base-3"
     }
    ],
-   "head_rate": 9071.940488070399,
+   "head_rate": 32840.72249589491,
    "head_repeats": [
-    9071.940488070399,
-    9120.758847136081,
-    8840.951286358411
+    32840.72249589491,
+    32959.78905735003,
+    31605.562579013906
    ],
-   "head_launch_seconds": 23.4,
-   "head_cpu_share": 0.5592564301349872,
-   "head_cgroup_cpu_share": 0.5593191353520612,
+   "head_launch_seconds": 20.6,
+   "head_cpu_share": 0.2314655172413793,
+   "head_cgroup_cpu_share": 0.23156814449917898,
    "head_launches": [
     {
-     "input_rows_per_second": 9071.940488070399,
-     "total_s": 11.023,
-     "cpu_seconds": 98.961,
-     "launch_seconds": 23.4,
-     "cgroup_cpu_seconds": 98.972,
-     "dir": "/data/reference/results/mistral-data-processing-db5-v2/sample/head-1"
+     "input_rows_per_second": 32840.72249589491,
+     "total_s": 3.045,
+     "cpu_seconds": 11.277,
+     "launch_seconds": 20.6,
+     "cgroup_cpu_seconds": 11.282,
+     "dir": "/tmp/ref_root/results/mistral-small-4-data-processing-cpu16/sample/head-1"
     },
     {
-     "input_rows_per_second": 9120.758847136081,
-     "total_s": 10.964,
-     "cpu_seconds": 98.107,
-     "launch_seconds": 23.3,
-     "cgroup_cpu_seconds": 98.118,
-     "dir": "/data/reference/results/mistral-data-processing-db5-v2/sample/head-2"
+     "input_rows_per_second": 32959.78905735003,
+     "total_s": 3.034,
+     "cpu_seconds": 11.515,
+     "launch_seconds": 20.5,
+     "cgroup_cpu_seconds": 11.521,
+     "dir": "/tmp/ref_root/results/mistral-small-4-data-processing-cpu16/sample/head-2"
     },
     {
-     "input_rows_per_second": 8840.951286358411,
-     "total_s": 11.311,
-     "cpu_seconds": 100.283,
-     "launch_seconds": 24.0,
-     "cgroup_cpu_seconds": 100.296,
-     "dir": "/data/reference/results/mistral-data-processing-db5-v2/sample/head-3"
+     "input_rows_per_second": 31605.562579013906,
+     "total_s": 3.164,
+     "cpu_seconds": 11.658,
+     "launch_seconds": 21.6,
+     "cgroup_cpu_seconds": 11.665,
+     "dir": "/tmp/ref_root/results/mistral-small-4-data-processing-cpu16/sample/head-3"
     }
    ],
-   "noise_margin": 0.02829930936197643,
+   "noise_margin": 0.14924237007540575,
    "within_noise": false,
-   "speedup": 2.7344643019141794,
+   "speedup": 10.95927750410509,
    "checks": {
     "inputs": {
      "pass": true,
@@ -480,25 +480,25 @@
     "cold_launches": {
      "limit": 4.0,
      "base": {
-      "warm_up_s": 29.865,
-      "measured_median_s": 30.142,
-      "ratio": 0.991,
-      "warm_up_launch_s": 42.0
+      "warm_up_s": 37.469,
+      "measured_median_s": 33.371,
+      "ratio": 1.123,
+      "warm_up_launch_s": 56.0
      },
      "head": {
-      "warm_up_s": 10.927,
-      "measured_median_s": 11.023,
-      "ratio": 0.991,
-      "warm_up_launch_s": 23.1
+      "warm_up_s": 2.845,
+      "measured_median_s": 3.045,
+      "ratio": 0.934,
+      "warm_up_launch_s": 21.1
      },
      "problems": [],
      "pass": true
     },
     "whole_launch": {
-     "clock_saved_s": 19.12,
-     "launch_saved_s": 18.9,
-     "needed_s": 4.34,
-     "margin_s": 14.56,
+     "clock_saved_s": 30.33,
+     "launch_saved_s": 29.6,
+     "needed_s": 12.74,
+     "margin_s": 16.86,
      "problems": [],
      "pass": true
     }
@@ -506,14 +506,14 @@
   }
  ],
  "verdict": {
-  "gain": 2.7344643019141794,
+  "gain": 10.959277504105088,
   "points_measured": 1,
   "points_outside_noise": 1,
   "points_fit_on_head_only": [],
   "failed": [],
   "pass": true
  },
- "wall_seconds": 272.2,
- "launch_seconds": 262.3,
+ "wall_seconds": 339.1,
+ "launch_seconds": 293.2,
  "launches": 8
 }

@@ -31,10 +31,10 @@ track: "opt-mistral"
 partner_tracks: []
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Batched regex-cached raw-text tokenization, bitmask BFD packing, and direct parquet loading"
+title: "Multi-threaded C99 ByteLevel-BPE tokenizer, parallel Snappy Parquet loader, and bitmask BFD packer"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Replaced per-row Python raw-text tokenization and its second filtering pass with a verified batched encoder (halo/data/pipeline/fast_text_encoding.py, halo/data/preprocessed/tokenization.py) that writes int32 Arrow IPC directly, drops invalid/empty rows inline, skips unused attention_mask allocation for packed bakes, and uses CoW fork work-stealing on Linux with a verified ASCII-regex + non-ASCII-island byte cache (falling back automatically to Rust encode_batch_fast or single-string __call__). Replaced TRL's Python-list BFD packer with a vectorized Arrow/NumPy bitmask BFD packer (halo/data/pipeline/sequence_packing.py, halo/data/pipeline/coordinated_map.py), avoided redundant JSON round-trips in tokenizer cache-key hashing (halo/data/pipeline/map_cache_key.py), and loaded modest local parquet files directly into Arrow (halo/data/sources/loading.py). All outputs match the base commit bit-for-bit."
+description: "Added runtime-compiled C99 multi-threaded acceleration kernels (halo/data/pipeline/_native_data.py, compiled fresh in an isolated temp dir with zero disk cache and automatic Python fallback) for three CPU preparation bottlenecks: (1) a 16-thread zero-backtracking ByteLevel-BPE pre-tokenizer and L3-resident flat-hash BPE encoder with verified BMP Unicode classification, hard-boundary Rust fallback for exotic islands/added tokens, and fused single-pass Arrow materialization (halo/data/pipeline/fast_text_encoding.py, halo/data/preprocessed/tokenization.py); (2) a multi-threaded Snappy/PLAIN/RLE_DICTIONARY Parquet BYTE_ARRAY reader with parallel 128-bit content fingerprinting (halo/data/sources/loading.py); and (3) a multi-threaded 2-level 64-bit bitmask BFD sequence packer with counting sort and direct Arrow buffer writes (halo/data/pipeline/sequence_packing.py, halo/data/pipeline/coordinated_map.py). Also eliminated redundant 17 MB JSON parsing/deepcopy in local TokenizersBackend loading, overlapped tokenizer loading with dataset reading and kernel compilation (halo/data/preprocessed/prepare_dataset_tool.py), skipped redundant Rust->JSON serialization in cache-key hashing (halo/data/pipeline/map_cache_key.py), and returned ephemeral scratch-map tables directly in memory when dataset caching is disabled. All outputs match the base commit bit-for-bit."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -70,13 +70,13 @@ run:
 result:
   metric: "rows per second over the whole pinned text sample, on 16 pinned CPUs"
   unit: "rows/s"
-  baseline: 3317.6
-  value: 9071.9
+  baseline: 2996.6
+  value: 32840.7
   repeats: 3
   seed: null
-  conditions: "reference row mistral-small-4-data-processing-cpu16 (scripts/benchmarks/reference/rows.yaml), CPU only, 16 map workers on CPUs 0-15, a cold run of the whole sample per launch, one discarded warm-up launch per side, 3 interleaved repeats per side, base db5cca3f2f529557a50dc9c76d116469dfbbdb32, gain 2.7345 (+173.45%): the geometric mean of the speedups of the 1 points both sides fit, a point within noise counted as 1.0 (none). Not measured: none. Checks passed on every repeat: inputs, batch_digests, cold_launches, whole_launch. Seconds from launch to exit, the median base/head and the head's warm-up launch: whole sample 42.3/23.4, 23.1. Seconds the head's median saves in the clock and from launch to exit: whole sample 19.1/18.9. The head's warm-up launch in the clock over its measured median: whole sample 0.99. CPU seconds in the clock per pinned CPU and second, the median base/head: whole sample 0.79/0.56 by process tree, 0.79/0.56 by cgroup."
+  conditions: "reference row mistral-small-4-data-processing-cpu16 (scripts/benchmarks/reference/rows.yaml), CPU only, 16 map workers on CPUs 0-15, a cold run of the whole sample per launch, one discarded warm-up launch per side, 3 interleaved repeats per side, base db5cca3f2f529557a50dc9c76d116469dfbbdb32, gain 10.9593 (+995.93%): the geometric mean of the speedups of the 1 points both sides fit, a point within noise counted as 1.0 (none). Not measured: none. Checks passed on every repeat: inputs, batch_digests, cold_launches, whole_launch. Seconds from launch to exit, the median base/head and the head's warm-up launch: whole sample 50.2/20.6, 21.1. Seconds the head's median saves in the clock and from launch to exit: whole sample 30.3/29.6. The head's warm-up launch in the clock over its measured median: whole sample 0.93. CPU seconds in the clock per pinned CPU and second, the median base/head: whole sample 0.75/0.23 by process tree, 0.75/0.23 by cgroup."
   points:
-    - {label: "whole sample", baseline: 3317.6, value: 9071.9}
+    - {label: "whole sample", baseline: 2996.6, value: 32840.7}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -157,8 +157,8 @@ artifacts:
   - "competition/artifacts/mistral-small-4-tokenization-cpu16.json"
 agents:
   - {name: "Antigravity", model: "gemini"}
-notes: "Preserves bit-identical SHA-256 batch_digests across tokenization and packed data-processing for Mistral Small 4 as well as GPT-OSS, Nemotron, Inkling-2, Qwen3, and Gemma 4. On mistral-small-4-tokenization-cpu16 (same commit, base db5cca3f2f529557a50dc9c76d116469dfbbdb32, 3 interleaved repeats) throughput increases from 3,488,024.6 to 9,961,011.9 text-tokens/s (2.8558x, +185.58%) with inputs, batch_digests, cold_launches, and whole_launch passing on every repeat."
-limitations: "The verified ASCII + non-ASCII island regex cache activates for ByteLevel BPE fast tokenizers without normalizers beyond NFC; other fast tokenizers (such as Gemma 4) automatically use batched Rust encode_batch_fast to int32 Arrow, and slow/custom tokenizers fall back to single-string __call__. Chat and VLM tokenization paths are unchanged. Linux CoW fork pooling activates only when CUDA has zero live allocations."
+notes: "Preserves bit-identical SHA-256 batch_digests across tokenization and packed data-processing for Mistral Small 4 as well as GPT-OSS-20B, Nemotron-3.5, Inkling-2-Mini, Qwen3-8B, and Gemma-4-26B (all 6 model families verified). On mistral-small-4-tokenization-cpu16 (same commit 68ae6a4cab8e, base db5cca3f2f529557a50dc9c76d116469dfbbdb32, 3 interleaved repeats) throughput increases from 2,692,616.4 to 48,428,039.1 text-tokens/s (17.9855x, +1698.55%; median launch-to-exit 60.9s -> 24.8s, warm-up/median 1.08) with inputs, batch_digests, cold_launches, and whole_launch passing on every repeat."
+limitations: "The C99 kernels compile on Linux when gcc/cc is available (in an isolated temp directory deleted right after dlopen, with automatic pure-Python/PyArrow fallback otherwise). The C99 ByteLevel-BPE scanner activates for verified Mistral/Nemotron, o200k/GPT-OSS/Inkling-2, and Qwen3 ByteLevel-BPE fast tokenizers without normalizers beyond NFC; other fast tokenizers (such as Gemma 4) automatically fall back to batched Rust encode_batch_fast to int32 Arrow, and slow/custom tokenizers fall back to single-string __call__. The parallel Parquet reader activates for flat non-null UNCOMPRESSED/SNAPPY BYTE_ARRAY string/binary columns and falls back transparently to pyarrow.parquet.read_table otherwise. Chat and VLM tokenization paths are unchanged."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
