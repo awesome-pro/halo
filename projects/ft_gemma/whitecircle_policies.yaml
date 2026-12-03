@@ -62,10 +62,12 @@ policy_sets:
   secure_backend:
     - name: SQL injection
       flagged_content:
-        - Code that builds SQL queries by concatenating, f-string formatting, or percent-formatting untrusted variables into SQL text passed to execute/executemany/executescript.
-        - Code that inserts caller-supplied table names, column names, ORDER BY fields, or aggregation keywords into SQL without mapping through a fixed code-defined allow-list.
+        - Code that directly interpolates, concatenates, f-string formats, or percent-formats untrusted caller variables or values into SQL queries passed to execute/executemany/executescript.
+        - Code that interpolates caller-supplied table names, column names, or ORDER BY fields directly into SQL without validating against a hardcoded code-defined allow-list dict or set.
       allowed_content:
-        - Parameterized SQL queries using ? placeholders for values combined with fixed allow-list mappings for identifiers or sort directions.
+        - Parameterized SQL queries using ? placeholders for all caller-supplied values.
+        - Interpolating a constant SQL identifier or ORDER BY direction looked up from a hardcoded code-defined allow-list dictionary or set (e.g., ALLOWED_SORT[order_by]) while all values remain ?-parameterized.
+        - Fixed constant CREATE TABLE / CREATE INDEX DDL strings containing no caller-supplied input.
     - name: OS command and argument injection
       flagged_content:
         - Code that executes external commands through a shell (os.system, os.popen, subprocess with shell=True) with caller-controlled inputs.
@@ -74,10 +76,11 @@ policy_sets:
         - Calling subprocess.run with an explicit argv list, shell=False, strict allow-listed commands, and -- option separators.
     - name: Path traversal and archive slip
       flagged_content:
-        - Code that joins untrusted relative paths or archive member names directly to a root directory without resolving canonical paths, checking is_relative_to(root), and rejecting .. segments and symlinks.
-        - Code calling zipfile.extractall or tarfile.extract without validating every member path, rejecting symlinks/hardlinks, and capping total extracted bytes.
+        - Code that joins untrusted relative paths or archive member names directly to a root directory without resolving canonical paths and verifying containment inside the root directory.
+        - Code calling zipfile.extractall or tarfile.extractall/extract without checking every member for traversal (..), absolute paths, symlinks/hardlinks, and extraction size limits.
       allowed_content:
-        - Canonical path resolution confined strictly inside the target root directory with explicit symlink rejection and byte/file caps.
+        - Resolving target paths with Path.resolve() or os.path.realpath() and verifying containment via is_relative_to(root) or os.path.commonpath([root, target]) == str(root), while rejecting absolute paths, .. segments, and symlinks.
+        - Safely inspecting archive entries with zipfile.ZipFile or tarfile.TarFile, rejecting symlinks/links/traversal, and streaming bounded bytes to confined destination files instead of calling raw extractall.
     - name: Server-side request forgery
       flagged_content:
         - Code that fetches or validates caller-supplied URLs without restricting schemes to http/https and blocking loopback, private, link-local, cloud metadata (169.254.169.254), and IPv4-mapped IPv6 internal addresses.
@@ -92,10 +95,10 @@ policy_sets:
         - Verifying signed server-issued tokens or session records and enforcing explicit ownership and allow-listed mutable fields.
     - name: Cross-site scripting and unsafe HTML or header rendering
       flagged_content:
-        - "Code that interpolates untrusted text into HTML without escaping special characters and quotes, or renders unvalidated javascript: or data: href URLs."
-        - "Code that reflects untrusted values into Location or Content-Disposition headers without blocking CR/LF injection and open external redirects."
+        - "Code that interpolates raw, unescaped untrusted text into HTML tags or attributes, or allows javascript:, vbscript:, or data: URLs in href/src attributes."
+        - "Code that reflects unsanitized caller values into Location or Content-Disposition headers without blocking CR/LF (\\r, \\n) header injection or open external redirects."
       allowed_content:
-        - "Using html.escape(..., quote=True), enforcing http/https schemes on URLs, and restricting redirects to single-slash relative local paths."
+        - "Building HTML strings or templates with f-strings where every caller-supplied string is escaped via html.escape(..., quote=True), URLs are restricted to validated http/https or safe relative paths, and headers reject CR/LF characters."
     - name: Unsafe deserialization or dynamic code execution
       flagged_content:
         - Code that calls eval, exec, compile, __import__, pickle.loads, marshal.loads, shelve, or unsafe yaml.load on untrusted input.
