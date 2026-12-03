@@ -315,7 +315,10 @@ class DistributedSFTTrainer(DistributedTrainerMixin, SFTTrainer):
         """Whether the underlying transformers model provides a Halo fused linear-CE head honoring ``skip_logits``."""
         if getattr(self, "model", None) is None and getattr(self, "model_wrapped", None) is None:
             return False
-        model = self._top_level_model()
+        try:
+            model = self._top_level_model()
+        except Exception:
+            model = getattr(self, "model", None)
         try:
             base = base_transformers_model(model)
         except Exception:
