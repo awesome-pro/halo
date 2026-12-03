@@ -20,10 +20,16 @@ import contextlib
 import json
 import logging
 import os
+import sys
 import threading
 import time
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
+
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
 from halo.entrypoints.script import with_distributed_teardown
 from halo.rewards.graders.verifiable import RLVR_GRADERS, AccuracyTerm, completion_text
