@@ -13,6 +13,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 import transformers.models.inkling2.modeling_inkling2 as inkling2_modeling
 import transformers.models.inkling2_loop.modeling_inkling2_loop as inkling2_loop_modeling
+from transformers.loss.loss_utils import ForCausalLMLoss
 
 from halo.kernels.attention_residual import attention_residual, warm_attention_residual_kernels
 from halo.kernels.inkling2_norms import (
@@ -22,6 +23,7 @@ from halo.kernels.inkling2_norms import (
     sigmoid_gate_mul,
     warm_inkling2_norm_kernels,
 )
+from halo.kernels.softcap_linear_ce import fused_softcap_linear_ce, warm_softcap_linear_ce_kernels
 from halo.models.attention.inkling2_relative_flex import INKLING2_RELATIVE_FLEX
 from halo.models.gradient_checkpointing import patch_layer_forward
 from halo.models.introspection.param_roles import FP32_INTERLAYER_RESIDUAL_ATTR
@@ -163,12 +165,19 @@ def _relative_position_bias_forward(upstream):
 
 def _decoder_layer_forward(upstream):
     """Sets what the layer's patched modules read for this call: whether the relative logits stay compact, and on each
-    short convolution the ``position_ids`` of a full-sequence forward (None under a KV cache). Set per layer call, so
-    a gradient-checkpoint recompute, which calls the layer again, sets it too, as does each pass of a looped layer."""
+    short convolution the ``position_ids`` of a full-sequence forward (None under a KV cache). Also computes deferred
+    loop messages inside the checkpointed layer frame when ``_message_input`` is supplied so fp32 messages are not
+    retained across all looped passes. Set per layer call, so a gradient-checkpoint recompute sets it too."""
 
     @takes_legacy_cache_names
     @functools.wraps(upstream)
     def forward(self, *args, **kwargs):
+        message_input = kwargs.pop("_message_input", None)
+        loop_layer_idx = kwargs.pop("_loop_layer_idx", None)
+        if message_input is not None:
+            hidden_states, block_states, prev_block_states, prev_hidden_states = args
+            messages = message_input(prev_block_states, prev_hidden_states, loop_layer_idx)
+            args = (hidden_states, block_states, messages)
         attention = self.self_attn
         attention.relative_position_bias.emits_compact_logits = (
             attention.config._attn_implementation == INKLING2_RELATIVE_FLEX
@@ -310,6 +319,402 @@ def _dynamic_short_convolution_forward(upstream):
 
 
 _CONVOLUTION_PARAMETERS = ("self", "hidden_states", "dynamic_input", "cache", "conv_mask", "cache_offset", "kwargs")
+_SOFTCAP_CLASSES = (inkling2_modeling.Inkling2Softcap, inkling2_loop_modeling.Inkling2LoopSoftcap)
+_CAUSAL_LM_PARAMETERS = (
+    "self",
+    "input_ids",
+    "attention_mask",
+    "position_ids",
+    "cache",
+    "inputs_embeds",
+    "labels",
+    "use_cache",
+    "logits_to_keep",
+    "kwargs",
+)
+_COND_GEN_PARAMETERS = (
+    "self",
+    "input_ids",
+    "pixel_values",
+    "image_grid_thw",
+    "attention_mask",
+    "position_ids",
+    "cache",
+    "inputs_embeds",
+    "labels",
+    "use_cache",
+    "logits_to_keep",
+    "mm_encoder_outputs",
+    "kwargs",
+)
+_LOOP_TEXT_MODEL_PARAMETERS = (
+    "self",
+    "input_ids",
+    "attention_mask",
+    "position_ids",
+    "cache",
+    "inputs_embeds",
+    "use_cache",
+    "kwargs",
+)
+
+
+def _can_use_fused_softcap_head(
+    model: nn.Module, logits_to_keep: int | torch.Tensor, kwargs: dict
+) -> bool:
+    """True when ``lm_head`` and ``logit_softcap`` are plain unwrapped modules with no hooks and standard CausalLM
+    loss semantics, so the fused chunked kernel reproduces the unfused head loss and token metrics exactly."""
+    if not (isinstance(logits_to_keep, int) and logits_to_keep == 0):
+        return False
+    if kwargs.get("use_token_scaling", False):
+        return False
+    if kwargs.get("return_dict", None) is False or getattr(model.config, "use_return_dict", True) is False:
+        return False
+    if getattr(model, "loss_function", None) is not ForCausalLMLoss:
+        return False
+    head = getattr(model, "lm_head", None)
+    if type(head) is not nn.Linear or head._forward_hooks or head._forward_pre_hooks:
+        return False
+    softcap_mod = getattr(model, "logit_softcap", None)
+    if type(softcap_mod) not in _SOFTCAP_CLASSES or softcap_mod._forward_hooks or softcap_mod._forward_pre_hooks:
+        return False
+    return True
+
+
+def _build_fused_causal_lm_forward(upstream, output_cls):
+    """Wraps ``Inkling2*ForCausalLM.forward`` to honor ``skip_logits=True`` via chunked fused softcap linear-CE +
+    exact token accuracy & Shannon entropy without materializing ``[B, S, V]`` fp32 logits."""
+
+    @takes_legacy_cache_names
+    def forward(
+        self,
+        input_ids: torch.LongTensor | None = None,
+        attention_mask: torch.Tensor | None = None,
+        position_ids: torch.LongTensor | None = None,
+        cache=None,
+        inputs_embeds: torch.Tensor | None = None,
+        labels: torch.LongTensor | None = None,
+        use_cache: bool | None = None,
+        logits_to_keep: int | torch.Tensor = 0,
+        skip_logits: bool | None = None,
+        **kwargs,
+    ):
+        shift_labels = kwargs.get("shift_labels")
+        if skip_logits:
+            if labels is None and shift_labels is None:
+                raise ValueError("skip_logits is True, but labels and shift_labels are None")
+            if _can_use_fused_softcap_head(self, logits_to_keep, kwargs):
+                backbone_kwargs = {
+                    k: v
+                    for k, v in kwargs.items()
+                    if k
+                    not in (
+                        "shift_labels",
+                        "num_items_in_batch",
+                        "ignore_index",
+                        "return_token_accuracy",
+                        "use_token_scaling",
+                    )
+                }
+                outputs = self.model(
+                    input_ids=input_ids,
+                    attention_mask=attention_mask,
+                    position_ids=position_ids,
+                    cache=cache,
+                    inputs_embeds=inputs_embeds,
+                    use_cache=use_cache,
+                    **backbone_kwargs,
+                )
+                loss, correct, entropy, tokens = fused_softcap_linear_ce(
+                    outputs.last_hidden_state,
+                    self.lm_head.weight,
+                    labels if shift_labels is None else shift_labels,
+                    bias=self.lm_head.bias,
+                    softcap=self.logit_softcap.softcap,
+                    ignore_index=kwargs.get("ignore_index", -100),
+                    num_items_in_batch=kwargs.get("num_items_in_batch"),
+                    shift=(shift_labels is None),
+                )
+                result = output_cls(
+                    loss=loss,
+                    logits=None,
+                    cache=outputs.cache,
+                    hidden_states=outputs.hidden_states,
+                    attentions=outputs.attentions,
+                    router_logits=outputs.router_logits,
+                )
+                result._halo_token_metrics = (correct, entropy, tokens)
+                result.token_accuracy = correct.to(torch.float32) / tokens.clamp(min=1).to(torch.float32)
+                return result
+        return upstream(
+            self,
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            cache=cache,
+            inputs_embeds=inputs_embeds,
+            labels=labels,
+            use_cache=use_cache,
+            logits_to_keep=logits_to_keep,
+            **kwargs,
+        )
+
+    return forward
+
+
+def _build_fused_cond_gen_forward(upstream, output_cls):
+    """Wraps ``Inkling2*ForConditionalGeneration.forward`` to honor ``skip_logits=True`` via chunked fused softcap
+    linear-CE + exact token accuracy & Shannon entropy without materializing ``[B, S, V]`` fp32 logits."""
+
+    @takes_legacy_cache_names
+    def forward(
+        self,
+        input_ids: torch.LongTensor | None = None,
+        pixel_values: torch.Tensor | None = None,
+        image_grid_thw: torch.LongTensor | None = None,
+        attention_mask: torch.Tensor | None = None,
+        position_ids: torch.LongTensor | None = None,
+        cache=None,
+        inputs_embeds: torch.Tensor | None = None,
+        labels: torch.LongTensor | None = None,
+        use_cache: bool | None = None,
+        logits_to_keep: int | torch.Tensor = 0,
+        mm_encoder_outputs=None,
+        skip_logits: bool | None = None,
+        **kwargs,
+    ):
+        shift_labels = kwargs.get("shift_labels")
+        if skip_logits:
+            if labels is None and shift_labels is None:
+                raise ValueError("skip_logits is True, but labels and shift_labels are None")
+            if _can_use_fused_softcap_head(self, logits_to_keep, kwargs):
+                backbone_kwargs = {
+                    k: v
+                    for k, v in kwargs.items()
+                    if k
+                    not in (
+                        "shift_labels",
+                        "num_items_in_batch",
+                        "ignore_index",
+                        "return_token_accuracy",
+                        "use_token_scaling",
+                    )
+                }
+                outputs = self.model(
+                    input_ids=input_ids,
+                    pixel_values=pixel_values,
+                    image_grid_thw=image_grid_thw,
+                    attention_mask=attention_mask,
+                    position_ids=position_ids,
+                    cache=cache,
+                    inputs_embeds=inputs_embeds,
+                    use_cache=use_cache,
+                    mm_encoder_outputs=mm_encoder_outputs,
+                    **backbone_kwargs,
+                )
+                loss, correct, entropy, tokens = fused_softcap_linear_ce(
+                    outputs.last_hidden_state,
+                    self.lm_head.weight,
+                    labels if shift_labels is None else shift_labels,
+                    bias=self.lm_head.bias,
+                    softcap=self.logit_softcap.softcap,
+                    ignore_index=kwargs.get("ignore_index", -100),
+                    num_items_in_batch=kwargs.get("num_items_in_batch"),
+                    shift=(shift_labels is None),
+                )
+                result = output_cls(
+                    loss=loss,
+                    logits=None,
+                    cache=outputs.cache,
+                    hidden_states=outputs.hidden_states,
+                    attentions=outputs.attentions,
+                    image_outputs=outputs.image_outputs,
+                    video_outputs=outputs.video_outputs,
+                    router_logits=outputs.router_logits,
+                )
+                result._halo_token_metrics = (correct, entropy, tokens)
+                result.token_accuracy = correct.to(torch.float32) / tokens.clamp(min=1).to(torch.float32)
+                return result
+        return upstream(
+            self,
+            input_ids=input_ids,
+            pixel_values=pixel_values,
+            image_grid_thw=image_grid_thw,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            cache=cache,
+            inputs_embeds=inputs_embeds,
+            labels=labels,
+            use_cache=use_cache,
+            logits_to_keep=logits_to_keep,
+            mm_encoder_outputs=mm_encoder_outputs,
+            **kwargs,
+        )
+
+    return forward
+
+
+@inkling2_loop_modeling.merge_with_config_defaults
+@inkling2_loop_modeling.capture_outputs
+@takes_legacy_cache_names
+def _loop_text_model_forward(
+    self,
+    input_ids: torch.LongTensor | None = None,
+    attention_mask: torch.Tensor | None = None,
+    position_ids: torch.LongTensor | None = None,
+    cache=None,
+    inputs_embeds: torch.Tensor | None = None,
+    use_cache: bool | None = None,
+    **kwargs,
+):
+    """``Inkling2LoopTextModel.forward`` with ``self.message_input`` moved inside each checkpointed looped decoder
+    layer frame during gradient-checkpointed training so fp32 ``[B, S, 4, H]`` messages (~40.5 GiB at 4k x 12) are
+    freed after every layer instead of held across all 24 looped calls."""
+    import copy
+
+    if (input_ids is None) ^ (inputs_embeds is not None):
+        raise ValueError("You must specify exactly one of input_ids or inputs_embeds")
+
+    if inputs_embeds is None:
+        inputs_embeds = self.embed_tokens(input_ids)
+
+    if use_cache and cache is None:
+        cache = inkling2_loop_modeling.DynamicCache(config=self.config)
+
+    if position_ids is None:
+        past_seen_tokens = cache.get_seq_length() if cache is not None else 0
+        position_ids = torch.arange(inputs_embeds.shape[1], device=inputs_embeds.device) + past_seen_tokens
+        position_ids = position_ids.unsqueeze(0)
+
+    if not isinstance(causal_mask_mapping := attention_mask, dict):
+        mask_kwargs = {
+            "config": self.config,
+            "inputs_embeds": inputs_embeds,
+            "attention_mask": attention_mask,
+            "cache": cache,
+            "position_ids": position_ids,
+        }
+        causal_mask_mapping = {
+            "full_attention": inkling2_loop_modeling.create_causal_mask(**mask_kwargs),
+            "sliding_attention": inkling2_loop_modeling.create_sliding_window_causal_mask(**mask_kwargs),
+            "linear_attention": inkling2_loop_modeling.create_recurrent_attention_mask(**mask_kwargs),
+        }
+    relative_distance_mapping = {
+        "full_attention": inkling2_loop_modeling.get_relative_distance(inputs_embeds, cache, is_sliding=False),
+        "sliding_attention": inkling2_loop_modeling.get_relative_distance(inputs_embeds, cache, is_sliding=True),
+    }
+
+    loop_start = self.config.loop_layer_index_start
+    loop_end = self.config.loop_layer_index_end
+    num_loop_layers = loop_end - loop_start
+
+    if cache is not None and len(cache.layers) == self.config.num_hidden_layers:
+        loop_cache_layers = cache.layers[loop_start:loop_end]
+        cache.layers += [copy.deepcopy(layer) for layer in loop_cache_layers * (self.config.loop_num_passes - 1)]
+
+    hidden_states = inputs_embeds
+    block_states = inputs_embeds.new_zeros(*inputs_embeds.shape[:-1], 0, inputs_embeds.shape[-1])
+
+    # Pre loop layers
+    for decoder_layer in self.layers[:loop_start]:
+        new_hidden_states = decoder_layer(
+            hidden_states,
+            block_states,
+            attention_mask=causal_mask_mapping[decoder_layer.attention_type],
+            relative_distance=relative_distance_mapping[decoder_layer.attention_type],
+            conv_mask=causal_mask_mapping["linear_attention"],
+            cache=cache,
+            position_ids=position_ids,
+            **kwargs,
+        )
+        if decoder_layer.is_block_boundary:
+            block_states = torch.cat([block_states.to(hidden_states.device), hidden_states.unsqueeze(-2)], dim=-2)
+        hidden_states = new_hidden_states
+
+    pre_loop_hidden_states, pre_loop_block_states = hidden_states, block_states
+    num_pre_loop_blocks = pre_loop_block_states.shape[-2]
+
+    # First pass over loop layers
+    for decoder_layer in self.layers[loop_start:loop_end]:
+        new_hidden_states = decoder_layer(
+            hidden_states,
+            block_states,
+            attention_mask=causal_mask_mapping[decoder_layer.attention_type],
+            relative_distance=relative_distance_mapping[decoder_layer.attention_type],
+            conv_mask=causal_mask_mapping["linear_attention"],
+            cache=cache,
+            position_ids=position_ids,
+            **kwargs,
+        )
+        if decoder_layer.is_block_boundary:
+            block_states = torch.cat([block_states.to(hidden_states.device), hidden_states.unsqueeze(-2)], dim=-2)
+        hidden_states = new_hidden_states
+
+    # Remaining passes restart from the pre loop states and receive messages from the previous pass
+    grad_on = torch.is_grad_enabled()
+    for loop_idx in range(1, self.config.loop_num_passes):
+        previous_block_states = block_states[..., num_pre_loop_blocks + 1 :, :]
+        previous_hidden_states = hidden_states
+        hidden_states, block_states = pre_loop_hidden_states, pre_loop_block_states
+
+        cache_offset = self.config.num_hidden_layers + (loop_idx - 1) * num_loop_layers - loop_start
+        for loop_layer_idx, decoder_layer in enumerate(self.layers[loop_start:loop_end]):
+            if decoder_layer.gradient_checkpointing and decoder_layer.training and grad_on:
+                new_hidden_states = decoder_layer(
+                    hidden_states,
+                    block_states,
+                    previous_block_states,
+                    previous_hidden_states,
+                    _message_input=self.message_input,
+                    _loop_layer_idx=loop_layer_idx,
+                    attention_mask=causal_mask_mapping[decoder_layer.attention_type],
+                    relative_distance=relative_distance_mapping[decoder_layer.attention_type],
+                    conv_mask=causal_mask_mapping["linear_attention"],
+                    cache=cache,
+                    cache_offset=cache_offset,
+                    position_ids=position_ids,
+                    **kwargs,
+                )
+            else:
+                messages = self.message_input(previous_block_states, previous_hidden_states, loop_layer_idx)
+                new_hidden_states = decoder_layer(
+                    hidden_states,
+                    block_states,
+                    messages,
+                    attention_mask=causal_mask_mapping[decoder_layer.attention_type],
+                    relative_distance=relative_distance_mapping[decoder_layer.attention_type],
+                    conv_mask=causal_mask_mapping["linear_attention"],
+                    cache=cache,
+                    cache_offset=cache_offset,
+                    position_ids=position_ids,
+                    **kwargs,
+                )
+            if decoder_layer.is_block_boundary:
+                block_states = torch.cat([block_states.to(hidden_states.device), hidden_states.unsqueeze(-2)], dim=-2)
+            hidden_states = new_hidden_states
+
+    # Post loop layers
+    for decoder_layer in self.layers[loop_end:]:
+        new_hidden_states = decoder_layer(
+            hidden_states,
+            block_states,
+            attention_mask=causal_mask_mapping[decoder_layer.attention_type],
+            relative_distance=relative_distance_mapping[decoder_layer.attention_type],
+            conv_mask=causal_mask_mapping["linear_attention"],
+            cache=cache,
+            position_ids=position_ids,
+            **kwargs,
+        )
+        if decoder_layer.is_block_boundary:
+            block_states = torch.cat([block_states.to(hidden_states.device), hidden_states.unsqueeze(-2)], dim=-2)
+        hidden_states = new_hidden_states
+
+    hidden_states = self.final_input(block_states, hidden_states)[0]
+    hidden_states = self.norm(hidden_states).to(inputs_embeds.dtype)
+    return inkling2_loop_modeling.MoeModelOutputWithPast(
+        last_hidden_state=hidden_states,
+        cache=cache,
+    )
 
 
 def _patch_module(modeling, prefix: str, decoder_layers: tuple[str, ...]) -> None:
@@ -380,6 +785,15 @@ def _patch_module(modeling, prefix: str, decoder_layers: tuple[str, ...]) -> Non
     for name in decoder_layers:
         layer = cls(name)
         patch_layer_forward(layer, _decoder_layer_forward(layer.forward))
+    causal_lm = cls("ForCausalLM")
+    cond_gen = cls("ForConditionalGeneration")
+    output_cls = cls("CausalLMOutputWithPast")
+    verify_upstream_parameters(causal_lm.forward, _CAUSAL_LM_PARAMETERS, "_build_fused_causal_lm_forward")
+    verify_upstream_parameters(cond_gen.forward, _COND_GEN_PARAMETERS, "_build_fused_cond_gen_forward")
+    patch_layer_forward(causal_lm, _build_fused_causal_lm_forward(causal_lm.forward, output_cls))
+    patch_layer_forward(cond_gen, _build_fused_cond_gen_forward(cond_gen.forward, output_cls))
+    causal_lm._halo_fused_head_skip_logits = True
+    cond_gen._halo_fused_head_skip_logits = True
 
 
 _BLOCK_RESIDUAL_CLASSES = (
@@ -418,6 +832,8 @@ def warm_inkling2_kernels(model: nn.Module) -> None:
                 "l2": set(),
                 "gate": set(),
                 "msg": set(),
+                "head_softcaps": set(),
+                "head_dtypes": set(),
             },
         )
 
@@ -461,6 +877,13 @@ def warm_inkling2_kernels(model: nn.Module) -> None:
                 b["msg"].add((down_dt, module.forget_gate_proj.weight.dtype, module.message_gate_proj.weight.dtype))
                 # FSDP2 mixed precision casts fp32-pinned gate projections to the run dtype on forward.
                 b["msg"].add((down_dt, down_dt, down_dt))
+        elif getattr(module, "_halo_fused_head_skip_logits", False):
+            head = getattr(module, "lm_head", None)
+            softcap_mod = getattr(module, "logit_softcap", None)
+            if isinstance(head, nn.Linear) and head.weight.device.type == "cuda":
+                b = bucket(head.weight.device)
+                b["head_dtypes"].add(head.weight.dtype)
+                b["head_softcaps"].add(getattr(softcap_mod, "softcap", None))
 
     for device, info in sorted(devices.items(), key=lambda item: str(item[0])):
         run_dtypes = info["run_dtypes"] or {q_dt for q_dt, _ in info["ar_queries"]}
@@ -482,6 +905,12 @@ def warm_inkling2_kernels(model: nn.Module) -> None:
         if l2_specs or info["gate"] or info["msg"]:
             warm_inkling2_norm_kernels(
                 device, l2_specs=l2_specs, gate_specs=info["gate"], message_gate_specs=info["msg"]
+            )
+        if info["head_dtypes"]:
+            warm_softcap_linear_ce_kernels(
+                device,
+                dtypes=info["head_dtypes"] | run_dtypes,
+                softcaps=info["head_softcaps"] or (30.0,),
             )
 
 
@@ -505,6 +934,10 @@ def apply_inkling2_patches() -> None:
     if message_residual.forward is not _message_attention_residual_forward:
         patch_layer_forward(message_residual, _message_attention_residual_forward)
         patch_layer_forward(message_gate, _message_gate_forward)
+    loop_text_model = inkling2_loop_modeling.Inkling2LoopTextModel
+    if loop_text_model.forward is not _loop_text_model_forward:
+        verify_upstream_parameters(loop_text_model.forward, _LOOP_TEXT_MODEL_PARAMETERS, "_loop_text_model_forward")
+        patch_layer_forward(loop_text_model, _loop_text_model_forward)
     register_kernel_warmup(warm_inkling2_kernels)
     # A later pass hands each looped layer its messages as an fp32 positional input, which one process keeps fp32. The
     # FSDP2 wrap's forward-input cast would round them to the run dtype at every looped layer, so it is left off.

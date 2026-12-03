@@ -76,6 +76,7 @@ def _record_loss_metrics(
     """No collective and no host read. ``cp_shard`` is ``(cp_rank, cp_size)`` when the forward covers its chunk alone;
     a non-final rank's last position then predicts the next chunk's first token, as in the loss."""
     logits = getattr(outputs, "logits", None)
+    fused_metrics = getattr(outputs, "_halo_token_metrics", None)
     if labels is not None and logits is not None:
         if cp_shard is not None:
             shift_logits, shift_labels = cp_shift_against_full_labels(logits, labels, *cp_shard)
@@ -83,6 +84,10 @@ def _record_loss_metrics(
             # Prompt-learning adapters prepend virtual-token logits the labels do not cover.
             shift_logits, shift_labels = logits[:, logits.size(1) - labels.size(1) : -1], labels[:, 1:]
         correct, entropy, tokens = masked_token_metrics(shift_logits, shift_labels)
+        metrics.fraction("mean_token_accuracy", correct, tokens)
+        metrics.fraction("entropy", entropy, tokens)
+    elif labels is not None and fused_metrics is not None:
+        correct, entropy, tokens = fused_metrics
         metrics.fraction("mean_token_accuracy", correct, tokens)
         metrics.fraction("entropy", entropy, tokens)
     elif labels is not None and getattr(outputs, "token_accuracy", None) is not None:
@@ -195,21 +200,32 @@ class DistributedSFTTrainer(DistributedTrainerMixin, SFTTrainer):
 
     def _add_trl_forward_inputs(self, inputs, prediction_loss_only: bool | None) -> None:
         """The forward inputs ``SFTTrainer.compute_loss`` adds: router logits where TRL weighs the aux loss and, under
-        Liger, the skip-logits verdict, token accuracy and DFT's token scaling."""
+        Liger or a Halo fused-head model, the skip-logits verdict, token accuracy and DFT's token scaling."""
         if self.aux_loss_enabled:
             inputs["output_router_logits"] = True
-        if self.args.use_liger_kernel:
-            inputs["skip_logits"] = (
-                self.model.training
-                or self.args.prediction_loss_only
-                or (
-                    self.compute_metrics is None
-                    and self.preprocess_logits_for_metrics is None
-                    and prediction_loss_only is not False
-                )
+        want_skip_logits = (
+            self.model.training
+            or self.args.prediction_loss_only
+            or (
+                self.compute_metrics is None
+                and self.preprocess_logits_for_metrics is None
+                and prediction_loss_only is not False
             )
+        )
+        if self.args.use_liger_kernel:
+            inputs["skip_logits"] = want_skip_logits
             inputs["return_token_accuracy"] = True
             inputs["use_token_scaling"] = self.args.loss_type == "dft"
+        elif (
+            want_skip_logits
+            and not self.LOSS_READS_LOGITS
+            and self.label_smoother is None
+            and self.compute_loss_func is None
+            and "skip_logits" not in inputs
+            and inputs.get("labels") is not None
+            and self._model_supports_halo_fused_head
+        ):
+            inputs["skip_logits"] = True
 
     def _pad_to_cp_multiple(self, inputs) -> None:
         """Pad sequence columns in place to a multiple of ``cp_size``, with the tokenizer's pad id (never vocabulary
@@ -282,17 +298,29 @@ class DistributedSFTTrainer(DistributedTrainerMixin, SFTTrainer):
         except (TypeError, ValueError):
             return False
 
+    @cached_property
+    def _model_supports_halo_fused_head(self) -> bool:
+        """Whether the underlying transformers model provides a Halo fused linear-CE head honoring ``skip_logits``."""
+        model = self._top_level_model()
+        try:
+            base = base_transformers_model(model)
+        except Exception:
+            base = model
+        return bool(getattr(base, "_halo_fused_head_skip_logits", False))
+
     def prediction_step(self, model, inputs, prediction_loss_only, ignore_keys=None):
-        """Route loss-only eval through Liger's fused CE rather than materialize full ``[B, S, vocab]`` fp32 logits;
-        every other clause names a consumer that still needs real logits."""
+        """Route loss-only eval through Liger's or Halo's fused CE rather than materialize full ``[B, S, vocab]``
+        fp32 logits; every other clause names a consumer that still needs real logits."""
+        can_skip = (self.args.use_liger_kernel and self._forward_accepts_skip_logits) or (
+            self._model_supports_halo_fused_head
+        )
         if (
             prediction_loss_only
             and not self.LOSS_READS_LOGITS
             and not self.parallelism_config.is_cp_mode
-            and self.args.use_liger_kernel
+            and can_skip
             and "skip_logits" not in inputs
             and inputs.get("labels") is not None
-            and self._forward_accepts_skip_logits
         ):
             inputs = {**inputs, "skip_logits": True}
         return super().prediction_step(model, inputs, prediction_loss_only, ignore_keys=ignore_keys)
