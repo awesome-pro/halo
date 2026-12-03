@@ -6,31 +6,38 @@
 - Model: `thinkingmachines/Inkling-2-Mini`
 - Category (optimization tracks): `sft-step-time`
 - Reference row (optimization tracks): `inkling2-mini-sft-lora-1gpu`
-- Best-use tracks: none
+- Best-use tracks: `modal`
 - Team lead: @awesome-pro
 - Branch of the public fork that holds the final code: `opt-inkling`
 
 ## What changed and why
 
-This submission builds an end-to-end Blackwell Triton, Split-FA4, fused-head, fused-LoRA, and static CUDA Graph stack tailored for Inkling 2 / Inkling-2-Mini SFT without altering any training semantics, model architecture, or optimizer updates:
+This submission targets the main compute, memory-bandwidth, and Python launch-overhead bottlenecks in Inkling 2 / Inkling-2-Mini LoRA SFT while keeping the model architecture, training objective, gradient checkpointing (`use_reentrant: true`), and optimizer updates unchanged:
 
-1. **Fused chunked softcapped linear-CE head + checkpointed `message_input` (`halo/kernels/softcap_linear_ce.py`, `halo/models/families/inkling2.py`, `halo/trainers/sft.py`).** Eliminates the materialized `[B, S, V]` (`V = 200,064`) fp32 logits, softcap `tanh` save, and separate token-metrics pass by chunking `lm_head` (`chunk_size = 2048`), running a single-pass Triton kernel for softcap (`tanh(x / c) * c`) + cross-entropy + exact first-index `argmax` accuracy + shift-invariant online-softmax Shannon entropy, and overwriting the chunk buffer in place with `d_raw` for immediate `d_h = d_raw @ W`. Checkpoints `message_input` projections across the looped trunk, slashing peak allocated VRAM by up to **-178.8 GiB (-69.1%)** (`258.9 → 80.1 GiB` at `4k×12`).
-2. **Blackwell Triton BSHD near-1024 + Split-FA4 Inkling 2 attention (`halo/kernels/inkling2_attention.py`, `halo/models/attention/inkling2_relative_flex.py`, `halo/models/families/inkling2.py`).** Replaces the per-row FlexAttention loop and dense `[B, H, S, 1024]` relative-bias materialization with:
-   - Batched `B * H` BSHD Triton near-window (`0 <= q - k < 1024`) FlashAttention with reversed-distance indexing (`dist_rev = (k - q) + (extent - 1)`) for unit `+1` contiguity along `k` (128-bit vectorized loads/stores on SM100/SM103), chunked compact relative bias (`rel_states @ proj.flip(-1)` computed per chunk and freed immediately), and fused per-query attention sinks.
-   - Split-FA4 full attention for unpadded full-attention layers (`S > 1024`), offloading zero-bias far causal keys (`k <= q - 1024`) to Blackwell CuTe DSL FA4 (`flash_attn.cute.flash_attn_func(..., causal=True, return_lse=True)`) and merging with exact online-LSE forward + analytical backward feeding `dlse` into both branches.
-3. **Fused Inkling 2 convolutions, MessageGate, `addmm` LoRA + horizontal base fusion, and MoE router (`halo/kernels/inkling2_convs.py`, `halo/kernels/fast_lora.py`, `halo/kernels/inkling2_router.py`, `halo/kernels/inkling2_norms.py`, `halo/models/families/inkling2.py`, `halo/distributed/expert_parallel/families/inkling2.py`).**
-   - Fused Triton depthwise causal short convolutions and dynamic gated short convolutions (`ShortConv`, `DynamicShortConv`).
-   - Fast vanilla LoRA `addmm` path eliminating PEFT's per-layer fp32 activation upcast/residual copies plus 4-way (`q, gate, rel, sink`) and 6-way (`q, gate, rel, sink, k, v`) horizontal frozen-base GEMM fusion sharing a single read of `hidden_states` (aliasing original frozen parameter storage to avoid duplicating weights).
-   - Single-kernel fused MoE router (`sigmoid + bias + top-k + renormalize + scale`) with sparse backward, plus load-time warm-up of all Triton/FA4 kernels.
-4. **Fused Triton SwiGLU, attention residuals, norms/clips/gates, and masked SFT token metrics (`halo/kernels/fused_glu.py`, `halo/kernels/attention_residual.py`, `halo/kernels/inkling2_norms.py`, `halo/kernels/token_metrics.py`).**
-   - Packed softcapped SwiGLU (`GluCombine.softcapped_silu`) in `EPInkling2MoELayer` / `EPInkling2LoopMoELayer`.
-   - Zero-cat `BlockAttentionResidual` and `MessageAttentionResidual` skipping frozen query-gradient reductions in LoRA SFT.
-   - `F.rms_norm` for `Inkling2*RMSNorm`/`UnweightedRMSNorm`, unified `L2Clip`/`ScaledL2Clip`/`LogScaledL2Clip`, fused `GatedOutputProjection` sigmoid gate, fused `Inkling2LoopMessageGate` dual RMSNorm+concat and tanh blend, and single-pass masked SFT token metrics when logits are materialized.
-5. **Static-shape single-GPU SFT CUDA Graph capture (`halo/trainers/cudagraph_step.py`, `halo/trainers/sft.py`, `halo/trainers/distributed_trainer.py`).** Captures and replays `forward + loss + backward` on repeated static shapes with `B * S <= 16384` (strictly gated on single-GPU, `grad_accum=1`, zero dropout, unpadded single-doc inputs, and fused head active; `HALO_SFT_CUDAGRAPH=0` disables it), eliminating the ~300–670 ms Python dispatch floor on small/medium batches (`1k×1`: **4.222×** speedup) while keeping gradient checkpointing, loss/metrics, gradient clipping, and exact `240/240` optimizer steps intact.
+1. **Fused chunked softcapped linear-CE head + checkpointed `message_input` (`halo/kernels/softcap_linear_ce.py`, `halo/models/families/inkling2.py`, `halo/trainers/sft.py`).** Avoids materializing `[B, S, V]` (`V = 200,064`) FP32 logits and softcap `tanh` buffers by chunking `lm_head` (`chunk_size = 2048`), computing `tanh(x / c) * c`, cross-entropy, first-index `argmax` accuracy, and online-softmax Shannon entropy in a single FP32 Triton pass, and writing `d_raw` back into the chunk buffer for immediate `d_h = d_raw @ W`. Checkpointing `message_input` projections across the looped trunk further reduces activation memory (up to `-178.8 GiB` peak allocated VRAM at `4k×12`).
+2. **Triton BSHD near-1024 + Split-FA4 Inkling 2 attention (`halo/kernels/inkling2_attention.py`, `halo/models/attention/inkling2_relative_flex.py`, `halo/models/families/inkling2.py`).** Replaces the per-row FlexAttention loop and materialized `[B, H, S, 1024]` relative bias with a batched BSHD Triton near-window (`0 <= q - k < 1024`) kernel using reversed-distance indexing (`k - q + extent - 1`) for unit-stride loads, chunked compact relative bias (`rel_states @ proj.flip(-1)`), and fused per-query sinks. On unpadded full-attention layers (`S > 1024`), zero-bias far causal keys (`k <= q - 1024`) are offloaded to FlashAttention-4 (`flash_attn.cute.flash_attn_func(..., causal=True, return_lse=True)`) and merged via online LSE with analytical `dlse` backward.
+3. **Fused convolutions, MessageGate, `addmm` LoRA + horizontal base fusion, and MoE router (`halo/kernels/inkling2_convs.py`, `halo/kernels/fast_lora.py`, `halo/kernels/inkling2_router.py`, `halo/kernels/inkling2_norms.py`, `halo/distributed/expert_parallel/families/inkling2.py`).** Fuses `ShortConv`/`DynamicShortConv`, uses `addmm` for vanilla LoRA with 4-way (`q, gate, rel, sink`) and 6-way (`q, gate, rel, sink, k, v`) zero-copy horizontal frozen-base GEMMs, fuses the MoE router (`sigmoid + bias + top-k + renormalize + scale`) with sparse backward, and warms up Triton/FA4 kernels at load time.
+4. **Fused SwiGLU, attention residuals, norms/clips/gates, and masked token metrics (`halo/kernels/fused_glu.py`, `halo/kernels/attention_residual.py`, `halo/kernels/inkling2_norms.py`, `halo/kernels/token_metrics.py`).** Adds packed softcapped SwiGLU, zero-cat `BlockAttentionResidual`/`MessageAttentionResidual` skipping frozen query reductions in LoRA SFT, `F.rms_norm` for RMSNorm layers, unified Triton `L2Clip`/`ScaledL2Clip`/`LogScaledL2Clip`, fused `GatedOutputProjection` sigmoid gate, fused `Inkling2LoopMessageGate`, and single-pass masked token metrics when logits are materialized.
+5. **Static-shape single-GPU SFT CUDA Graph capture (`halo/trainers/cudagraph_step.py`, `halo/trainers/sft.py`, `halo/trainers/distributed_trainer.py`).** Captures and replays `forward + loss + backward` on repeated unpadded single-document shapes with `B * S <= 16384` (strictly gated on `world_size == 1`, `gradient_accumulation_steps == 1`, zero dropout, and fused head active; `HALO_SFT_CUDAGRAPH=0` disables it), removing host dispatch overhead on small and medium batches (`1k×1`: `4.222×`).
+
+## Numerical differences vs base
+
+The optimizations are **not bit-identical** to `base_commit` because fused kernels alter BF16/FP32 operation and reduction ordering:
+
+- `halo/kernels/softcap_linear_ce.py`: chunked (`2048`-row) FP32 softcap-CE with online softmax and in-place `d_raw` backward vs full materialized `[B, S, V]` FP32 logits.
+- `halo/kernels/inkling2_attention.py`: Triton BSHD near-1024 relative-bias FlashAttention + Split-FA4 far causal attention merged via online LSE, vs compiled FlexAttention.
+- `halo/kernels/inkling2_norms.py`, `inkling2_convs.py`, `fused_glu.py`, `attention_residual.py`, `inkling2_router.py`: fused Triton BF16/FP32 reductions for norms/L2-clips/gates, causal short convs, packed softcapped SwiGLU, zero-cat FP32 attention residuals, and fused sigmoid+top-k routing.
+- `halo/kernels/fast_lora.py`: `addmm` LoRA and 4-way/6-way horizontal frozen-base GEMMs removing PEFT's per-layer FP32 activation casts and intermediate adds.
+- `halo/trainers/cudagraph_step.py`: static CUDA Graph replay with `preserve_rng_state=False` (gated on all dropout probabilities strictly `0.0`).
+
+Across all 11 unique sweep points (3 interleaved repeats, 25 steps each):
+- **Loss parity:** `max step1_loss Δ = 0.2381%` (at `1k×1`, budget `< 1.0%`), `max loss_mean Δ = 0.1187%` (at `1k×1`, budget `< 0.5%`), all 7/7 reference checks passing on every repeat.
+- **Parameter updates:** `240/240` LoRA parameters receive gradients and step identically to base on every repeat and point.
+- **Diagnostic Step-1 `grad_norm` (reported, not judged):** within `0.0%–3.3%` of base on 9 of 11 points, with two larger single-step shifts from BF16/FP32 re-association: `-25.1%` at `1k×1` (`0.7890 → 0.5909`) and `+21.2%` at `2k×16` (`0.2139 → 0.2594`).
 
 ## Result
 
-Measured on 1× NVIDIA B300 SXM6 (270 GiB) inside `public.ecr.aws/whitecircle/halo:blackwell-1.3.0` via:
+Measured on 1× NVIDIA B300 SXM6 (270 GiB) inside `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`:
 
 ```bash
 python scripts/benchmarks/reference/compare.py run inkling2-mini-sft-lora-1gpu \
@@ -38,29 +45,26 @@ python scripts/benchmarks/reference/compare.py run inkling2-mini-sft-lora-1gpu \
   --repeats 3
 ```
 
-Full unmodified `compare.py` artifact in `competition/artifacts/inkling2-mini-sft-lora-1gpu.json` (`head_commit: 4c7f70519765f56bcfbed4876cbe38f0c10584a9`, `kit_modified: False`, `points_complete: True`, `verdict.pass: True`):
+Artifact: `competition/artifacts/inkling2-mini-sft-lora-1gpu.json` (`head_commit: 4c7f70519765f56bcfbed4876cbe38f0c10584a9`, `kit_modified: False`, `points_complete: True`, `verdict.pass: True`):
 
-- **Geometric mean throughput across all 11 unique points (12 required row entries):** **`3,299.1` → `10,618.4 tokens/s/GPU` (`3.2186×` / `+221.86%`)**, with **11/11 points outside noise**, **all 7/7 checks passing on every repeat** (`finite_loss`, `batch_digests`, `order`, `data`, `step1_loss`, `loss_band`, `loss_mean`), and **`240/240` exact LoRA optimizer updates matching base** on every point.
-- **Peak speedup & peak throughput:** **`4.222×` (`+322.2%`)** at `seq 1k, batch 1` (`1,382.8 → 5,838.2 tok/s/GPU`), **`3.881×` (`+288.1%`)** at `seq 1k, batch 32` (**`13,141.1 tok/s/GPU`**), and **`3.520×` (`+252.0%`)** at `seq 32k, batch 1` (`3,235.6 → 11,388.5 tok/s/GPU`).
-- **Peak VRAM savings:** Up to **`-178.8 GiB` (`-69.1%`)** lower peak allocated memory (`258.9 → 80.1 GiB` at `4k×12`, `258.9 → 80.2 GiB` at `8k×6` and `16k×3`; `189.0 → 69.2–69.7 GiB` at `1k×32`, `2k×16`, `32k×1`). Peak allocated **and** peak reserved VRAM are strictly lower than base on all 11/11 points.
-- **Numerical parity:** Maximum `step1_loss` relative diff across all 11 points is **`0.238%`** (budget `< 1.0%`); maximum `loss_mean` relative diff (steps 2–25) is **`0.119%`** (budget `< 0.5%`).
+- **Steady throughput (geomean over 11 unique points):** `3,299.1 → 10,618.4 tok/s/GPU` (**`3.2186×` / `+221.86%`**), 11/11 points outside noise.
+- **Startup / end-to-end window:** launch-to-window improves **`1.50×`** geomean (`1.11×–1.89×` across all 11 points); launch-to-step-1 improves `1.21×` geomean (`-3.4` to `-12.3 s` faster on all 11/11 points).
+- **Peak memory:** up to `-178.8 GiB` (`-69.1%`) lower peak allocated VRAM (`258.9 → 80.1 GiB` at `4k×12`); both allocated and reserved VRAM are strictly lower than base on all 11/11 points.
 
-| Point | Base (tok/s/GPU) | Head (tok/s/GPU) | Speedup | Alloc GiB (Base → Head, Δ) | Resv GiB (Base → Head) | `step1_loss` Δ | `loss_mean` Δ | Grads Stepped |
+| Point | Base (tok/s) | Head (tok/s) | Speedup | Alloc GiB (Base → Head) | Launch→Win (Base → Head) | `step1_loss` Δ | `loss_mean` Δ | Step-1 `grad_norm` (Base → Head) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `seq 1k, batch 1` | 1,382.8 | 5,838.2 | **4.222×** (+322.2%) | 53.6 → 49.9 (-3.6) | 54.4 → 51.2 | 0.238% | 0.119% | 240/240 |
-| `seq 1k, batch 32` | 3,385.9 | 13,141.1 | **3.881×** (+288.1%) | 189.0 → 69.2 (-119.8) | 202.9 → 70.4 | 0.088% | 0.027% | 240/240 |
-| `seq 2k, batch 1` | 2,709.3 | 8,221.6 | **3.035×** (+203.5%) | 58.0 → 50.6 (-7.3) | 58.9 → 52.9 | 0.095% | 0.003% | 240/240 |
-| `seq 2k, batch 16` | 3,821.5 | 12,429.3 | **3.252×** (+225.2%) | 189.0 → 69.7 (-119.4) | 202.7 → 70.6 | 0.037% | 0.075% | 240/240 |
-| `seq 4k, batch 1` | 3,895.4 | 10,111.0 | **2.596×** (+159.6%) | 66.7 → 51.8 (-14.9) | 68.5 → 54.9 | 0.126% | 0.012% | 240/240 |
-| `seq 4k, batch 12` | 3,897.7 | 12,126.3 | **3.111×** (+211.1%) | 258.9 → 80.1 (-178.8) | 261.3 → 81.1 | 0.005% | 0.034% | 240/240 |
-| `seq 8k, batch 1` | 3,934.8 | 11,039.5 | **2.806×** (+180.6%) | 84.2 → 54.3 (-29.8) | 87.7 → 60.4 | 0.109% | 0.007% | 240/240 |
-| `seq 8k, batch 6` | 3,922.0 | 11,899.8 | **3.034×** (+203.4%) | 258.9 → 80.2 (-178.7) | 261.4 → 81.2 | 0.033% | 0.006% | 240/240 |
-| `seq 16k, batch 1` | 3,707.6 | 11,501.5 | **3.102×** (+210.2%) | 119.1 → 59.4 (-59.7) | 126.0 → 70.6 | 0.181% | 0.010% | 240/240 |
-| `seq 16k, batch 3` | 3,697.6 | 11,697.7 | **3.164×** (+216.4%) | 258.9 → 80.2 (-178.7) | 261.3 → 81.2 | 0.035% | 0.017% | 240/240 |
-| `seq 32k, batch 1` | 3,235.6 | 11,388.5 | **3.520×** (+252.0%) | 189.0 → 69.6 (-119.4) | 202.9 → 70.6 | 0.060% | 0.013% | 240/240 |
-| **Geomean (11/11)** | **3,299.1** | **10,618.4** | **3.219× (+221.9%)** | **up to -178.8 GiB** | **all < base** | **max 0.238%** | **max 0.119%** | **240/240** |
-
-Also verified on 1× NVIDIA B300 with **118 CPU unit tests** (including `TRITON_INTERPRET=1` and CUDA Graph eligibility tests) and **7 GPU kernel/parity test suites** (`test_attention_residual.py`, `test_fused_glu.py`, `test_inkling2_attention.py`, `test_inkling2_m3_kernels.py`, `test_inkling2_norms.py`, `test_softcap_linear_ce.py`, `test_token_metrics.py`), all passing.
+| `1k × 1` | 1,382.8 | 5,838.2 | **4.222×** | 53.6 → 49.9 | 41.4 → 37.2 s | 0.2381% | 0.1187% | 0.789 → 0.591 (-25.1%) |
+| `1k × 32` | 3,385.9 | 13,141.1 | **3.881×** | 189.0 → 69.2 | 85.8 → 46.9 s | 0.0881% | 0.0268% | 0.243 → 0.243 (-0.2%) |
+| `2k × 1` | 2,709.3 | 8,221.6 | **3.035×** | 58.0 → 50.6 | 42.1 → 37.9 s | 0.0949% | 0.0033% | 0.425 → 0.411 (-3.3%) |
+| `2k × 16` | 3,821.5 | 12,429.3 | **3.252×** | 189.0 → 69.7 | 81.3 → 48.0 s | 0.0372% | 0.0754% | 0.214 → 0.259 (+21.2%) |
+| `4k × 1` | 3,895.4 | 10,111.0 | **2.596×** | 66.7 → 51.8 | 43.5 → 37.9 s | 0.1259% | 0.0115% | 0.264 → 0.256 (-2.9%) |
+| `4k × 12` | 3,897.7 | 12,126.3 | **3.111×** | 258.9 → 80.1 | 101.8 → 55.2 s | 0.0053% | 0.0344% | 0.203 → 0.202 (-0.5%) |
+| `8k × 1` | 3,934.8 | 11,039.5 | **2.806×** | 84.2 → 54.3 | 47.9 → 39.7 s | 0.1088% | 0.0070% | 0.196 → 0.196 (+0.0%) |
+| `8k × 6` | 3,922.0 | 11,899.8 | **3.034×** | 258.9 → 80.2 | 101.0 → 55.3 s | 0.0333% | 0.0058% | 0.217 → 0.213 (-1.6%) |
+| `16k × 1` | 3,707.6 | 11,501.5 | **3.102×** | 119.1 → 59.4 | 59.3 → 43.3 s | 0.1809% | 0.0097% | 0.208 → 0.209 (+0.7%) |
+| `16k × 3` | 3,697.6 | 11,697.7 | **3.164×** | 258.9 → 80.2 | 104.1 → 55.0 s | 0.0350% | 0.0168% | 0.241 → 0.237 (-1.9%) |
+| `32k × 1` | 3,235.6 | 11,388.5 | **3.520×** | 189.0 → 69.6 | 88.3 → 48.5 s | 0.0602% | 0.0127% | 0.238 → 0.242 (+1.7%) |
+| **Geomean (11/11)** | **3,299.1** | **10,618.4** | **3.219×** | **up to -178.8 GiB** | **1.50× faster** | **max 0.2381%** | **max 0.1187%** | **240/240 grads** |
 
 ## How to reproduce
 
@@ -68,19 +72,26 @@ Also verified on 1× NVIDIA B300 with **118 CPU unit tests** (including `TRITON_
 python scripts/benchmarks/reference/compare.py measure inkling2-mini-sft-lora-1gpu --point 4096x1
 ```
 
-Needs 1× B300 GPU on one node (~1–2 minutes per point; full 12-point `compare.py run` sweep with 3 repeats takes ~4.1 hours).
+Needs 1× NVIDIA B300 GPU on one node (~1–2 minutes per point; full 12-point `--repeats 3` sweep takes ~4.1 hours).
 
-## What it builds on
+## What it builds on (prior art & modularity)
 
-Nothing beyond Halo at `base_commit` (`db5cca3f2f529557a50dc9c76d116469dfbbdb32`) and the container's bundled FlashAttention-4 CuTe DSL (`flash_attn.cute`) and Triton 3.6.
+- **Base runtime & prior art:** Halo at `base_commit` (`db5cca3f2f529557a50dc9c76d116469dfbbdb32`), bundled Triton 3.6, and **FlashAttention-4** CuTe DSL (`flash_attn.cute`, used for the far-causal branch of Split-FA4). The chunked linear cross-entropy design follows the prior art of **Liger Kernel FLCE**, extended here to fuse Inkling 2's logit softcapping and inline masked token accuracy/entropy without materializing logits.
+- **Cross-family modularity:** The general fused linear-CE (`softcap_linear_ce.py`, `token_metrics.py`), `addmm` / horizontally packed LoRA (`fast_lora.py`), and single-GPU static CUDA Graph (`cudagraph_step.py`) utilities transfer directly to our separate dense 30B `opt-meta` submission (`meta-models/Muse-Glimmer-30B`, `1.6316×` geomean on 1× B200).
+
+## Platforms used
+
+- **Nebius (`1× NVIDIA B300 SXM6 270 GiB`):** Official 12-point `--repeats 3` `compare.py run` benchmark verification and 7 GPU kernel/parity test suites.
+- **Modal (`1× NVIDIA B200` serverless containers):** Development, profiling, and numerical parity verification across all four milestones of `opt-inkling-v2` prior to B300 verification.
+- **Halo `1.3.0`** (`public.ecr.aws/whitecircle/halo:blackwell-1.3.0`): Training framework and reference comparison harness.
 
 ## Limits
 
-- The fused chunked linear-CE head activates on loss-only SFT forwards (`skip_logits=True`, no Liger/label smoother/custom loss); eval or callers requesting materialized logits run the standard head + fused `token_metrics` kernel.
-- Split-FA4 full attention activates for unpadded single-document full-attention layers (`seq_len > 1024`) when `flash_attn.cute` is available (Blackwell SM100/SM103); padded/packed/Hopper runs fall back cleanly to the Triton near-window or FlexAttention path.
-- Fast `addmm` LoRA and horizontal base fusion activate for single-active-adapter vanilla PEFT `LoraLinear` over frozen bias-free `nn.Linear` with `dropout=0` and no hooks/DTensors, falling back seamlessly to standard PEFT otherwise.
-- Static-shape CUDA Graph capture activates on single-GPU SFT with `gradient_accumulation_steps=1`, zero dropout, unpadded single-document inputs, fused head active, and `B * S <= 16384` (disable via `HALO_SFT_CUDAGRAPH=0`; capture errors fall back cleanly to eager).
-- All Triton kernels run on CUDA for `fp16`/`bf16`/`fp32` (`L2Clip` falls back to eager for `head_dim > 256`; softcapped SwiGLU respects `HALO_FUSED_GLU`); CPU and `fp64` fall back to exact eager references.
+- Fused linear-CE activates only on loss-only SFT forwards (`skip_logits=True`, no Liger/label smoother/custom loss); eval or logit-reading callers run the standard head + fused `token_metrics` kernel.
+- Split-FA4 activates for unpadded single-document full-attention layers (`seq_len > 1024`) when `flash_attn.cute` is available (Blackwell SM100/SM103); padded, packed multi-doc, or Hopper runs fall back to the Triton near-window kernel or FlexAttention.
+- Fast `addmm` LoRA and horizontal base fusion require single-active-adapter vanilla PEFT `LoraLinear` over frozen bias-free `nn.Linear` with `dropout=0` and no hooks/DTensors, falling back to standard PEFT otherwise.
+- Static-shape CUDA Graphs require single-GPU SFT (`world_size == 1`, no FSDP/EP/CP/TP/PP), `gradient_accumulation_steps=1`, zero dropout, unpadded single-doc inputs, fused head active, and `B * S <= 16384` (`HALO_SFT_CUDAGRAPH=0` disables; capture failures fall back to eager).
+- Triton kernels run on CUDA for `fp16`/`bf16`/`fp32` (`L2Clip` falls back to eager for `head_dim > 256`; softcapped SwiGLU respects `HALO_FUSED_GLU`); CPU and `fp64` run exact eager references.
 
 ## Acknowledgment
 
