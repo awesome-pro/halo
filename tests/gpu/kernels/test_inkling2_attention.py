@@ -17,6 +17,7 @@ import transformers.models.inkling2.modeling_inkling2 as inkling2_modeling
 
 from halo.kernels.inkling2_attention import (
     CompactRelativeBias,
+    fa4_available,
     near_relative_attention,
     split_fa4_full_relative_attention,
 )
@@ -135,7 +136,7 @@ def _compare_case(
     r = r64.to(dtype).detach().requires_grad_(True)
     p = p64.to(dtype).detach().requires_grad_(trainable_proj)
 
-    if sliding_window is None and S > extent:
+    if sliding_window is None and extent < S:
         assert position_ids is None and attention_mask is None
         if compact_rel:
             out = split_fa4_full_relative_attention(q, k, v, s, r, proj=p, scaling=scaling, extent=extent)
@@ -176,10 +177,13 @@ def check_sliding_and_full_parity() -> None:
     _compare_case("sliding_bf16_B4_S1025_compact_tproj", B=4, S=1025, H=24, KV=8, D=128, D_REL=16, extent=1024, sliding_window=1024, dtype=torch.bfloat16, compact_rel=True, trainable_proj=True)
     _compare_case("sliding_bf16_B2_S1200_dense", B=2, S=1200, H=24, KV=8, D=128, D_REL=16, extent=1024, sliding_window=1024, dtype=torch.bfloat16, compact_rel=False, trainable_proj=True)
 
-    # Full Split-FA4 + Near-1024 + Merge (B=1 and B=4, S=2048 and S=4096)
-    _compare_case("full_split_fa4_B1_S2048_compact", B=1, S=2048, H=24, KV=8, D=128, D_REL=16, extent=1024, sliding_window=None, dtype=torch.bfloat16, compact_rel=True, trainable_proj=False)
-    _compare_case("full_split_fa4_B2_S2051_compact_tproj", B=2, S=2051, H=24, KV=8, D=128, D_REL=16, extent=1024, sliding_window=None, dtype=torch.bfloat16, compact_rel=True, trainable_proj=True)
-    _compare_case("full_split_fa4_B1_S2048_dense_small48", B=1, S=2048, H=48, KV=8, D=128, D_REL=16, extent=1024, sliding_window=None, dtype=torch.bfloat16, compact_rel=False, trainable_proj=False)
+    # Full Split-FA4 + Near-1024 + Merge (B=1 and B=4, S=2048 and S=4096) — Blackwell FA4 only.
+    if fa4_available():
+        _compare_case("full_split_fa4_B1_S2048_compact", B=1, S=2048, H=24, KV=8, D=128, D_REL=16, extent=1024, sliding_window=None, dtype=torch.bfloat16, compact_rel=True, trainable_proj=False)
+        _compare_case("full_split_fa4_B2_S2051_compact_tproj", B=2, S=2051, H=24, KV=8, D=128, D_REL=16, extent=1024, sliding_window=None, dtype=torch.bfloat16, compact_rel=True, trainable_proj=True)
+        _compare_case("full_split_fa4_B1_S2048_dense_small48", B=1, S=2048, H=48, KV=8, D=128, D_REL=16, extent=1024, sliding_window=None, dtype=torch.bfloat16, compact_rel=False, trainable_proj=False)
+    else:
+        log("  SKIP full_split_fa4_* parity checks: flash_attn.cute (FA4) is unavailable on this GPU/image")
 
     # Padded and packed sliding (fp32 tiny + bf16)
     attn_mask = torch.ones((2, 137), device=DEV, dtype=torch.long)
@@ -256,9 +260,13 @@ def check_b200_microbenchmark() -> None:
             )
             o.backward(dout)
 
+        t_rout, m_rout = _bench(run_routed)
+        if is_full and not fa4_available():
+            log(f"  BENCH {label:14s} | routed {t_rout:6.2f} ms ({m_rout:4.2f}G) | split-FA4 skipped (FA4 unavailable)")
+            continue
+
         t_comp, m_comp = _bench(run_compact)
         t_dens, m_dens = _bench(run_dense)
-        t_rout, m_rout = _bench(run_routed)
         log(
             f"  BENCH {label:14s} | routed {t_rout:6.2f} ms ({m_rout:4.2f}G) | "
             f"compact {t_comp:6.2f} ms ({m_comp:4.2f}G) | "
