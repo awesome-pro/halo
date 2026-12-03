@@ -27,6 +27,8 @@ from halo.weight_sync.transport.rendezvous import RendezvousListener, open_group
 from halo.weight_sync.update_stream import UpdateStream
 
 logger = logging.getLogger(__name__)
+# Saved at import so tests monkeypatching ``requests.request`` bypass the persistent no-retry keep-alive session.
+_ORIG_REQUESTS_REQUEST = requests.request
 
 # Per attempt; the calls that block on the engine have their own deadlines.
 POST_TIMEOUT_S = 60
@@ -246,6 +248,8 @@ class WeightSyncClientBase(UpdateStream, ABC):
         adapter = HTTPAdapter(max_retries=retry_policy)
         self._session.mount("http://", adapter)
         self._session.mount("https://", adapter)
+        # Separate keep-alive session with urllib3's default Retry(0, read=False) for single-shot RPCs (retry=False).
+        self._no_retry_session = requests.Session()
 
         parsed = urlparse(base_url)
         if not parsed.hostname:
@@ -383,6 +387,8 @@ class WeightSyncClientBase(UpdateStream, ABC):
         try:
             if retry:
                 resp = self._session.request(method, url, timeout=timeout, **kwargs)
+            elif requests.request is _ORIG_REQUESTS_REQUEST:
+                resp = self._no_retry_session.request(method, url, timeout=timeout, **kwargs)
             else:
                 resp = requests.request(method, url, timeout=timeout, **kwargs)
         except requests.exceptions.ConnectionError as e:
@@ -706,6 +712,7 @@ class WeightSyncClientBase(UpdateStream, ABC):
 
     def close_http_session(self) -> None:
         self._session.close()
+        self._no_retry_session.close()
 
     def _served_model_cards(self) -> list[dict]:
         return list(self.request("GET", "/v1/models", retry=True, timeout=HTTP_PROBE_TIMEOUT_S).json().get("data", []))

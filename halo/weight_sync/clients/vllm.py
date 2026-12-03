@@ -3,7 +3,8 @@ packed broadcasts into a layerwise reload. The vllm package is never imported.""
 
 import logging
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
 from functools import partial
 from typing import NoReturn
 
@@ -20,6 +21,7 @@ from halo.weight_sync.clients.base import (
     HTTP_PROBE_TIMEOUT_S,
     RESCORE_TIMEOUT_S,
     RUNTIME_ADAPTER_ROUTES_FACT,
+    SERVER_ERROR_GRACE_S,
     EngineImage,
     ServedBase,
     ServerFlags,
@@ -29,8 +31,13 @@ from halo.weight_sync.clients.base import (
 )
 from halo.weight_sync.clients.server_calls import AsyncCall, announced_wait
 from halo.weight_sync.staging import PackedChunkStager, StagedChunk
-from halo.weight_sync.transport.bounded_waits import CHUNK_SYNC_TIMEOUT_S
-from halo.weight_sync.transport.packed_broadcast import PACKED_BUFFER_BYTES, PACKED_NUM_BUFFERS, broadcast_packed
+from halo.weight_sync.transport.bounded_waits import CHUNK_SYNC_TIMEOUT_S, bounded_event_sync
+from halo.weight_sync.transport.packed_broadcast import (
+    PACKED_BUFFER_BYTES,
+    PACKED_NUM_BUFFERS,
+    broadcast_packed,
+    hold_for_stream,
+)
 from halo.weight_sync.transport.pynccl import PyNcclCommunicator, UniqueIdStore
 from halo.weight_sync.transport.rendezvous import RendezvousListener
 
@@ -48,6 +55,18 @@ _STRICT_TOOL_CALLING_KEY = "VLLM_ENFORCE_STRICT_TOOL_CALLING"
 # Without it the server registers no runtime adapter route, and a load answers 404.
 _RUNTIME_LORA_KEY = "VLLM_ALLOW_RUNTIME_LORA_UPDATING"
 _TOKEN_ID_PREFIX = "token_id:"
+
+
+@dataclass
+class _StreamedUpdateState:
+    """In-flight single-RPC streamed update state, released once the update closes or aborts."""
+
+    names: list[str]
+    dtype_names: list[str]
+    shapes: list[list[int]]
+    open_call: AsyncCall | None = None
+    declared: AsyncCall | None = None
+    slot_events: list[torch.cuda.Event | None] = field(default_factory=lambda: [None] * PACKED_NUM_BUFFERS)
 
 
 class VLLMWeightSyncClient(WeightSyncClientBase):
@@ -324,6 +343,7 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
             # With no __del__, a dropped communicator's ncclComm and pinned memory outlive every retired client.
             self._transport.abort()
         self._packed_streams = None
+        self._stream_state = None
         if self._unique_id_store is not None:
             # Frees group_port; a comm thread parked in ncclCommInitRank still holds the store.
             self._unique_id_store.close()
@@ -333,6 +353,13 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
         self._unique_id_store: UniqueIdStore | None = None
         # Created once on the communicator's device; flushes are serialized.
         self._packed_streams: list[torch.cuda.Stream] | None = None
+        self._stream_state: _StreamedUpdateState | None = None
+
+    def _ensure_packed_streams(self, device: torch.device) -> list[torch.cuda.Stream] | None:
+        if self._packed_streams is None and torch.device(device).type == "cuda":
+            with torch.cuda.device(device):
+                self._packed_streams = [torch.cuda.Stream() for _ in range(PACKED_NUM_BUFFERS)]
+        return self._packed_streams
 
     def verify_transport(self) -> None:
         self._require_communicator()
@@ -352,9 +379,7 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
         """Everything that can refuse the chunk runs first, as the RPC holds the engine in its collective."""
         communicator = self._require_communicator()
         device = communicator.device
-        if self._packed_streams is None and torch.device(device).type == "cuda":
-            with torch.cuda.device(device):
-                self._packed_streams = [torch.cuda.Stream() for _ in range(PACKED_NUM_BUFFERS)]
+        self._ensure_packed_streams(device)
         # A copy made on a pack stream would stay in that stream's pool, so the producer copies nothing.
         misplaced = [name for name, param in chunk if param.device != device]
         if misplaced:
@@ -362,6 +387,123 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
                 f"Weight-sync snapshots {misplaced} are not on the sync device {device}: every snapshot is "
                 f"taken there once init_communicator ran."
             )
+
+    def begin_streamed_update(self, manifest: Sequence[tuple[str, torch.dtype, tuple[int, ...]]]) -> None:
+        """Overlap session open with Layer 0's gather; ``/update_weights`` fires once buffer 0 is ready."""
+        if self._unusable_reason is not None:
+            raise RuntimeError(self._unusable_reason)
+        self._ensure_packed_streams(self._require_communicator().device)
+        names, dtype_names, shapes = [], [], []
+        for name, dtype, shape in manifest:
+            if not shape:
+                raise ValueError(f"Parameter {name!r} is 0-dimensional; give it an explicit shape (e.g. (1,)).")
+            names.append(name)
+            dtype_names.append(str(dtype).split(".")[-1])
+            shapes.append(list(shape))
+        self._stream_state = _StreamedUpdateState(
+            names=names,
+            dtype_names=dtype_names,
+            shapes=shapes,
+            open_call=AsyncCall(self._open_update, name="weight-update session open"),
+        )
+
+    def _await_stream_declared(self) -> AsyncCall:
+        state = self._stream_state
+        assert state is not None
+        if state.open_call is not None:
+            open_call, state.open_call = state.open_call, None
+            open_call.wait(timeout=CHUNK_SYNC_TIMEOUT_S)
+        if state.declared is None:
+            state.declared = self._start_collective_rpc(
+                "/update_weights",
+                timeout=CHUNK_SYNC_TIMEOUT_S,
+                json={"update_info": {"names": state.names, "dtype_names": state.dtype_names, "shapes": state.shapes}},
+            )
+        return state.declared
+
+    def _fail_streamed(self, error: Exception, declared: AsyncCall, *, abort: bool = True) -> NoReturn:
+        if self._chunks_sent:
+            self._mark_unusable()
+        if abort:
+            self.abort_transport()
+        self._fail_chunk(error, declared)
+
+    def send_streamed_buffer(
+        self, buf: torch.Tensor, *, slot: int, ready: torch.cuda.Event | None
+    ) -> torch.cuda.Event | None:
+        """Queue one packed buffer onto ``_packed_streams[slot]`` after ``ready`` with no host sync."""
+        communicator = self._require_communicator()
+        if buf.device != communicator.device:
+            raise RuntimeError(f"Streamed buffer is on {buf.device}, expected sync device {communicator.device}.")
+        declared = self._await_stream_declared()
+        if declared.error is not None:
+            self._fail_streamed(declared.error, declared, abort=False)
+        state = self._stream_state
+        assert state is not None
+        try:
+            done: torch.cuda.Event | None = None
+            if self._packed_streams is not None:
+                stream = self._packed_streams[slot]
+                with torch.cuda.stream(stream):
+                    if ready is not None:
+                        stream.wait_event(ready)
+                    hold_for_stream(buf, stream)
+                    communicator.broadcast(buf)
+                    done = torch.cuda.Event()
+                    done.record(stream)
+            else:
+                communicator.broadcast(buf)
+            state.slot_events[slot] = done
+            self._chunks_sent += 1
+            return done
+        except Exception as e:
+            self._fail_streamed(e, declared)
+
+    def wait_streamed_event(self, event: torch.cuda.Event) -> None:
+        """Bounded host wait on one rotating stream event, aborting the communicator on timeout."""
+        bounded_event_sync(
+            event,
+            timeout_s=CHUNK_SYNC_TIMEOUT_S,
+            what="packed weight broadcast",
+            abort=self._require_communicator().abort,
+        )
+
+    def finish_weight_update(self) -> None:
+        state = self._stream_state
+        if state is None:
+            super().finish_weight_update()
+            return
+        try:
+            declared = self._await_stream_declared()
+            try:
+                for event in state.slot_events:
+                    if event is not None:
+                        self.wait_streamed_event(event)
+                declared.wait(timeout=CHUNK_SYNC_TIMEOUT_S)
+            except Exception as e:
+                self._fail_streamed(e, declared)
+            self._close_update([])
+        except BaseException:
+            if self._update_open:
+                self.abandon_update_session()
+                self._update_open = False
+                if self._paused:
+                    self.resume_engine()
+            raise
+        finally:
+            self._stream_state = None
+        self._chunks_sent = 0
+
+    def abort_weight_update(self) -> None:
+        state, self._stream_state = self._stream_state, None
+        if state is not None:
+            if state.open_call is not None:
+                state.open_call.join(CLEANUP_TIMEOUT_S)
+            if state.declared is not None:
+                if self._chunks_sent:
+                    self.abort_transport()
+                state.declared.join(SERVER_ERROR_GRACE_S)
+        super().abort_weight_update()
 
     def declare_chunk(self, chunk: list[tuple[str, torch.Tensor]], final: bool) -> AsyncCall:
         """``final`` is unused, as this engine closes with its own ``/finish_weight_update``. vLLM replies once it has

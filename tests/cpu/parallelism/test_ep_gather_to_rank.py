@@ -54,17 +54,21 @@ def _worker(rank: int, out: str, group_lists: list[list[int]], ahead: int) -> No
     real_hub = gather_module.to_hub_expert_tensors
     gather_module.to_hub_expert_tensors = lambda spec, tensors, *, device: real_hub(spec, tensors, device="cpu")
     trace: list[str] = []
-    real_reduce, real_all_gather = dist.reduce, dist.all_gather_into_tensor
+    real_reduce, real_broadcast, real_all_gather = dist.reduce, dist.broadcast, dist.all_gather_into_tensor
 
     def traced_reduce(tensor, dst, group=None, **kwargs):
         trace.append(f"reduce:{tensor.numel()}")
         return real_reduce(tensor, dst=dst, group=group, **kwargs)
 
+    def traced_broadcast(tensor, src, group=None, **kwargs):
+        trace.append(f"broadcast:{src}:{tensor.numel()}")
+        return real_broadcast(tensor, src=src, group=group, **kwargs)
+
     def traced_all_gather(output, tensor, group=None, **kwargs):
         trace.append(f"all_gather:{tensor.numel()}")
         return real_all_gather(output, tensor, group=group, **kwargs)
 
-    dist.reduce, dist.all_gather_into_tensor = traced_reduce, traced_all_gather
+    dist.reduce, dist.broadcast, dist.all_gather_into_tensor = traced_reduce, traced_broadcast, traced_all_gather
     group = new_groups(rank, group_lists, PG_TIMEOUT)
     ep_size = len(next(ranks for ranks in group_lists if rank in ranks))
     layers = {f"layers.{i}": _layer(rank, i, group, group, ep_size) for i in range(LAYERS)}

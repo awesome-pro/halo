@@ -10,10 +10,11 @@ from collections.abc import Callable, Mapping
 from typing import ClassVar
 
 import torch
+import torch.distributed as dist
 
 from halo.distributed.expert_parallel.config import EPConfig
 from halo.models.introspection.param_roles import persistent_buffers
-from halo.models.moe.expert_layout import ExpertLayout, to_hub_expert_tensors
+from halo.models.moe.expert_layout import ExpertLayout, ExpertLayoutKind, interleave_gate_up, to_hub_expert_tensors
 from halo.models.moe.expert_lora_spec import expert_lora_delta
 from halo.models.moe.family_specs import MoEFamilySpec
 from halo.runtime.collectives import all_gather_cat, gather_cat_to_rank, group_holds_rank
@@ -37,6 +38,11 @@ class ExpertGather:
         self._gathered = gathered
         self._device = device
         self._ready = ready
+
+    @property
+    def ready(self) -> torch.cuda.Event | None:
+        """CUDA event recorded on the gather stream after all collectives of this layer were queued."""
+        return self._ready
 
     def finish(self) -> dict:
         """The hub-layout tensors on ``device``; ``{}`` where nothing was retained."""
@@ -71,8 +77,48 @@ class EPGatherMixin:
         "up_proj_bias": 1,
     }
 
+    def _prepare_interleaved_local(
+        self,
+        local: dict[str, torch.Tensor],
+        *,
+        dst: int | None,
+        retain: bool,
+        out_targets: Mapping[str, torch.Tensor] | None,
+    ) -> tuple[dict[str, torch.Tensor], set[str]]:
+        """Pre-interleave local GPT-OSS ``gate``/``up`` shards in parallel across EP ranks before gathering."""
+        is_dst = dst is not None and get_global_rank() == dst
+        dst_ready: set[str] = set()
+        ordered: dict[str, torch.Tensor] = {}
+        if "gate_proj_gmm" in local:
+            gate, up = local.pop("gate_proj_gmm"), local.pop("up_proj_gmm")
+            target = out_targets.get("gate_up_proj") if (out_targets and is_dst and retain) else None
+            if target is not None:
+                pos = dist.get_rank(self.ep_config.dispatch_ep_group) if self.ep_config.ep_size > 1 else 0
+                dst_slice = target[pos * gate.shape[0] : (pos + 1) * gate.shape[0]]
+                interleave_gate_up(gate, up, out=dst_slice)
+                ordered["gate_up_proj"] = dst_slice
+                dst_ready.add("gate_up_proj")
+            else:
+                ordered["gate_up_proj"] = interleave_gate_up(gate, up)
+            del gate, up
+        if "gate_proj_gmm_bias" in local:
+            gb, ub = local.pop("gate_proj_gmm_bias"), local.pop("up_proj_gmm_bias")
+            local["gate_up_proj_bias"] = interleave_gate_up(gb, ub)
+            del gb, ub
+        for key in ("gate_up_proj", "down_proj", "gate_up_proj_bias", "down_proj_bias"):
+            if key in local:
+                ordered[key] = local.pop(key)
+        ordered.update(local)
+        return ordered, dst_ready
+
     def gather_expert_tensors(
-        self, local: Mapping[str, torch.Tensor], *, retain: bool = True, dst: int | None = None
+        self,
+        local: Mapping[str, torch.Tensor],
+        *,
+        retain: bool = True,
+        dst: int | None = None,
+        out_targets: Mapping[str, torch.Tensor] | None = None,
+        dst_ready_attrs: frozenset[str] | set[str] = frozenset(),
     ) -> dict:
         """COLLECTIVE over the expert-TP and dispatch-EP groups. ``local`` (this rank's tensors by runtime attribute,
         matmul convention) with every expert and expert-TP shard, in ``local``'s order; ``{}`` without ``retain``.
@@ -106,16 +152,29 @@ class EPGatherMixin:
                 tensor = in_step(
                     lambda _, t=tensor, d=dim: all_gather_cat(t, d, self.expert_tp_group, self.expert_tp_size)
                 )
+            target = out_targets.get(attr) if out_targets is not None else None
+            ready_dst = attr in dst_ready_attrs
             if dst is None:
                 tensor = in_step(lambda _, t=tensor: all_gather_cat(t, 0, group, ep_size))
             elif ep_size > 1:
                 if not group_holds_rank(group, dst):
                     continue
-                tensor = in_step(
-                    lambda receive, t=tensor: gather_cat_to_rank(t, group, ep_size, dst=dst, receive=receive)
-                )
+                if target is not None:
+                    tensor = in_step(
+                        lambda receive, t=tensor, o=target, r=ready_dst: gather_cat_to_rank(
+                            t, group, ep_size, dst=dst, receive=receive, out=o if receive else None, dst_ready=r
+                        )
+                    )
+                else:
+                    tensor = in_step(
+                        lambda receive, t=tensor: gather_cat_to_rank(t, group, ep_size, dst=dst, receive=receive)
+                    )
             elif get_global_rank() != dst:
                 tensor = None
+            elif target is not None and retain and failure is None:
+                if not ready_dst:
+                    target.copy_(tensor)
+                tensor = target
             if retain and failure is None and tensor is not None:
                 gathered[attr] = tensor
         if failure is not None:
@@ -130,6 +189,7 @@ class EPGatherMixin:
         retain: bool = True,
         dst: int | None = None,
         stream: torch.cuda.Stream | None = None,
+        out_targets: Mapping[str, torch.Tensor] | None = None,
     ) -> ExpertGather:
         """COLLECTIVE (see :meth:`gather_expert_tensors`). Issues this layer's gather and returns before it completes
         when ``stream`` is given, so the caller can forward the previous layer meanwhile; the collective order on
@@ -158,7 +218,14 @@ class EPGatherMixin:
                     lora_b = materialize_dtensor(getattr(self, f"{attr}_lora_B").data)
                     delta = expert_lora_delta(lora_a, lora_b, self.expert_lora_scaling)
                     local[attr] = (local[attr].float() + delta).to(local[attr].dtype)
-            gathered = self.gather_expert_tensors(local, retain=retain, dst=dst)
+            dst_ready_attrs: set[str] = set()
+            if layout.kind is ExpertLayoutKind.INTERLEAVED_GLU and self.expert_tp_size == 1:
+                local, dst_ready_attrs = self._prepare_interleaved_local(
+                    local, dst=dst, retain=retain, out_targets=out_targets
+                )
+            gathered = self.gather_expert_tensors(
+                local, retain=retain, dst=dst, out_targets=out_targets, dst_ready_attrs=dst_ready_attrs
+            )
             del local
             ready = None
             if stream is not None:

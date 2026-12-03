@@ -2,7 +2,9 @@
 vendored from vLLM v0.18.0, Apache-2.0), and the send-buffer bookkeeping the staging shares: the caching allocator
 reuses a block only for the stream that allocated it and knows another stream's reads only once recorded."""
 
+import math
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 import torch
 
@@ -36,10 +38,43 @@ def hold_for_stream(tensor: torch.Tensor, stream: torch.cuda.Stream) -> None:
         tensor.record_stream(stream)
 
 
-def pack_tensors(tensors: Sequence[torch.Tensor], buffer_size_bytes: int = PACKED_BUFFER_BYTES) -> list[torch.Tensor]:
+@dataclass(frozen=True)
+class PackedBufferPlan:
+    """One packed wire buffer's byte length and the ``(name, offset, nbytes)`` slices of its tensors."""
+
+    nbytes: int
+    slices: tuple[tuple[str, int, int], ...]
+
+
+def plan_packed_buffers(
+    manifest: Sequence[tuple[str, torch.dtype, tuple[int, ...]]],
+    buffer_size_bytes: int | None = None,
+) -> list[PackedBufferPlan]:
+    """Buffer boundaries and byte slices matching :func:`pack_tensors` and vLLM's packed consumer."""
+    if buffer_size_bytes is None:
+        buffer_size_bytes = PACKED_BUFFER_BYTES
+    plans: list[PackedBufferPlan] = []
+    slices: list[tuple[str, int, int]] = []
+    size = 0
+    for name, dtype, shape in manifest:
+        nbytes = math.prod(shape) * dtype.itemsize
+        slices.append((name, size, nbytes))
+        size += nbytes
+        if size > buffer_size_bytes:
+            plans.append(PackedBufferPlan(size, tuple(slices)))
+            slices = []
+            size = 0
+    if slices:
+        plans.append(PackedBufferPlan(size, tuple(slices)))
+    return plans
+
+
+def pack_tensors(tensors: Sequence[torch.Tensor], buffer_size_bytes: int | None = None) -> list[torch.Tensor]:
     """``tensors`` concatenated as bytes on the current stream, into buffers that each close once past
     ``buffer_size_bytes``. ``buffer_size_bytes`` and :data:`PACKED_NUM_BUFFERS` are wire parameters the consumer
     unpacks with."""
+    if buffer_size_bytes is None:
+        buffer_size_bytes = PACKED_BUFFER_BYTES
     groups: list[list[torch.Tensor]] = [[]]
     size = 0
     for tensor in tensors:
@@ -49,7 +84,7 @@ def pack_tensors(tensors: Sequence[torch.Tensor], buffer_size_bytes: int = PACKE
         if size > buffer_size_bytes:
             groups.append([])
             size = 0
-    return [torch.cat(group, dim=0) for group in groups if group]
+    return [group[0] if len(group) == 1 else torch.cat(group, dim=0) for group in groups if group]
 
 
 def broadcast_packed(

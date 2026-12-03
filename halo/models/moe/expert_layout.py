@@ -9,6 +9,8 @@ from dataclasses import dataclass
 
 import torch
 
+from halo.kernels.expert_interleave import interleave_u16_triton
+
 # Fused 3-D expert tensor names (dim 0 = expert) as an HF checkpoint spells them, longest first so a suffix
 # matcher never reads a ``_bias`` name as its weight. ``up_proj`` is a gateless expert's bank.
 HF_FUSED_EXPERT_KEYS: tuple[str, ...] = ("gate_up_proj_bias", "down_proj_bias", "gate_up_proj", "down_proj", "up_proj")
@@ -76,12 +78,27 @@ class ExpertLayout:
             )
 
 
-def interleave_gate_up(gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor:
+def interleave_gate_up(gate: torch.Tensor, up: torch.Tensor, *, out: torch.Tensor | None = None) -> torch.Tensor:
     """``[g0, u0, g1, u1, ...]`` along the last axis, for weights ``[E, H, M]`` and biases ``[E, M]`` alike."""
-    interleaved = torch.empty(*gate.shape[:-1], 2 * gate.shape[-1], device=gate.device, dtype=gate.dtype)
-    interleaved[..., ::2] = gate
-    interleaved[..., 1::2] = up
-    return interleaved
+    if out is None:
+        out = torch.empty(*gate.shape[:-1], 2 * gate.shape[-1], device=gate.device, dtype=gate.dtype)
+    if (
+        gate.is_cuda
+        and up.is_cuda
+        and out.is_cuda
+        and gate.element_size() == 2
+        and up.dtype == gate.dtype
+        and out.dtype == gate.dtype
+        and gate.is_contiguous()
+        and up.is_contiguous()
+        and out.is_contiguous()
+        and out.data_ptr() % 4 == 0
+    ):
+        interleave_u16_triton(gate, up, out)
+        return out
+    out[..., ::2] = gate
+    out[..., 1::2] = up
+    return out
 
 
 def split_interleaved_gate_up(interleaved: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:

@@ -194,37 +194,60 @@ def all_gather_cat(tensor: torch.Tensor, dim: int, group, world_size: int) -> to
 
 
 def gather_cat_to_rank(
-    tensor: torch.Tensor, group: dist.ProcessGroup | None, world_size: int, *, dst: int, receive: bool = True
+    tensor: torch.Tensor,
+    group: dist.ProcessGroup | None,
+    world_size: int,
+    *,
+    dst: int,
+    receive: bool = True,
+    out: torch.Tensor | None = None,
+    dst_ready: bool = False,
 ) -> torch.Tensor | None:
     """COLLECTIVE over ``group``, which must hold global rank ``dst``: every rank's equal-shaped ``tensor`` concatenated
-    along dim 0 in group-rank order, on ``dst`` only (None elsewhere, and on ``dst`` without ``receive``). Like
-    :func:`gather_on_rank0` it SUM-reduces windows of the bytes over the communicator's existing ring, each rank
-    contributing zeros outside its own span, so the result is bit exact and no rank but ``dst`` holds more than a window.
-    ``dst`` allocates its result before the collective, so a raise out of it means it never entered and a caller can
-    free memory and call again with ``receive=False`` in step with its peers, which discards the result."""
+    along dim 0 in group-rank order, on ``dst`` only (None elsewhere, and on ``dst`` without ``receive``). Broadcasts
+    each non-``dst`` rank's raw bytes over the communicator's existing ring directly into ``dst``'s target slice,
+    avoiding zero-padded SUM reductions and halving wire volume. ``dst`` allocates its result (when ``out`` is not
+    supplied) before the first collective, so an OOM leaves it outside the collective and a retry with ``receive=False``
+    enters the exact same sequence of broadcasts as its peers."""
     if world_size <= 1:
+        if not receive:
+            return None
+        if out is not None:
+            if not dst_ready:
+                out.copy_(tensor)
+            return out
         return tensor
-    tensor = tensor.contiguous()
-    position = dist.get_rank(group)
-    sends = tensor.view(-1).view(torch.uint8)
-    total = sends.numel() * world_size
-    begin, end = position * sends.numel(), (position + 1) * sends.numel()
-    result = None
-    if receive and dist.get_rank() == dst:
-        result = torch.empty(
-            (tensor.shape[0] * world_size, *tensor.shape[1:]), dtype=tensor.dtype, device=tensor.device
-        )
-        wire = result.view(-1).view(torch.uint8)
-    else:
-        scratch = torch.empty(min(total, _GATHER_WINDOW_BYTES), dtype=torch.uint8, device=tensor.device)
-    for _ in _gather_windows(
-        sends,
-        begin,
-        end,
-        total,
-        dst=dst,
-        group=group,
-        window_of=lambda start, stop: wire[start:stop] if result is not None else scratch[: stop - start],
-    ):
-        pass
+    my_rank = dist.get_rank()
+    if my_rank != dst or not dst_ready:
+        tensor = tensor.contiguous()
+    group_ranks = dist.get_process_group_ranks(group) if group is not None else list(range(world_size))
+    result: torch.Tensor | None = None
+    discard: torch.Tensor | None = None
+    if my_rank == dst:
+        if receive:
+            result = (
+                out
+                if out is not None
+                else torch.empty(
+                    (tensor.shape[0] * world_size, *tensor.shape[1:]), dtype=tensor.dtype, device=tensor.device
+                )
+            )
+        else:
+            discard = torch.empty_like(tensor)
+    elif world_size > 2:
+        discard = torch.empty_like(tensor)
+    shard = tensor.shape[0]
+    for pos, src in enumerate(group_ranks):
+        if src == dst:
+            if result is not None and not dst_ready:
+                result[pos * shard : (pos + 1) * shard].copy_(tensor)
+            continue
+        if my_rank == src:
+            buf = tensor
+        elif result is not None:
+            buf = result[pos * shard : (pos + 1) * shard]
+        else:
+            buf = discard
+        # Raw uint8 view preserves every bit pattern (-0.0, NaN payloads, int16/uint16/fp8) across NCCL and gloo.
+        dist.broadcast(buf.view(-1).view(torch.uint8), src=src, group=group)
     return result

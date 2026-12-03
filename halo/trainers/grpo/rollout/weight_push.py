@@ -10,7 +10,9 @@ from functools import partial
 from typing import Protocol
 
 import torch
+import torch.distributed as dist
 from accelerate.utils import is_peft_model
+from torch.distributed.tensor import DTensor, Replicate, Shard
 from transformers.core_model_loading import rename_source_key
 
 from halo.checkpoint.hub_layout import export_conversions, reversed_export_transforms, revert_conversions
@@ -39,10 +41,18 @@ from halo.models.moe.balancing import (
 from halo.models.moe.config_fields import has_routed_experts
 from halo.models.moe.family_specs import find_moe_family_spec, moe_family_spellings
 from halo.models.peft_adapters import LoraFolds, adapted_tied_embeddings, lora_fold_targets
-from halo.runtime.collectives import collective_side_stream
+from halo.runtime.collectives import collective_side_stream, gather_cat_to_rank, group_holds_rank
 from halo.runtime.consensus import DeferredRankFailure, barrier_on_exit
-from halo.runtime.dtensor import materialize_dtensor
+from halo.runtime.dtensor import materialize_dtensor, to_local
 from halo.runtime.ranks import is_global_main_process
+from halo.trainers.grpo.rollout.vllm_stream_push import (
+    PackedRingWriter,
+    build_vllm_manifest,
+    can_stream_to_vllm,
+    hub_param_name,
+    start_vllm_ring_writer,
+    stream_ep_weights_to_vllm,
+)
 from halo.weight_sync.chunking import WEIGHT_SYNC_CHUNK_BYTES
 from halo.weight_sync.registry import resolve_weight_sync_client
 
@@ -50,6 +60,8 @@ logger = logging.getLogger(__name__)
 
 # The rank the push sends from: accelerate's main process, which `sync_weights_to_client` takes as the forwarding rank.
 FORWARDING_RANK = 0
+# Maximum reconstructed bytes per coalesced FSDP2 Shard(0) dense gather bucket (keeps peak memory bounded at 70B+).
+_DENSE_COALESCE_MAX_BYTES = 512 * 1024 * 1024
 
 
 class WeightSyncSender(Protocol):
@@ -433,11 +445,7 @@ class _HubForwarder:
         self._guard.run(self._revert_held)
 
     def _forward(self, name: str, tensor: torch.Tensor, bounded: bool) -> None:
-        for layer_name, layer in self._ep_layers.items():
-            prefix = f"{layer_name}."
-            if name.startswith(prefix):
-                name = prefix + layer.FAMILY.to_hub_key(name[len(prefix) :])
-                break
+        name = hub_param_name(name, self._ep_layers)
         if self._peft_prefix is not None:
             name = plain_peft_param_name(name, self._peft_prefix)
             if name is None:
@@ -542,27 +550,211 @@ def _send_engine_loaded_buffers(ep_layers: dict[str, EPMoELayerBase], forwarder:
                 forwarder.send(f"{layer_name}.{attr}", data)
 
 
+def _coalescable_shard0(param: torch.nn.Parameter, folds: LoraFolds) -> tuple[dist.ProcessGroup, int] | None:
+    """``(dp_group, dp_world)`` for an evenly 1-D ``Shard(0)`` FSDP2 dense param eligible for coalesced broadcast."""
+    if id(param) in folds or not isinstance(param.data, DTensor):
+        return None
+    dt, mesh = param.data, param.data.device_mesh
+    # Exact type check excludes StridedShard (a Shard subclass used under FSDP+TP).
+    if (
+        mesh.ndim != 1
+        or mesh.size() <= 1
+        or len(dt.placements) != 1
+        or type(dt.placements[0]) is not Shard
+        or dt.placements[0].dim != 0
+        or dt.shape[0] % mesh.size() != 0
+        or type(dt._local_tensor) is not torch.Tensor
+    ):
+        return None
+    return mesh.get_group(), mesh.size()
+
+
+def _is_local_only_param(param: torch.nn.Parameter, folds: LoraFolds) -> bool:
+    """Plain tensor or fully ``Replicate`` DTensor needing no collective to materialize."""
+    return id(param) not in folds and (
+        not isinstance(param.data, DTensor) or all(isinstance(p, Replicate) for p in param.data.placements)
+    )
+
+
+def _flush_dense_bucket(
+    items: list[tuple],
+    *,
+    group: dist.ProcessGroup,
+    world: int,
+    device: torch.device,
+    local_bytes: int,
+    ep_layers: dict[str, EPMoELayerBase],
+    forwarder: _HubForwarder | None,
+    writer: PackedRingWriter | None,
+    guard: DeferredRankFailure | None,
+    forwarding_rank: int,
+) -> None:
+    """COLLECTIVE over ``group``: broadcast each peer's packed local ``Shard(0)`` bytes once to ``forwarding_rank``."""
+    if not items or not group_holds_rank(group, forwarding_rank):
+        return
+    my_rank = dist.get_rank()
+    group_ranks = dist.get_process_group_ranks(group)
+    dst_pos = group_ranks.index(forwarding_rank)
+    receive = (forwarder is not None or writer is not None) and (guard is None or guard.reason is None)
+    my_slab = peer_slabs = discard = None
+    if my_rank != forwarding_rank:
+        my_slab = torch.empty(local_bytes, dtype=torch.uint8, device=device)
+        for _name, local, meta in items:
+            if meta is not None:
+                _, _, offset, nbytes = meta
+                my_slab[offset : offset + nbytes].copy_(local.contiguous().view(-1).view(torch.uint8))
+        if world > 2:
+            discard = torch.empty(local_bytes, dtype=torch.uint8, device=device)
+    elif receive:
+        peer_slabs = {
+            pos: torch.empty(local_bytes, dtype=torch.uint8, device=device)
+            for pos, src in enumerate(group_ranks)
+            if src != forwarding_rank
+        }
+    else:
+        discard = torch.empty(local_bytes, dtype=torch.uint8, device=device)
+
+    for pos, src in enumerate(group_ranks):
+        if src != forwarding_rank:
+            buf = my_slab if my_rank == src else (peer_slabs[pos] if peer_slabs is not None else discard)
+            dist.broadcast(buf, src=src, group=group)
+    del my_slab, discard
+    if peer_slabs is None:
+        return
+    for name, local, meta in items:
+        if guard is not None and guard.reason is not None:
+            break
+        if meta is None:
+            if writer is not None:
+                guard.run(partial(writer.write_tensor, hub_param_name(name, ep_layers), local))
+            elif forwarder is not None:
+                forwarder.send(name, local)
+            continue
+        global_shape, dtype, offset, nbytes = meta
+        shards_u8 = [
+            local.contiguous().view(-1).view(torch.uint8)
+            if pos == dst_pos
+            else peer_slabs[pos][offset : offset + nbytes]
+            for pos in range(world)
+        ]
+        if writer is not None:
+            guard.run(partial(writer.write_bytes, hub_param_name(name, ep_layers), shards_u8))
+        elif forwarder is not None:
+            full = torch.empty(global_shape, dtype=dtype, device=device)
+            full_u8 = full.view(-1).view(torch.uint8)
+            for pos, shard in enumerate(shards_u8):
+                full_u8[pos * nbytes : (pos + 1) * nbytes].copy_(shard)
+            forwarder.send(name, full)
+            del full, full_u8
+    del peer_slabs
+
+
 def _send_dense_weights(
     model: torch.nn.Module,
     ep_layers: dict[str, EPMoELayerBase],
     forwarder: _HubForwarder | None,
     folds: LoraFolds,
+    *,
+    guard: DeferredRankFailure | None = None,
+    writer: PackedRingWriter | None = None,
+    forwarding_rank: int = FORWARDING_RANK,
 ) -> None:
-    """COLLECTIVE. One ``full_tensor()`` over FSDP2 DP and TP, the hand-sliced TP shards through their own drain;
-    refuses a PEFT fold target the push did not send."""
+    """COLLECTIVE. Coalesces uniform 1-D ``Shard(0)`` FSDP2 dense params into bounded byte broadcasts to
+    ``forwarding_rank``, falling back to ``materialize_dtensor`` for folded PEFT, uneven shards or TP layouts."""
     folded: set[int] = set()
-    # Stream gather→send→drop (a dict = full dense copy/rank: OOM at 70B+); param order keeps collectives in step.
+    bucket: list[tuple] = []
+    b_group: dist.ProcessGroup | None = None
+    b_world, b_device, b_bytes = 0, None, 0
+
+    def flush() -> None:
+        nonlocal bucket, b_group, b_world, b_device, b_bytes
+        if not bucket:
+            return
+        assert b_group is not None and b_device is not None
+        _flush_dense_bucket(
+            bucket,
+            group=b_group,
+            world=b_world,
+            device=b_device,
+            local_bytes=b_bytes,
+            ep_layers=ep_layers,
+            forwarder=forwarder,
+            writer=writer,
+            guard=guard,
+            forwarding_rank=forwarding_rank,
+        )
+        bucket, b_group, b_world, b_device, b_bytes = [], None, 0, None, 0
+
+    def emit(name: str, data: torch.Tensor) -> None:
+        if writer is not None:
+            guard.run(partial(writer.write_tensor, hub_param_name(name, ep_layers), data))
+        elif forwarder is not None:
+            forwarder.send(name, data)
+
     for name, param in _dense_params(model, ep_layers):
         if id(param) in folds:
             folded.add(id(param))
+        shard0 = _coalescable_shard0(param, folds)
+        if shard0 is not None:
+            group, world = shard0
+            local = param.data._local_tensor.detach()
+            nbytes = local.nbytes
+            aligned = (nbytes + 15) & ~15
+            if nbytes * world > _DENSE_COALESCE_MAX_BYTES:
+                flush()
+                if group_holds_rank(group, forwarding_rank):
+                    retain = (forwarder is not None or writer is not None) and (guard is None or guard.reason is None)
+                    view = (
+                        guard.run(
+                            partial(
+                                writer.reserve_view,
+                                hub_param_name(name, ep_layers),
+                                param.dtype,
+                                tuple(param.shape),
+                                source_device=local.device,
+                            )
+                        )
+                        if writer is not None and retain
+                        else None
+                    )
+                    full = gather_cat_to_rank(
+                        local,
+                        group,
+                        world,
+                        dst=forwarding_rank,
+                        receive=retain and (guard is None or guard.reason is None),
+                        out=view,
+                    )
+                    if view is not None:
+                        guard.run(writer.commit)
+                    elif full is not None:
+                        emit(name, full)
+                    del full
+                continue
+            if b_group is not None and (
+                group is not b_group
+                or local.device != b_device
+                or (b_bytes + aligned) * world > _DENSE_COALESCE_MAX_BYTES
+            ):
+                flush()
+            b_group, b_world, b_device = group, world, local.device
+            bucket.append((name, local, (tuple(param.shape), param.dtype, b_bytes, nbytes)))
+            b_bytes += aligned
+            continue
+        if _is_local_only_param(param, folds):
+            tensor = to_local(param.data).detach()
+            if b_group is not None:
+                bucket.append((name, tensor, None))
+            else:
+                emit(name, tensor)
+            continue
+        flush()
         data = materialize_dtensor(lora_folded_data(param, folds))
-        if forwarder is not None:
-            # An unfolded param aliases the live weight; the client snapshots it, so no clone.
-            forwarder.send(name, data)
-        # Dropped before the next gather, so two full tensors are never alive at once.
+        emit(name, data)
         del data
-    _reject_unpushed_folds(model, folds, folded)
 
+    flush()
+    _reject_unpushed_folds(model, folds, folded)
     for name, full_tensor in iter_hand_sliced_full(model):
         if forwarder is not None:
             forwarder.send(name, full_tensor)
@@ -587,17 +779,40 @@ def gather_and_send_weights(
     peft = is_peft_model(model)
     # Live EP layers, not has_ep_group: ep_size==1 is still EP-wrapped.
     ep_layers = dict(named_ep_layers(model))
-    fp8_plan = Fp8RolloutPlan.for_config(base_transformers_model(model).config) if precision == "fp8_block" else None
+    base_model = base_transformers_model(model)
+    config = getattr(base_model, "config", None)
+    fp8_plan = Fp8RolloutPlan.for_config(config) if precision == "fp8_block" else None
+    # Out of place, not PEFT's merge/unmerge, whose bf16 unmerge misses the frozen base by a rounding step.
+    folds = lora_fold_targets(model) if fold_adapters else {}
+    has_engine_buffers = any(_engine_loaded_buffer_attrs(layer, config) for layer in ep_layers.values())
+    if can_stream_to_vllm(
+        sender,
+        ep_layers,
+        is_peft=peft,
+        has_conversions=bool(export_conversions(base_model)),
+        has_fp8_plan=fp8_plan is not None,
+        has_hand_sliced=bool(hand_sliced_suffixes(model)),
+        has_engine_buffers=has_engine_buffers,
+    ):
+        manifest, ep_plan = build_vllm_manifest(ep_layers, _dense_params(model, ep_layers))
+        writer = guard.run(partial(start_vllm_ring_writer, sender, manifest)) if manifest else None
+        try:
+            stream_ep_weights_to_vllm(ep_plan, writer, guard, forwarding_rank=FORWARDING_RANK)
+            _send_dense_weights(model, ep_layers, None, folds, guard=guard, writer=writer)
+        finally:
+            if writer is not None:
+                writer.close()
+        guard.reject()
+        return
+
     forwarder = (
         guard.run(partial(_HubForwarder, sender, model, ep_layers, model.prefix if peft else None, guard, fp8_plan))
         if sender
         else None
     )
-    # Out of place, not PEFT's merge/unmerge, whose bf16 unmerge misses the frozen base by a rounding step.
-    folds = lora_fold_targets(model) if fold_adapters else {}
     _send_ep_expert_weights(ep_layers, forwarder, guard)
-    _send_engine_loaded_buffers(ep_layers, forwarder, getattr(base_transformers_model(model), "config", None))
-    _send_dense_weights(model, ep_layers, forwarder, folds)
+    _send_engine_loaded_buffers(ep_layers, forwarder, config)
+    _send_dense_weights(model, ep_layers, forwarder, folds, guard=guard)
     guard.reject()
 
 

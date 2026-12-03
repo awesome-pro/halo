@@ -11,6 +11,8 @@ from halo.env import env_positive_float
 # Covers the update RPC that declares a chunk and the drain of its broadcasts. Read once at import so a malformed
 # value cannot raise mid-RL-step.
 CHUNK_SYNC_TIMEOUT_S = env_positive_float("HALO_NCCL_SYNC_TIMEOUT_SECONDS", 600.0)
+# Short adaptive poll backoff (50 us -> 200 us -> 1 ms) trims per-buffer tail latency while still yielding the GIL.
+_POLL_BACKOFF_S = (0.00005, 0.0002, 0.001)
 
 
 @contextmanager
@@ -26,6 +28,7 @@ def bounded_event_sync(event: torch.cuda.Event, timeout_s: float, what: str, *, 
     """Wait for a recorded ``event``; when ``timeout_s`` passes or the wait fails, ``abort`` the transport (a
     kernel spinning on a dead peer hangs every later device sync) and raise."""
     deadline = time.monotonic() + timeout_s
+    step = 0
     with _aborting_on_failure(abort):
         while not event.query():
             if time.monotonic() > deadline:
@@ -39,8 +42,8 @@ def bounded_event_sync(event: torch.cuda.Event, timeout_s: float, what: str, *, 
                     f"(NCCL_CUMEM_ENABLE). scripts/profiling/weight_sync_transport.py reports the "
                     f"transport the group actually formed on."
                 )
-            # 1 ms, as the poll is on the per-chunk critical path and still yields the GIL.
-            time.sleep(0.001)
+            time.sleep(_POLL_BACKOFF_S[min(step, len(_POLL_BACKOFF_S) - 1)])
+            step += 1
 
 
 def bounded_stream_sync(stream: torch.cuda.Stream, timeout_s: float, what: str, *, abort: Callable[[], None]) -> None:
