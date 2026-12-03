@@ -51,9 +51,9 @@ PROVIDER_ENDPOINTS: dict[str, dict[str, Any]] = {
     "mistral": {
         "url": "https://api.mistral.ai/v1/chat/completions",
         "api_key_env": "MISTRAL_API_KEY",
-        "default_model": "mistral-large-latest",
-        "input_usd_per_1m": 0.50,
-        "output_usd_per_1m": 1.50,
+        "default_model": "devstral-medium-latest",
+        "input_usd_per_1m": 0.40,
+        "output_usd_per_1m": 2.00,
     },
     "openrouter": {
         "url": "https://openrouter.ai/api/v1/chat/completions",
@@ -816,6 +816,7 @@ def run_generation(
     max_workers: int = 6,
     max_tasks: int | None = None,
     disable_nebius: bool = True,
+    allowed_providers: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """Run or dry-run Stage 1 multi-provider dataset synthesis with per-item JSONL checkpoint/resume."""
     estimate = estimate_generation_cost(
@@ -833,8 +834,9 @@ def run_generation(
         "mistral": os.environ.get("MISTRAL_API_KEY", "").strip(),
         "openrouter": os.environ.get("OPENROUTER_API_KEY", "").strip(),
     }
-    if not any(keys[p] for p in ("baseten", "mistral", "hf", "nebius")):
-        raise SystemExit("Set BASETEN_API_KEY, MISTRAL_API_KEY, and/or HF_TOKEN before running live synthesis.")
+    candidate_providers = allowed_providers or ("baseten", "mistral", "hf", "nebius")
+    if not any(keys.get(p) for p in candidate_providers):
+        raise SystemExit(f"Set API key(s) for at least one of {candidate_providers} before running live synthesis.")
     if use_openrouter_critic and not keys["openrouter"]:
         raise SystemExit("OPENROUTER_API_KEY is required when OpenRouter critic is enabled (or pass --skip-critic).")
 
@@ -851,7 +853,7 @@ def run_generation(
         "mistral": mistral_model,
         "openrouter": openrouter_model,
     }
-    active_generators = [p for p in ("baseten", "mistral", "hf", "nebius") if keys[p]]
+    active_generators = [p for p in candidate_providers if keys.get(p)]
     lock = threading.Lock()
     spent_by_provider: dict[str, float] = dict.fromkeys(PROVIDER_ENDPOINTS, 0.0)
     stats = {"attempted": 0, "accepted": 0, "repaired": 0, "rejected": 0, "api_errors": 0}
@@ -1154,6 +1156,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-workers", type=int, default=6, help="Concurrent synthesis workers.")
     parser.add_argument("--max-tasks", type=int, default=None, help="Optional cap on tasks attempted in this run.")
     parser.add_argument(
+        "--providers",
+        default="",
+        help="Optional comma-separated synthesis provider list (e.g. baseten,mistral).",
+    )
+    parser.add_argument(
         "--dry-run", action="store_true", help="Print exact provider & USD cost estimate without API calls."
     )
     args = parser.parse_args(argv)
@@ -1173,6 +1180,7 @@ def main(argv: list[str] | None = None) -> int:
         dry_run=args.dry_run,
         max_workers=args.max_workers,
         max_tasks=args.max_tasks,
+        allowed_providers=tuple(p.strip() for p in args.providers.split(",") if p.strip()) or None,
     )
     sys.stdout.write(json.dumps(summary, indent=2) + "\n")
     return 0
