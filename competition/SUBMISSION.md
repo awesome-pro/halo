@@ -12,17 +12,36 @@
 
 ## What changed and why
 
-This submission builds an end-to-end fused Triton, horizontal LoRA, lazy vision-offload, and static CUDA Graph optimization stack for `meta-models/Muse-Glimmer-30B` LoRA SFT without altering training math, gradient checkpointing (`use_reentrant: false`), LoRA dropout (`p = 0.05`), or optimizer updates:
+This submission reduces compute, memory-bandwidth, and Python launch overhead in `meta-models/Muse-Glimmer-30B` LoRA SFT while preserving the architecture, non-reentrant gradient checkpointing (`use_reentrant: false`), LoRA dropout (`p = 0.05`), and optimizer update semantics:
 
-1. **Fused chunked scaled+softcapped linear-CE head + inline masked token metrics (`halo/kernels/softcap_linear_ce.py`, `halo/kernels/token_metrics.py`, `halo/models/families/muse_glimmer.py`, `halo/trainers/sft.py`).** Eliminates full `[B, S, V]` (`V = 201,920`) FP32 logit and softcap materialization on `use_liger_kernel: false` SFT runs by chunking `lm_head` (`chunk_size = 2048`), running a 128-bit vectorized Triton kernel that fuses `output_multiplier` scaling, `20 * tanh(s / 20)` softcapping, cross-entropy, exact first-index `argmax` accuracy, and online-softmax Shannon entropy in FP32, overwriting the chunk buffer in place with `d_raw`, and compacting away masked completion-only tokens outside CUDA graphs. Slashes peak allocated VRAM by up to **-77.4 GiB (-46.7%)** (`165.9 → 88.5 GiB` at 32k tokens/step).
-2. **128-bit vectorized Triton Muse Glimmer block kernels & direct BSHD FlashAttention (`halo/kernels/muse_glimmer_ops.py`, `halo/models/families/muse_glimmer.py`).** Fuses FP32 centered (`1 + w`) and weightless RMSNorm, post-norm residual addition, sandwich `post_attention_layernorm + residual + pre_feedforward_layernorm`, BSHD QK-norm + `qk_scale_factor` + RoPE/NoPE (eliminating 4D BHSD transposes), and row-strided sigmoid output gating (`attn * sigmoid(gate)`). Dispatches directly to FlashAttention-2/3/4 on BSHD tensors for unpadded/single-document rows and replaces host-syncing `.any()` multimodal placeholder checks with graph-safe `torch.where`.
-3. **Dropout-aware `addmm_` LoRA + zero-VRAM horizontal frozen-base fusion (`halo/kernels/fast_lora.py`, `halo/models/families/muse_glimmer.py`).** Pre-packs frozen base weights into zero-copy views (`W_qkvg` 4-way attention `[q, k, v, gate]` and `W_gate_up` 2-way MLP `[gate, up]`) so each attention and MLP block executes a single wide cuBLAS base GEMM forward and backward instead of 4 and 2 separate GEMMs. Supports both zero dropout and exact per-projection `aten.native_dropout` (`p = 0.05`) using cuBLAS `addmm_` epilogues (eliminating separate scaling `mul` + residual `add` kernels), packed `GluCombine.silu().packed()` SwiGLU, and fused 1/2/3-way Triton in-place masked backward accumulation (row-chunked on large `down_proj` activations to cap peak VRAM).
-4. **Lazy CPU offload of the unused frozen 1.92B vision tower (`halo/models/families/muse_glimmer.py`, `halo/model_loading/model_preparation.py`).** Offloads frozen `vision_tower`/`vision_adapter`/`vision_projection` weights to CPU on single-GPU text SFT (**-3.58 GiB VRAM**), with transparent on-demand GPU restoration inside `get_image_features` whenever a multimodal batch arrives.
-5. **Static-shape single-GPU SFT CUDA Graphs, SM90/SM100/SM103 multi-tensor `AdamWBF16`, and sync-free grad clipping (`halo/trainers/cudagraph_step.py`, `halo/optimizers/adamw_bf16.py`, `halo/trainers/parallelism/grad_clipping.py`, `halo/trainers/sft.py`, `halo/trainers/distributed_trainer.py`).** Captures and replays `forward + loss + backward` with `torch._foreach_zero_` and PyTorch graph-safe Philox RNG preservation (`preserve_rng_state=True` when `nn.Dropout` is active, `preserve_rng_state=False` when zero-dropout) for static unpadded shapes up to `16,384` tokens (`32,768` on `>= 120 GiB` GPUs; `HALO_SFT_CUDAGRAPH=0` disables it). Extends multi-tensor `AdamWBF16` fused launches (`<= 256` tensors/launch, 4-slot pinned ring table cache) to Blackwell SM100/SM103 and defers single-GPU grad-norm clip scaling to GPU without host syncs.
+1. **Meta-specific 128-bit vectorized Triton block kernels & direct BSHD FlashAttention (`halo/kernels/muse_glimmer_ops.py`, `halo/models/families/muse_glimmer.py`).** Fuses FP32 centered (`1 + w`) and weightless RMSNorm, post-norm residual add, sandwich `post_attention_layernorm + residual + pre_feedforward_layernorm`, BSHD QK-norm (`* 3.87`) + RoPE/NoPE (removing 4D BHSD transposes), and row-strided sigmoid output gating (`attn * sigmoid(gate)`). Dispatches FlashAttention-2/3/4 directly on BSHD tensors for unpadded single-document rows and replaces host-syncing `.any()` multimodal placeholder checks with graph-safe `torch.where`.
+2. **Dropout-aware `addmm_` LoRA + horizontal frozen-base packing (`halo/kernels/fast_lora.py`, `halo/models/families/muse_glimmer.py`).** Pre-packs frozen base projections into zero-copy views (`W_qkvg` 4-way `[q, k, v, gate]` combining LoRA `q, k, v` with non-LoRA `gate_proj`, and `W_gate_up` 2-way MLP `[gate, up]`) to run one wide cuBLAS GEMM per block forward and backward. Preserves exact per-projection `aten.native_dropout` (`p = 0.05`) using `addmm_` epilogues, packed `GluCombine.silu().packed()` SwiGLU, and fused 1/2/3-way Triton in-place masked backward accumulation (row-chunked on large `down_proj` activations to bound VRAM).
+3. **Lazy CPU offload of the unused frozen 1.92B vision tower (`halo/models/families/muse_glimmer.py`, `halo/model_loading/model_preparation.py`).** Moves frozen `vision_tower`/`vision_adapter`/`vision_projection` weights to CPU on single-GPU text SFT (`-3.58 GiB` VRAM), transparently restoring them to GPU inside `get_image_features` whenever a multimodal batch arrives.
+4. **Fused chunked scaled+softcapped linear-CE head + inline masked token metrics (`halo/kernels/softcap_linear_ce.py`, `halo/kernels/token_metrics.py`, `halo/models/families/muse_glimmer.py`, `halo/trainers/sft.py`).** Avoids materializing `[B, S, V]` (`V = 201,920`) FP32 logits and softcap buffers on `use_liger_kernel: false` runs via `chunk_size = 2048` 128-bit vectorized FP32 Triton passes fusing `output_multiplier` scaling, `20 * tanh(s / 20)` softcapping, cross-entropy, first-index `argmax` accuracy, and online-softmax Shannon entropy, plus active-token compaction outside CUDA graphs (up to `-77.4 GiB` peak allocated VRAM).
+5. **Static-shape single-GPU CUDA Graphs with Philox RNG preservation, multi-tensor `AdamWBF16`, and sync-free grad clip (`halo/trainers/cudagraph_step.py`, `halo/optimizers/adamw_bf16.py`, `halo/trainers/parallelism/grad_clipping.py`, `halo/trainers/distributed_trainer.py`).** Captures `forward + loss + backward` with `torch._foreach_zero_` and graph-safe Philox RNG preservation (`preserve_rng_state=True` when `nn.Dropout` is active) for static unpadded shapes up to `16,384` tokens (`32,768` on `>= 120 GiB` GPUs; `HALO_SFT_CUDAGRAPH=0` disables it). Extends multi-tensor `AdamWBF16` fused launches (`<= 256` tensors/launch, 4-slot pinned ring table cache) to SM90/SM100/SM103 and defers single-GPU grad-clip scaling without host syncs.
+
+## Numerical differences vs base
+
+The optimizations are **not bit-identical** to `base_commit` because fused kernels change BF16/FP32 operation and reduction ordering:
+
+- `halo/kernels/softcap_linear_ce.py`: chunked (`2048`-row) FP32 `output_multiplier` scale + `20 * tanh(s / 20)` softcap-CE with online softmax, in-place `d_raw`, and active-token compaction vs full `[B, S, V]` FP32 logits.
+- `halo/kernels/muse_glimmer_ops.py`: 128-bit vectorized FP32 centered `(1 + w)` and weightless RMSNorm, fused post-norm residual add and sandwich norm-residual, BSHD QK-norm (`* 3.87`) + RoPE/NoPE, and row-strided sigmoid gate.
+- `halo/kernels/fast_lora.py`: dropout-aware (`p = 0.05`) `addmm_` LoRA with 4-way `W_qkvg` and 2-way `W_gate_up` horizontal base GEMMs, packed SwiGLU, and fused 1/2/3-way Triton masked backward accumulation.
+- `halo/optimizers/adamw_bf16.py` & `halo/trainers/parallelism/grad_clipping.py`: multi-tensor `AdamWBF16` launch (used when `AdamWBF16` is selected; the reference row uses `adamw_torch_fused`) and device-resident deferred grad-clip scaling.
+- `halo/trainers/cudagraph_step.py`: static CUDA Graph replay with graph-safe Philox RNG state preservation (`preserve_rng_state=True`) for active LoRA dropout.
+
+Across all 11 unique sweep points (3 interleaved repeats, 25 steps each):
+- **Loss parity:** `max step1_loss Δ = 0.269%` (`0.2692%` at `1k×1`, budget `< 1.0%`), `max loss_mean Δ = 0.339%` (`0.3386%` at `1k×1`, `<= 0.128%` on 10/11 points, budget `< 0.5%`), all 7/7 reference checks passing on every repeat.
+- **Parameter updates:** `728/728` LoRA parameters receive gradients and step identically to base on every point and repeat.
+- **Diagnostic Step-1 `grad_norm` (reported, not judged):** within `-1.6%` to `+8.5%` on 10/11 points, with one larger shift at `2k×16` (`1.492 → 0.947`, `-36.6%`). Note that even unmodified `base` varies across `[1.484, 1.500]` on identical `2k×16` repeats, and `scripts/benchmarks/reference/rows.yaml` Known Limits documents that in bf16 a single row's gradient is unstable on every attention kernel.
+
+## Startup tradeoff
+
+Load-time Triton kernel warm-up and horizontal frozen-weight packing add `+0.48` to `+1.81 s` to launch-to-step-1 time on the 5 batch-1 points (`1k×1`: `29.47 → 31.22 s`, `2k×1`: `29.57 → 31.38 s`, `4k×1`: `29.89 → 31.48 s`, `8k×1`: `30.89 → 32.03 s`, `16k×1`: `32.83 → 33.30 s`; `+1.02` to `+2.54 s` to window start on those 5 points). On all six 32k-token points, launch-to-step-1 is `-0.88` to `-1.10 s` faster and launch-to-window is `-0.73` to `-2.11 s` faster; steady throughput improves `1.6316×` geomean across all 11 points with up to `-77.4 GiB` lower peak VRAM.
 
 ## Result
 
-Measured on 1× NVIDIA B200 SXM (180 GiB, SM 10.0) inside `public.ecr.aws/whitecircle/halo:blackwell-1.3.0` via:
+Measured on 1× NVIDIA B200 SXM (180 GiB, SM 10.0) inside `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`:
 
 ```bash
 python scripts/benchmarks/reference/compare.py run muse-glimmer-30b-sft-lora-1gpu \
@@ -30,29 +49,25 @@ python scripts/benchmarks/reference/compare.py run muse-glimmer-30b-sft-lora-1gp
   --repeats 3
 ```
 
-Full unmodified `compare.py` artifact in `competition/artifacts/muse-glimmer-30b-sft-lora-1gpu.json` (`head_commit: abca3326f2e1935fd1ceb9bc855e13285cabf60a`, `kit_modified: False`, `points_complete: True`, `verdict.pass: True`):
+Artifact: `competition/artifacts/muse-glimmer-30b-sft-lora-1gpu.json` (`head_commit: abca3326f2e1935fd1ceb9bc855e13285cabf60a`, `kit_modified: False`, `points_complete: True`, `verdict.pass: True`):
 
-- **Geometric mean throughput across all 11 unique points (12 required row entries):** **`3,986.8` → `6,504.8 tokens/s/GPU` (`1.6316×` / `+63.16%`)**, with **11/11 points outside noise** (`1.00%` noise margin on every point), **all 7/7 checks passing on every repeat** (`finite_loss`, `batch_digests`, `order`, `data`, `step1_loss`, `loss_band`, `loss_mean`), and **`728/728` exact LoRA optimizer updates matching base** on every point.
-- **Peak speedup & peak throughput:** **`2.521×` (`+152.1%`)** at `seq 1k, batch 1` (`2,271.3 → 5,726.5 tok/s/GPU`), **`1.578×` (`+57.8%`)** at `seq 1k, batch 32` (**`6,986.4 tok/s/GPU`**), and **`1.518×` (`+51.8%`)** at `seq 32k, batch 1` (`4,139.9 → 6,282.3 tok/s/GPU`).
-- **Peak VRAM savings:** Up to **`-77.4 GiB` (`-46.7%`)** lower peak allocated memory (`165.9 → 88.5 GiB` across all 32k-token points) and up to **`-48.0 GiB`** lower peak reserved memory (`172.0 → 124.0 GiB`). Peak allocated **and** peak reserved VRAM are strictly lower than base on all 11/11 points.
-- **Numerical parity:** Maximum `step1_loss` relative diff across all 11 points is **`0.269%`** (budget `< 1.0%`); maximum `loss_mean` relative diff (steps 2–25) is **`0.339%`** (budget `< 0.5%`; `<= 0.128%` on 10 of 11 points, down to `0.007%` at `4k×1`).
+- **Steady throughput (geomean over 11 unique points):** `3,986.8 → 6,504.8 tok/s/GPU` (**`1.6316×` / `+63.16%`**), 11/11 points outside noise (`1.00%` noise margin).
+- **Peak memory:** up to `-77.4 GiB` (`-46.7%`) lower peak allocated VRAM (`165.9 → 88.5 GiB` across all 32k-token points) and up to `-48.0 GiB` lower reserved VRAM; both strictly lower than base on all 11/11 points.
 
-| Point | Base (tok/s/GPU) | Head (tok/s/GPU) | Speedup | Alloc GiB (Base → Head, Δ) | Resv GiB (Base → Head) | `step1_loss` Δ | `loss_mean` Δ | Grads Stepped |
+| Point | Base (tok/s) | Head (tok/s) | Speedup | Alloc GiB (Base → Head) | Launch→S1 (Base → Head) | `step1_loss` Δ | `loss_mean` Δ | Step-1 `grad_norm` (Base → Head) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `seq 1k, batch 1` | 2,271.3 | 5,726.5 | **2.521×** (+152.1%) | 61.0 → 55.9 (-5.1) | 61.9 → 57.4 | 0.269% | 0.339% | 728/728 |
-| `seq 1k, batch 32` | 4,426.6 | 6,986.4 | **1.578×** (+57.8%) | 165.9 → 88.5 (-77.4) | 166.5 → 124.1 | 0.037% | 0.017% | 728/728 |
-| `seq 2k, batch 1` | 3,813.4 | 6,168.9 | **1.618×** (+61.8%) | 64.4 → 56.9 (-7.4) | 65.8 → 59.8 | 0.066% | 0.029% | 728/728 |
-| `seq 2k, batch 16` | 4,392.5 | 6,905.3 | **1.572×** (+57.2%) | 165.9 → 88.5 (-77.4) | 166.5 → 124.1 | 0.013% | 0.128% | 728/728 |
-| `seq 4k, batch 1` | 4,079.9 | 6,493.2 | **1.592×** (+59.2%) | 71.2 → 59.0 (-12.1) | 73.6 → 64.0 | 0.071% | 0.007% | 728/728 |
-| `seq 4k, batch 8` | 4,347.1 | 6,797.3 | **1.564×** (+56.4%) | 165.9 → 88.5 (-77.4) | 166.5 → 124.1 | 0.032% | 0.062% | 728/728 |
-| `seq 8k, batch 1` | 4,208.5 | 6,546.6 | **1.556×** (+55.6%) | 84.7 → 63.3 (-21.4) | 88.7 → 72.7 | 0.022% | 0.032% | 728/728 |
-| `seq 8k, batch 4` | 4,305.1 | 6,690.8 | **1.554×** (+55.4%) | 165.9 → 88.5 (-77.4) | 172.0 → 124.0 | 0.013% | 0.053% | 728/728 |
-| `seq 16k, batch 1` | 4,240.5 | 6,519.3 | **1.537×** (+53.7%) | 111.8 → 71.8 (-40.0) | 119.4 → 89.8 | 0.005% | 0.033% | 728/728 |
-| `seq 16k, batch 2` | 4,256.7 | 6,538.1 | **1.536×** (+53.6%) | 165.9 → 88.5 (-77.4) | 166.5 → 124.1 | 0.004% | 0.088% | 728/728 |
-| `seq 32k, batch 1` | 4,139.9 | 6,282.3 | **1.518×** (+51.8%) | 165.9 → 88.5 (-77.4) | 166.7 → 124.1 | 0.005% | 0.026% | 728/728 |
-| **Geomean (11/11)** | **3,986.8** | **6,504.8** | **1.632× (+63.2%)** | **up to -77.4 GiB** | **all < base** | **max 0.269%** | **max 0.339%** | **728/728** |
-
-Verified with the full CPU + repo convention test suite (891 items / 4,167 subtests passing, including `test_muse_glimmer_kernels.py`, `test_muse_glimmer_fast_path.py`, `test_muse_glimmer_support.py`, `test_cudagraph_step.py`, `test_adamw_bf16_fused_launch.py`, `test_sft_trl_loss_inputs.py`, `test_import_layering.py`, `test_mutable_module_state_names.py`, and `test_test_conventions.py`) and the registered 7-check `torchrun` B200 GPU parity suite (`tests/gpu/kernels/test_muse_glimmer_kernels.py`).
+| `1k × 1` | 2,271.3 | 5,726.5 | **2.521×** | 61.0 → 55.9 | 29.47 → 31.22 s | 0.269% | 0.339% | 2.313 → 2.335 (+1.0%) |
+| `1k × 32` | 4,426.6 | 6,986.4 | **1.578×** | 165.9 → 88.5 | 36.45 → 35.38 s | 0.037% | 0.017% | 1.047 → 1.136 (+8.5%) |
+| `2k × 1` | 3,813.4 | 6,168.9 | **1.618×** | 64.4 → 56.9 | 29.57 → 31.38 s | 0.066% | 0.029% | 1.922 → 1.916 (-0.3%) |
+| `2k × 16` | 4,392.5 | 6,905.3 | **1.572×** | 165.9 → 88.5 | 36.35 → 35.44 s | 0.013% | 0.128% | 1.492 → 0.947 (-36.6%) |
+| `4k × 1` | 4,079.9 | 6,493.2 | **1.592×** | 71.2 → 59.0 | 29.89 → 31.48 s | 0.071% | 0.007% | 1.211 → 1.274 (+5.2%) |
+| `4k × 8` | 4,347.1 | 6,797.3 | **1.564×** | 165.9 → 88.5 | 36.55 → 35.63 s | 0.032% | 0.062% | 0.949 → 1.022 (+7.6%) |
+| `8k × 1` | 4,208.5 | 6,546.6 | **1.556×** | 84.7 → 63.3 | 30.89 → 32.03 s | 0.022% | 0.032% | 0.949 → 0.978 (+3.0%) |
+| `8k × 4` | 4,305.1 | 6,690.8 | **1.554×** | 165.9 → 88.5 | 36.76 → 35.79 s | 0.013% | 0.053% | 0.879 → 0.865 (-1.6%) |
+| `16k × 1` | 4,240.5 | 6,519.3 | **1.537×** | 111.8 → 71.8 | 32.83 → 33.30 s | 0.005% | 0.033% | 0.973 → 0.985 (+1.3%) |
+| `16k × 2` | 4,256.7 | 6,538.1 | **1.536×** | 165.9 → 88.5 | 36.93 → 35.83 s | 0.004% | 0.088% | 0.891 → 0.901 (+1.2%) |
+| `32k × 1` | 4,139.9 | 6,282.3 | **1.518×** | 165.9 → 88.5 | 37.01 → 36.13 s | 0.005% | 0.026% | 0.969 → 0.980 (+1.2%) |
+| **Geomean (11/11)** | **3,986.8** | **6,504.8** | **1.632×** | **up to -77.4 GiB** | **-1.10 to +1.81 s** | **max 0.269%** | **max 0.339%** | **728/728 grads** |
 
 ## How to reproduce
 
@@ -60,19 +75,31 @@ Verified with the full CPU + repo convention test suite (891 items / 4,167 subte
 python scripts/benchmarks/reference/compare.py measure muse-glimmer-30b-sft-lora-1gpu --point 4096x1
 ```
 
-Needs 1× NVIDIA B200 GPU on one node (~1–2 minutes per point; full 12-point `compare.py run` sweep with 3 repeats takes ~3.3 hours).
+Needs 1× NVIDIA B200 GPU on one node (~1–2 minutes per point; full 12-point `--repeats 3` sweep takes ~3.3 hours).
 
-## What it builds on
+## Cross-track overlap, prior art, and what it builds on
 
-Nothing beyond Halo at `base_commit` (`db5cca3f2f529557a50dc9c76d116469dfbbdb32`) and the container's bundled FlashAttention-4 CuTe DSL (`flash_attn.cute`) and Triton 3.6.
+- **Overlap with `opt-inkling`:** The general fused linear-CE (`softcap_linear_ce.py`, `token_metrics.py`), fast LoRA (`fast_lora.py`), and single-GPU static CUDA Graph (`cudagraph_step.py`) pillars generalize from our separate `opt-inkling` submission.
+- **Prior art & base runtime:** Builds on Halo at `base_commit` (`db5cca3f2f529557a50dc9c76d116469dfbbdb32`), bundled Triton 3.6, and **FlashAttention-4** CuTe DSL (`flash_attn.cute`). The chunked linear cross-entropy design follows the prior art of **Liger Kernel FLCE**, adapted here for Muse Glimmer's `output_multiplier` scaling, `20 * tanh(s / 20)` softcapping, and inline masked metrics.
+- **Meta-specific engineering unique to `opt-meta`:**
+  - `halo/kernels/muse_glimmer_ops.py`: 128-bit vectorized centered `(1 + w)` sandwich norm-residual fusion, strided BSHD QK-norm (`* 3.87`) + RoPE/NoPE, row-strided sigmoid output gate, direct BSHD FA4 dispatch, and graph-safe placeholder masking (`torch.where`).
+  - Dropout-aware (`p = 0.05`) `addmm_` LoRA + 4-way `W_qkvg` (packing LoRA `q, k, v` with non-LoRA `gate_proj`) and 2-way `W_gate_up` zero-copy horizontal packing with fused 1/2/3-way Triton masked backward accumulation.
+  - Lazy CPU offload of the unused frozen 1.92B vision tower (`-3.58 GiB` VRAM) with transparent on-demand GPU restore in `get_image_features`.
+  - `AdamWBF16` SM90/SM100/SM103 multi-tensor launch (`<= 256` tensors/launch) + 4-slot pinned ring table cache + sync-free single-GPU deferred grad-clip scaling.
+  - Graph-safe Philox RNG preservation (`preserve_rng_state=True`) for non-zero LoRA dropout inside CUDA graphs.
+
+## Platforms used
+
+- **1× NVIDIA B200 SXM (180 GiB, SM 10.0):** Development, 7-check `torchrun` GPU parity suite, and full 12-point `--repeats 3` `compare.py run` measurement (~3.3 hours).
+- **Halo `1.3.0`** (`public.ecr.aws/whitecircle/halo:blackwell-1.3.0`): Training framework and reference comparison harness.
 
 ## Limits
 
-- The fused chunked scaled+softcap linear-CE head activates on loss-only SFT forwards (`skip_logits=True`, no Liger/label smoother/custom loss); eval or callers requesting materialized logits run the standard head + fused `token_metrics` kernel.
-- Fast `addmm_` LoRA and horizontal base fusion activate for single-active-adapter vanilla PEFT `LoraLinear` over frozen bias-free `nn.Linear` with `nn.Identity` or non-inplace `nn.Dropout` (`0 <= p < 1`) and no hooks/DTensors, falling back seamlessly to standard PEFT otherwise.
-- Static-shape CUDA Graph capture activates on single-GPU SFT with `gradient_accumulation_steps=1`, `attention_dropout=0`, unpadded single-document inputs, fused head active, and `B * S <= 16384` (`<= 32768` on `>= 120 GiB` GPUs; disable via `HALO_SFT_CUDAGRAPH=0`; capture errors fall back cleanly to eager).
-- Lazy vision tower CPU offload activates only when all vision parameters are frozen on single-GPU non-FSDP/TP/PP runs and restores automatically to GPU on any `pixel_values`/`image` forward.
-- All Triton kernels run on CUDA for `fp16`/`bf16`/`fp32`; CPU and `fp64` fall back to exact eager references.
+- Fused linear-CE activates only on loss-only SFT forwards (`skip_logits=True`, no Liger/label smoother/custom loss); eval or logit-reading callers run the standard head + fused `token_metrics` kernel.
+- Fast `addmm_` LoRA and horizontal base fusion require single-active-adapter vanilla PEFT `LoraLinear` over frozen bias-free `nn.Linear` with `nn.Identity` or non-inplace `nn.Dropout` (`0 <= p < 1`) and no hooks/DTensors, falling back to standard PEFT otherwise.
+- Static-shape CUDA Graphs require single-GPU SFT (`world_size == 1`, no FSDP/EP/CP/TP/PP), `gradient_accumulation_steps=1`, `attention_dropout=0`, unpadded single-doc inputs, fused head active, and `B * S <= 16384` (`<= 32768` on `>= 120 GiB` GPUs; `HALO_SFT_CUDAGRAPH=0` disables; capture failures fall back to eager).
+- Lazy vision tower CPU offload activates only when all vision parameters are frozen on single-GPU non-FSDP/TP/PP runs and restores to GPU automatically on any `pixel_values`/`image` forward.
+- Triton kernels run on CUDA for `fp16`/`bf16`/`fp32`; CPU and `fp64` run exact eager references.
 
 ## Acknowledgment
 

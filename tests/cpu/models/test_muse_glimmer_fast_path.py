@@ -13,6 +13,7 @@ from transformers import MuseGlimmerConfig, MuseGlimmerForConditionalGeneration
 from halo.models.families.muse_glimmer import (
     UPSTREAM_COND_GEN_FORWARD,
     _can_offload_vision_modules,
+    _vision_submodules,
     apply_muse_glimmer_patches,
     ensure_vision_modules_on_device,
 )
@@ -134,6 +135,120 @@ def test_vision_offload_guards_and_multimodal_restore_flag():
     assert len(out.pooler_output) == 1 and out.pooler_output[0].shape == (4, 32)
     # ensure_vision_modules_on_device is a clean no-op when already on target device.
     ensure_vision_modules_on_device(model.model, torch.device("cpu"))
+
+
+def test_text_only_step_then_multimodal_forward_reloads_vision_and_matches_upstream(monkeypatch):
+    """Sequential text-only forward+backward step followed by a multimodal (pixel_values != None) forward+backward
+    step must transparently trigger vision-tower reload and preserve exact logits, loss, and gradient parity."""
+    apply_muse_glimmer_patches()
+    ref_model = _tiny_muse_model().train()
+    patched_model = copy.deepcopy(ref_model).train()
+
+    # Freeze vision submodules on both models to match single-GPU text LoRA SFT.
+    for m in (ref_model, patched_model):
+        for sub in _vision_submodules(m.model):
+            for p in sub.parameters():
+                p.requires_grad_(False)
+
+    # Step 1: Text-only forward + backward (skip_logits=True).
+    torch.manual_seed(23)
+    text_ids = torch.randint(1, 90, (2, 10))
+    text_labels = text_ids.clone()
+    text_labels[:, :4] = -100
+
+    out_ref_text = UPSTREAM_COND_GEN_FORWARD(ref_model, input_ids=text_ids, labels=text_labels, use_cache=False)
+    out_ref_text.loss.backward()
+
+    out_patched_text = patched_model(input_ids=text_ids, labels=text_labels, use_cache=False, skip_logits=True)
+    out_patched_text.loss.backward()
+
+    torch.testing.assert_close(out_patched_text.loss, out_ref_text.loss, atol=1e-6, rtol=1e-6)
+    ref_params = dict(ref_model.named_parameters())
+    for name, p in patched_model.named_parameters():
+        if ref_params[name].grad is None:
+            assert p.grad is None, name
+        else:
+            torch.testing.assert_close(p.grad, ref_params[name].grad, atol=1e-5, rtol=1e-4, msg=name)
+
+    assert getattr(patched_model.model, "_halo_vision_used", False) is False
+
+    # Simulate an offloaded vision tower and spy on transparent reload inside get_image_features.
+    ref_model.zero_grad(set_to_none=True)
+    patched_model.zero_grad(set_to_none=True)
+    patched_model.model._halo_vision_offloaded_device = torch.device("cuda", 0)
+
+    reload_calls: list[torch.device] = []
+    orig_ensure = ensure_vision_modules_on_device
+
+    def _spy_ensure(muse_model, device):
+        if muse_model is patched_model.model:
+            reload_calls.append(device)
+        orig_ensure(muse_model, device)
+        if muse_model is patched_model.model:
+            muse_model._halo_vision_offloaded_device = None
+
+    monkeypatch.setattr("halo.models.families.muse_glimmer.ensure_vision_modules_on_device", _spy_ensure)
+
+    # Step 2: Multimodal forward + backward with pixel_values != None (4 merged image tokens for grid [1, 4, 4]).
+    torch.manual_seed(29)
+    mm_ids = torch.randint(1, 90, (1, 10))
+    mm_ids[0, 2:6] = 98  # image_token_id
+    mm_labels = mm_ids.clone()
+    mm_labels[:, :6] = -100
+    pixel_values = torch.randn(16, 2 * 3 * 14 * 14)
+    grid = torch.tensor([[1, 4, 4]], dtype=torch.long)
+
+    out_ref_mm = UPSTREAM_COND_GEN_FORWARD(
+        ref_model,
+        input_ids=mm_ids,
+        pixel_values=pixel_values,
+        image_grid_thw=grid,
+        labels=mm_labels,
+        use_cache=False,
+    )
+    out_patched_mm_full = patched_model(
+        input_ids=mm_ids,
+        pixel_values=pixel_values,
+        image_grid_thw=grid,
+        labels=mm_labels,
+        use_cache=False,
+        skip_logits=False,
+    )
+    assert reload_calls == [pixel_values.device]
+    assert getattr(patched_model.model, "_halo_vision_used", False) is True
+    assert patched_model.model._halo_vision_offloaded_device is None
+    assert _can_offload_vision_modules(patched_model.model) is None
+    torch.testing.assert_close(out_patched_mm_full.logits, out_ref_mm.logits, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(out_patched_mm_full.loss, out_ref_mm.loss, atol=1e-6, rtol=1e-6)
+
+    # Also verify skip_logits=True fused head backward parity on the multimodal batch.
+    out_ref_mm.loss.backward()
+    out_patched_mm_fused = patched_model(
+        input_ids=mm_ids,
+        pixel_values=pixel_values,
+        image_grid_thw=grid,
+        labels=mm_labels,
+        use_cache=False,
+        skip_logits=True,
+    )
+    assert out_patched_mm_fused.logits is None
+    torch.testing.assert_close(out_patched_mm_fused.loss, out_ref_mm.loss, atol=1e-6, rtol=1e-6)
+    out_patched_mm_fused.loss.backward()
+    for name, p in patched_model.named_parameters():
+        if ref_params[name].grad is None:
+            assert p.grad is None, name
+        else:
+            torch.testing.assert_close(p.grad, ref_params[name].grad, atol=1e-5, rtol=1e-4, msg=name)
+
+    # Directly verify ensure_vision_modules_on_device moves every vision submodule when device differs.
+    moved_subs: list[tuple[int, torch.device]] = []
+    target_dev = torch.device("meta")
+    patched_model.model._halo_vision_offloaded_device = target_dev
+    for idx, sub in enumerate(_vision_submodules(patched_model.model)):
+        monkeypatch.setattr(sub, "to", lambda dev, _i=idx: moved_subs.append((_i, dev)) or sub)
+    orig_ensure(patched_model.model, target_dev)
+    assert moved_subs == [(i, target_dev) for i in range(len(_vision_submodules(patched_model.model)))]
+    assert patched_model.model._halo_vision_offloaded_device is None
 
 
 def test_patched_nonreentrant_gradient_checkpointing_matches_uncheckpointed():
