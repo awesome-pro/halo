@@ -1,0 +1,75 @@
+
+=============
+== PyTorch ==
+=============
+
+NVIDIA Release 26.03 (build 286725635)
+PyTorch Version 2.11.0a0+a6c236b
+Container image Copyright (c) 2025, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+Copyright (c) 2014-2024 Facebook Inc.
+Copyright (c) 2011-2014 Idiap Research Institute (Ronan Collobert)
+Copyright (c) 2012-2014 Deepmind Technologies    (Koray Kavukcuoglu)
+Copyright (c) 2011-2012 NEC Laboratories America (Koray Kavukcuoglu)
+Copyright (c) 2011-2013 NYU                      (Clement Farabet)
+Copyright (c) 2006-2010 NEC Laboratories America (Ronan Collobert, Leon Bottou, Iain Melvin, Jason Weston)
+Copyright (c) 2006      Idiap Research Institute (Samy Bengio)
+Copyright (c) 2001-2004 Idiap Research Institute (Ronan Collobert, Samy Bengio, Johnny Mariethoz)
+Copyright (c) 2015      Google Inc.
+Copyright (c) 2015      Yangqing Jia
+Copyright (c) 2013-2016 The Caffe contributors
+All rights reserved.
+
+Various files include modifications (c) NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+
+GOVERNING TERMS: The software and materials are governed by the NVIDIA Software License Agreement
+(found at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/)
+and the Product-Specific Terms for NVIDIA AI Products
+(found at https://www.nvidia.com/en-us/agreements/enterprise-software/product-specific-terms-for-ai-products/).
+
+NOTE: Mellanox network driver detected, but NVIDIA peer memory driver not
+      detected.  Multi-node communication performance may be reduced.
+
+NCCL version 2.31.2+cuda13.3
+
+[2026-12-03 09:03:07] computeinstance-u00y50v5gn5wsxg81f:644:644 [0] ncclResult_t nccl_ofi_gin_init(void**, uint64_t, ncclDebugLogger_t):45 NCCL WARN NET/OFI gin: OFI NET plugin has not been initialized. GIN requires the OFI NET plugin to be active.
+
+[2026-12-03 09:03:07] computeinstance-u00y50v5gn5wsxg81f:644:644 [0] ncclResult_t nccl_ofi_gin_init(void**, uint64_t, ncclDebugLogger_t):45 NCCL WARN NET/OFI gin: OFI NET plugin has not been initialized. GIN requires the OFI NET plugin to be active.
+
+[2026-12-03 09:03:07] computeinstance-u00y50v5gn5wsxg81f:644:644 [0] ncclResult_t nccl_ofi_gin_init(void**, uint64_t, ncclDebugLogger_t):45 NCCL WARN NET/OFI gin: OFI NET plugin has not been initialized. GIN requires the OFI NET plugin to be active.
+12/03/2026 09:03:07 - INFO - halo.runtime.process_group - World process group already has a >= timeout (0:30:00); not shortening to 0:30:00.
+12/03/2026 09:03:07 - INFO - halo.runtime.filesystem - Shared-filesystem scope: {'DIST_SHARED_FILESYSTEM': 'shared', 'DIST_INPUT_SHARED_FILESYSTEM': 'shared', 'DIST_OUTPUT_SHARED_FILESYSTEM': 'shared'} (set DIST_SHARED_FILESYSTEM=0 for per-node local storage).
+12/03/2026 09:03:07 - INFO - halo.runtime.process_group - Initialized distributed: backend=nccl timeout=0:30:00 world_size=1
+[Rank 0]   PASS: persistent_streams_bound_reserved_memory
+[Rank 0]   PASS: client_reuses_one_stream_pair_across_syncs
+[Rank 0]   PASS: reconnected_clients_reuse_one_pool
+[Rank 0] 
+--- checks ---
+[Rank 0]   persistent_streams_bound_reserved_memory: PASS
+[Rank 0]   client_reuses_one_stream_pair_across_syncs: PASS
+[Rank 0]   reconnected_clients_reuse_one_pool: PASS
+[Rank 0] 
+RESULT: PASS
+__HALO_TEST_RESULT__ {"status": "pass", "checks": {"persistent_streams_bound_reserved_memory": true, "client_reuses_one_stream_pair_across_syncs": true, "reconnected_clients_reuse_one_pool": true}, "metrics": {}}
+NCCL version 2.31.2+cuda13.3
+
+[2026-12-03 09:03:22] computeinstance-u00y50v5gn5wsxg81f:883:883 [0] ncclResult_t nccl_ofi_gin_init(void**, uint64_t, ncclDebugLogger_t):45 NCCL WARN NET/OFI gin: OFI NET plugin has not been initialized. GIN requires the OFI NET plugin to be active.
+
+[2026-12-03 09:03:22] computeinstance-u00y50v5gn5wsxg81f:883:883 [0] ncclResult_t nccl_ofi_gin_init(void**, uint64_t, ncclDebugLogger_t):45 NCCL WARN NET/OFI gin: OFI NET plugin has not been initialized. GIN requires the OFI NET plugin to be active.
+
+[2026-12-03 09:03:22] computeinstance-u00y50v5gn5wsxg81f:883:883 [0] ncclResult_t nccl_ofi_gin_init(void**, uint64_t, ncclDebugLogger_t):45 NCCL WARN NET/OFI gin: OFI NET plugin has not been initialized. GIN requires the OFI NET plugin to be active.
+12/03/2026 09:03:22 - INFO - halo.runtime.process_group - World process group already has a >= timeout (0:30:00); not shortening to 0:30:00.
+12/03/2026 09:03:22 - INFO - halo.runtime.filesystem - Shared-filesystem scope: {'DIST_SHARED_FILESYSTEM': 'shared', 'DIST_INPUT_SHARED_FILESYSTEM': 'shared', 'DIST_OUTPUT_SHARED_FILESYSTEM': 'shared'} (set DIST_SHARED_FILESYSTEM=0 for per-node local storage).
+12/03/2026 09:03:22 - INFO - halo.runtime.process_group - Initialized distributed: backend=nccl timeout=0:30:00 world_size=1
+[Rank 0]   PASS: vllm_broadcast_holds_its_buffers
+[Rank 0]   PASS: sglang_client_holds_its_sources
+[Rank 0]   PASS: sglang_group_holds_its_sources
+[Rank 0]   PASS: arena_waits_for_readers
+[Rank 0] 
+--- checks ---
+[Rank 0]   vllm_broadcast_holds_its_buffers: PASS
+[Rank 0]   sglang_client_holds_its_sources: PASS
+[Rank 0]   sglang_group_holds_its_sources: PASS
+[Rank 0]   arena_waits_for_readers: PASS
+[Rank 0] 
+RESULT: PASS
+__HALO_TEST_RESULT__ {"status": "pass", "checks": {"vllm_broadcast_holds_its_buffers": true, "sglang_client_holds_its_sources": true, "sglang_group_holds_its_sources": true, "arena_waits_for_readers": true}, "metrics": {}}
