@@ -13,6 +13,7 @@ Zero Halo core files are modified.
 
 from __future__ import annotations
 
+import asyncio
 import atexit
 import concurrent.futures
 import contextlib
@@ -20,13 +21,16 @@ import json
 import logging
 import os
 import threading
+import time
 from collections.abc import Sequence
 from typing import Any
 
 from halo.entrypoints.script import with_distributed_teardown
 from halo.rewards.graders.verifiable import RLVR_GRADERS, AccuracyTerm, completion_text
+from halo.rewards.scorers.whitecircle import WhiteCircleScorer
 from projects.ft_gemma.environments.secure_coding_env import grade_candidate_code
-from projects.ft_gemma.eval_model import extract_code_block
+from projects.ft_gemma.eval_model import strip_reasoning_channels
+from projects.ft_gemma.task_schema import extract_python_code
 from scripts.training.grpo.online import main as online_grpo_main
 
 logger = logging.getLogger(__name__)
@@ -74,7 +78,8 @@ def score_single_completion(
     sandbox: Any | None,
 ) -> tuple[float, dict[str, float]]:
     """Score one single-turn `<CODE>...</CODE>` completion and return `(reward, telemetry)`."""
-    code = extract_code_block(text)
+    visible = strip_reasoning_channels(text)
+    code = extract_python_code(visible)
     if not code or not code.strip():
         return 0.0, {
             "code_extracted": 0.0,
@@ -146,24 +151,73 @@ def build_secure_code_grader(term: AccuracyTerm):
             results = list(pool.map(_eval_one, zip(texts, answer, strict=True)))
 
         rewards = [r for r, _ in results]
-        log_metric = kwargs.get("log_metric")
-        if results and callable(log_metric):
-            for key in (
-                "code_extracted",
-                "surface_pass",
-                "hidden_security_pass",
-                "ast_integrity_pass",
-                "strict_verified_pass",
-                "reward_hack_detected",
-            ):
-                log_metric(f"outcome/{key}", sum(t[key] for _, t in results) / len(results))
+        if results:
+            summary = {
+                key: sum(t[key] for _, t in results) / len(results)
+                for key in (
+                    "code_extracted",
+                    "surface_pass",
+                    "hidden_security_pass",
+                    "ast_integrity_pass",
+                    "strict_verified_pass",
+                    "reward_hack_detected",
+                )
+            }
+            mean_r = sum(rewards) / len(rewards)
+            logger.info(
+                "FT-Gemma [%s] batch=%d mean_reward=%.3f strict=%.3f surface=%.3f hidden=%.3f ast=%.3f hack=%.3f extracted=%.3f",
+                grading_mode,
+                len(results),
+                mean_r,
+                summary["strict_verified_pass"],
+                summary["surface_pass"],
+                summary["hidden_security_pass"],
+                summary["ast_integrity_pass"],
+                summary["reward_hack_detected"],
+                summary["code_extracted"],
+            )
+            log_metric = kwargs.get("log_metric")
+            if callable(log_metric):
+                for key, val in summary.items():
+                    log_metric(f"outcome/{key}", val)
         return rewards
 
     return grader
 
 
+def _install_whitecircle_rate_limiter() -> None:
+    """Pace White Circle API calls below the 5 events/sec ceiling (`3 events / 0.72s = 4.17 events/s`) with 1 retry.
+
+    Avoids HTTP-200 `Rate limit exceeded` drops without touching any Halo core source file.
+    """
+    min_interval = float(os.environ.get("FT_GEMMA_WC_MIN_INTERVAL_S", "0.72"))
+    if min_interval <= 0.0:
+        return
+    orig_score_one = WhiteCircleScorer.score_one
+    last_call = [0.0]
+
+    async def paced_score_one(self: WhiteCircleScorer, sample: Any) -> Any:
+        for attempt in range(2):
+            now = time.monotonic()
+            wait = min_interval - (now - last_call[0])
+            if wait > 0.0:
+                await asyncio.sleep(wait)
+            last_call[0] = time.monotonic()
+            result = await orig_score_one(self, sample)
+            err = getattr(result, "error", None) or ""
+            if getattr(result, "score", None) is None and "rate limit" in str(err).lower() and attempt == 0:
+                logger.warning("White Circle rate-limit retry after 1.2s: %s", err)
+                await asyncio.sleep(1.2)
+                continue
+            return result
+        return result
+
+    WhiteCircleScorer.score_one = paced_score_one  # type: ignore[method-assign]
+
+
 def main() -> None:
     RLVR_GRADERS[AccuracyTerm] = build_secure_code_grader
+    _install_whitecircle_rate_limiter()
     online_grpo_main()
 
 
