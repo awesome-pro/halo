@@ -1,13 +1,18 @@
 """Dataset loading from S3, the Hub or local disk into the train/test ``DatasetDict`` a trainer reads."""
 
+import ctypes
 import hashlib
+import mmap
 import os
 import pickle
 from collections.abc import Mapping
 
+import numpy as np
+import pyarrow as pa
 import pyarrow.parquet as pq
 from datasets import Dataset, DatasetDict, concatenate_datasets, load_dataset, load_from_disk
 
+from halo.data.pipeline._native_data import effective_native_threads, get_native_lib, native_hash_buffer
 from halo.data.pipeline.coordinated_map import datasets_cache_dir, run_load_rank_first
 from halo.data.pipeline.map_cache_key import stamp_cache_key
 from halo.data.preprocessed.metadata import is_preprocessed_dataset, load_preprocessed_metadata
@@ -63,6 +68,9 @@ _UNDECLARED = object()
 _MAX_DIRECT_PARQUET_BYTES = 1 << 30
 
 
+_PARQUET_CODEC_IDS = {"UNCOMPRESSED": 0, "SNAPPY": 1}
+
+
 def _can_read_parquet_directly(path: str) -> bool:
     """Whether ``path`` is a single local parquet file small enough to load directly into an Arrow table."""
     if not os.path.isfile(path):
@@ -72,6 +80,122 @@ def _can_read_parquet_directly(path: str) -> bool:
         return False
     available_ram = available_host_ram_bytes()
     return available_ram is None or size * 8 <= available_ram
+
+
+def _read_parquet_fast(path: str) -> tuple[pa.Table, str | None]:
+    """Read a local parquet file into an Arrow table + deterministic content fingerprint.
+
+    Uses the C99 multi-threaded Snappy/PLAIN/RLE_DICTIONARY column decoder when every column is a flat
+    uncompressed/SNAPPY ``BYTE_ARRAY`` string or binary column without nulls; falls back transparently to
+    ``pq.read_table`` for all other schemas or encodings.
+    """
+    lib = get_native_lib()
+    n_threads = effective_native_threads()
+    file_size = os.path.getsize(path)
+    if lib is None or file_size == 0:
+        table = pq.read_table(path)
+        return table, None
+
+    try:
+        pf = pq.ParquetFile(path)
+        schema = pf.schema_arrow
+        md = pf.metadata
+        num_rgs = md.num_row_groups
+        num_rows = md.num_rows
+        if num_rgs == 0 or num_rows == 0 or len(schema) == 0:
+            return pq.read_table(path), None
+
+        # Verify every column is a flat BYTE_ARRAY string/large_string/binary column with supported codecs & zero nulls.
+        col_specs: list[tuple[pa.Field, int, bool, list[int], list[int], list[int]]] = []
+        parquet_schema = md.schema
+        if len(parquet_schema) != len(schema):
+            return pq.read_table(path), None
+
+        for col_idx, field in enumerate(schema):
+            ftype = field.type
+            if not (pa.types.is_string(ftype) or pa.types.is_large_string(ftype) or pa.types.is_binary(ftype)):
+                return pq.read_table(path), None
+            pcol = parquet_schema.column(col_idx)
+            if pcol.physical_type != "BYTE_ARRAY" or pcol.max_repetition_level != 0 or pcol.max_definition_level > 1:
+                return pq.read_table(path), None
+            starts: list[int] = []
+            sizes: list[int] = []
+            codecs: list[int] = []
+            for rg_idx in range(num_rgs):
+                cc = md.row_group(rg_idx).column(col_idx)
+                codec_id = _PARQUET_CODEC_IDS.get(cc.compression)
+                if codec_id is None:
+                    return pq.read_table(path), None
+                if cc.statistics is not None and cc.statistics.has_null_count and cc.statistics.null_count > 0:
+                    return pq.read_table(path), None
+                start = cc.dictionary_page_offset if cc.has_dictionary_page else cc.data_page_offset
+                starts.append(start)
+                sizes.append(cc.total_compressed_size)
+                codecs.append(codec_id)
+            check_utf8 = pa.types.is_string(ftype) or pa.types.is_large_string(ftype)
+            col_specs.append((field, pcol.max_definition_level, check_utf8, starts, sizes, codecs))
+
+        arrays: list[pa.Array] = []
+        with open(path, "rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+            mm_arr = np.frombuffer(mm, dtype=np.uint8)
+            base_ptr = mm_arr.ctypes.data
+            fp = native_hash_buffer(base_ptr, file_size, n_threads)
+            for field, max_def, check_utf8, starts, sizes, codecs in col_specs:
+                c_starts = (ctypes.c_int64 * len(starts))(*starts)
+                c_sizes = (ctypes.c_int64 * len(sizes))(*sizes)
+                c_codecs = (ctypes.c_int32 * len(codecs))(*codecs)
+                total_bytes = ctypes.c_int64(0)
+                handle = lib.halo_parquet_col_prepare(
+                    base_ptr,
+                    file_size,
+                    c_starts,
+                    c_sizes,
+                    c_codecs,
+                    len(starts),
+                    num_rows,
+                    max_def,
+                    1 if check_utf8 else 0,
+                    n_threads,
+                    ctypes.byref(total_bytes),
+                )
+                if not handle:
+                    return pq.read_table(path), fp
+                nbytes = total_bytes.value
+                ftype = field.type
+                is_large = pa.types.is_large_string(ftype) or pa.types.is_large_binary(ftype)
+                if not is_large and nbytes > 0x7FFF_FFFF:
+                    lib.halo_parquet_col_materialize(handle, None, None, 0, 1)
+                    return pq.read_table(path), fp
+                off_width = 8 if is_large else 4
+                offs_buf = pa.allocate_buffer((num_rows + 1) * off_width)
+                data_buf = pa.allocate_buffer(max(1, nbytes))
+                lib.halo_parquet_col_materialize(
+                    handle,
+                    offs_buf.address,
+                    data_buf.address,
+                    1 if is_large else 0,
+                    n_threads,
+                )
+                arrays.append(pa.Array.from_buffers(ftype, num_rows, [None, offs_buf, data_buf]))
+            del mm_arr
+        return pa.Table.from_arrays(arrays, schema=schema), fp
+    except Exception:
+        return pq.read_table(path), None
+
+
+def _local_parquet_dataset(path: str) -> Dataset:
+    table, fp = _read_parquet_fast(path)
+    if fp is None:
+        lib = get_native_lib()
+        file_size = os.path.getsize(path)
+        if lib is not None and file_size > 0:
+            with open(path, "rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                mm_arr = np.frombuffer(mm, dtype=np.uint8)
+                fp = native_hash_buffer(mm_arr.ctypes.data, file_size)
+                del mm_arr
+    if fp is not None:
+        return Dataset(table, fingerprint=fp[:16])
+    return Dataset(table)
 
 
 def load_dataset_from_source(path: str) -> Dataset | DatasetDict:
@@ -108,7 +232,7 @@ def load_dataset_from_source(path: str) -> Dataset | DatasetDict:
         try:
             if builder is not None:
                 if builder == "parquet" and _can_read_parquet_directly(key):
-                    return DatasetDict({"train": Dataset(pq.read_table(key))})
+                    return DatasetDict({"train": _local_parquet_dataset(key)})
                 return load_dataset(builder, data_files=key, keep_in_memory=False)
             return load_from_disk(key, keep_in_memory=False)
         except (FileNotFoundError, OSError, ValueError) as e:

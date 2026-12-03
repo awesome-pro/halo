@@ -3,6 +3,7 @@ deterministic cache file and the others load it back. Set ``HF_DATASETS_CACHE`` 
 
 import contextlib
 import functools
+import hashlib
 import inspect
 import logging
 import os
@@ -28,10 +29,10 @@ from halo.data.pipeline.map_cache_key import (
     transform_cache_name,
 )
 from halo.data.pipeline.rejected_rows import dataset_total_size, is_valid_example, report_rejected_rows
-from halo.data.pipeline.sequence_packing import pack_bfd_table
+from halo.data.pipeline.sequence_packing import pack_bfd_batches_native, pack_bfd_table
 from halo.data.sources.dataset_cache import publish_cached_download
 from halo.env import env_int
-from halo.hardware import available_cpu_count
+from halo.hardware import available_cpu_count, available_host_ram_bytes
 from halo.runtime.collectives import broadcast_from_rank0
 from halo.runtime.consensus import store_join_recorded_failure
 from halo.runtime.filesystem import fs_aware_makedirs, is_fs_load_rank
@@ -459,24 +460,57 @@ def coordinated_pack(
     # Wrapped rows once packed without ``seq_lengths``: a distinct name never serves those.
     cache_strategy = "wrapped_documents" if strategy == "wrapped" else strategy
     cache_file_name = packed_cache_file_name(documents, cache_strategy, seq_length, split)
+    requested_num_proc = num_proc
     # Workers split the map's input contiguously at any boundary, so its rows are the batches, never the documents.
     batch_starts = Dataset.from_dict({"batch_start": list(range(0, len(dataset), _PACK_BATCH_ROWS))})
     num_batches = len(batch_starts)
     if num_batches <= _IN_PROCESS_PACK_MAX_BATCHES:
-        num_proc = 1
+        map_num_proc = 1
         pack_batch_size = max(1, min(_PACK_BATCHES_PER_CALL, num_batches))
     else:
-        num_proc = max(1, min(num_proc, num_batches))  # no idle worker, and no datasets warning about one
-        pack_batch_size = max(1, min(_PACK_BATCHES_PER_CALL, num_batches // num_proc))
+        map_num_proc = max(1, min(num_proc, num_batches))  # no idle worker, and no datasets warning about one
+        pack_batch_size = max(1, min(_PACK_BATCHES_PER_CALL, num_batches // map_num_proc))
     pack = functools.partial(
         _pack_batches, rows=documents.with_format("arrow"), seq_length=seq_length, strategy=strategy
     )
-    if _maps_in_workers(num_proc):
+    if _maps_in_workers(map_num_proc):
         pack = _PickledOnceCallable(pack, None, cache_file_name)
 
     def pack_rows(**operation_kwargs) -> Dataset:
         if not len(dataset):  # inside the work, so a rank's empty shard raises on every rank
             raise ValueError(f"Cannot pack the {split} split: it has no rows.")
+        out_cache = operation_kwargs.get("cache_file_name")
+        use_cache = bool(operation_kwargs.get("load_from_cache_file", True)) and datasets.is_caching_enabled()
+        if strategy in ("bfd", "bfd_split") and documents._indices is None:
+            if use_cache and out_cache and os.path.isfile(out_cache):
+                return Dataset.from_file(out_cache)
+            overflow = "split" if strategy == "bfd_split" else "truncate"
+            native_table = pack_bfd_batches_native(
+                documents.data.table,
+                seq_length=seq_length,
+                on_seq_length_overflow=overflow,
+                batch_rows=_PACK_BATCH_ROWS,
+                num_proc=requested_num_proc,
+            )
+            if native_table is not None:
+                available_ram = available_host_ram_bytes()
+                keep_in_mem = (
+                    not datasets.is_caching_enabled()
+                    and native_table.nbytes <= (2 << 30)
+                    and (available_ram is None or native_table.nbytes * 8 <= available_ram)
+                )
+                if keep_in_mem or not out_cache:
+                    fp = hashlib.md5(os.path.basename(out_cache or cache_file_name).encode()).hexdigest()[:16]
+                    return Dataset(native_table, fingerprint=fp)
+                tmp_path = f"{out_cache}.tmp-{os.getpid()}"
+                ipc_opts = pa.ipc.IpcWriteOptions(use_threads=False)
+                with pa.OSFile(tmp_path, "wb") as sink, pa.ipc.new_stream(
+                    sink, native_table.schema, options=ipc_opts
+                ) as writer:
+                    for batch in native_table.to_batches():
+                        writer.write_batch(batch)
+                os.replace(tmp_path, out_cache)
+                return Dataset.from_file(out_cache)
         return batch_starts.with_format("arrow").map(
             pack,
             batched=True,
@@ -487,7 +521,7 @@ def coordinated_pack(
         )
 
     packed = coordinated_dataset_operation(
-        pack_rows, dataset=dataset, operation_name=operation_name, num_proc=num_proc, cache_file_name=cache_file_name
+        pack_rows, dataset=dataset, operation_name=operation_name, num_proc=map_num_proc, cache_file_name=cache_file_name
     )
     # TRL's own restore: the input's format, its format columns joined by the ones the packer added.
     source_format = documents.format

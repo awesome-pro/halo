@@ -372,5 +372,77 @@ def test_lower_unicode_regex_returns_none_for_unsupported_unicode_class():
     assert lower_unicode_regex_to_ascii(_QWEN3_REGEX) is not None
 
 
+@pytest.mark.parametrize(
+    ("pattern", "ignore_merges", "nfc"),
+    [
+        (_MISTRAL_REGEX, True, False),
+        (_O200K_REGEX, True, False),
+        (_QWEN3_REGEX, False, True),
+    ],
+    ids=["mistral-nemotron", "gpt-oss-inkling2", "qwen3-nfc"],
+)
+def test_native_bpe_matches_python_fallback_bit_for_bit(pattern, ignore_merges, nfc, monkeypatch, tmp_path):
+    """When native C99 acceleration is available, it produces bit-identical IDs to the Python fallback."""
+    from halo.data.pipeline._native_data import get_native_lib
+
+    if get_native_lib() is None:
+        pytest.skip("C99 native acceleration unavailable")
+
+    tokenizer = _build_byte_level_bpe_tokenizer(pattern, ignore_merges=ignore_merges, nfc=nfc)
+    texts = [
+        *_TRICKY_TEXTS,
+        "don’t “hello” — world – café Éclair Übung niño €100 £50 ©2026 ® · 90° • x² ↑ ±1",
+        "a\u00a0b   !  \t!  foo.\n/bar  foo.\n/\n  日本語テスト  " + "a" * 100,
+    ]
+    dataset = Dataset.from_dict({"text": texts})
+
+    for pack_sequences in (True, False):
+        cfg = PreprocessingConfig(
+            model_name_or_path="fake/model",
+            mode="text",
+            max_length=32,
+            append_eos=True,
+            pack_sequences=pack_sequences,
+            num_proc=2,
+        )
+        monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / f"native_{pack_sequences}"))
+        got_native = tokenize_dataset(dataset, tokenizer, cfg)
+        expected = _reference_tokenize(
+            texts,
+            tokenizer,
+            max_length=32,
+            append_eos=True,
+            truncate=not pack_sequences,
+            include_attention_mask=not pack_sequences,
+        )
+        assert got_native[:] == expected
+
+
+def test_native_parquet_reader_matches_pyarrow_and_falls_back_on_nulls(tmp_path):
+    """Parallel C99 Snappy Parquet decoding matches ``pq.read_table`` bit for bit and falls back on nulls/ints."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from halo.data.sources.loading import _read_parquet_fast
+
+    texts = [f"Doc {i}: don’t “quote” — café {i * 7} " + ("abc " * (i % 17)) for i in range(2500)]
+    ids = [f"id-{i:05d}" for i in range(2500)]
+    tbl = pa.table({"id": pa.array(ids, type=pa.string()), "text": pa.array(texts, type=pa.string())})
+    pq_path = str(tmp_path / "sample.parquet")
+    pq.write_table(tbl, pq_path, compression="SNAPPY", use_dictionary=True)
+
+    got, fp = _read_parquet_fast(pq_path)
+    assert got.equals(pq.read_table(pq_path))
+    if fp is not None:
+        assert len(fp) == 32
+
+    # Nullable column with actual nulls must fall back cleanly and match PyArrow.
+    null_tbl = pa.table({"text": pa.array(["hello", None, "world"], type=pa.string())})
+    null_path = str(tmp_path / "nulls.parquet")
+    pq.write_table(null_tbl, null_path, compression="SNAPPY")
+    got_null, _ = _read_parquet_fast(null_path)
+    assert got_null.equals(pq.read_table(null_path))
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

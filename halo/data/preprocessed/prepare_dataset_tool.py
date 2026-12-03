@@ -3,22 +3,27 @@ arguments, input, staging and the publish to a local path, S3 or the Hub."""
 
 import contextlib
 import hashlib
+import json
 import logging
 import os
 import shutil
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from typing import Any
 
 from accelerate import PartialState
 from datasets import Dataset, DatasetDict
 from filelock import FileLock, Timeout
 from huggingface_hub import HfApi, upload_folder
 from huggingface_hub.errors import EntryNotFoundError, RepositoryNotFoundError
+from tokenizers import Tokenizer as RustTokenizer
 from transformers import AutoConfig, AutoProcessor, AutoTokenizer, PreTrainedTokenizer
 
 from halo.checkpoint.atomic import DISPLACED_SUFFIX, clear_staging_path
 from halo.data.collators.collator_rules import reject_unpackable_family
 from halo.data.conversation import TEMPLATE_COLUMN_KNOBS
+from halo.data.pipeline._native_data import start_native_compile_async
 from halo.data.pipeline.coordinated_map import dataset_num_proc_override, ensure_cache_dir, scratch_dataset_maps
 from halo.data.preprocessed.metadata import PreprocessingConfig
 from halo.data.preprocessed.preparation import preprocess_dataset
@@ -81,10 +86,114 @@ def apply_tokenizer_overrides(tokenizer, config: PreprocessingConfig) -> None:
         tokenizer.pad_token = tokenizer.eos_token
 
 
+def _stamp_local_tokenizer_json(tokenizer: Any, model_dir: str, digest_holder: list[str]) -> None:
+    """Attach a verified local ``tokenizer.json`` stamp so downstream cache-key hashing and BPE loading avoid a
+    redundant 17 MB Rust->JSON serialization round-trip."""
+    backend = getattr(tokenizer, "backend_tokenizer", None)
+    if not isinstance(backend, RustTokenizer) or not digest_holder:
+        return
+    tj_path = os.path.join(model_dir, "tokenizer.json")
+    try:
+        st = os.stat(tj_path)
+        base_vocab_size = backend.get_vocab_size(with_added_tokens=False)
+        n_added = len(backend.get_added_tokens_decoder())
+        norm_state = backend.normalizer.__getstate__() if backend.normalizer is not None else None
+        pre_state = backend.pre_tokenizer.__getstate__() if backend.pre_tokenizer is not None else None
+        post_state = backend.post_processor.__getstate__() if backend.post_processor is not None else None
+        tokenizer._halo_tokenizer_json_stamp = (
+            base_vocab_size,
+            n_added,
+            norm_state,
+            pre_state,
+            post_state,
+            digest_holder[0],
+        )
+        tokenizer._halo_tokenizer_json_path = (tj_path, st.st_size, st.st_mtime_ns, base_vocab_size, n_added)
+    except Exception:
+        pass
+
+
+def _try_load_local_tokenizers_backend(model_dir: str) -> PreTrainedTokenizer | None:
+    """Fast-path local ``TokenizersBackend`` loader that skips ``PreTrainedTokenizerBase``'s full Python
+    ``json.load(tokenizer.json)`` parse and avoids redundant re-registration of already-loaded added tokens."""
+    tj_path = os.path.join(model_dir, "tokenizer.json")
+    tc_path = os.path.join(model_dir, "tokenizer_config.json")
+    if not (os.path.isfile(tj_path) and os.path.isfile(tc_path)):
+        return None
+    if os.path.isfile(os.path.join(model_dir, "added_tokens.json")) or os.path.isfile(
+        os.path.join(model_dir, "special_tokens_map.json")
+    ):
+        return None
+    try:
+        from transformers import TokenizersBackend
+    except ImportError:
+        return None
+    try:
+        with open(tc_path, encoding="utf-8") as fh:
+            cfg = json.load(fh)
+    except Exception:
+        return None
+    if cfg.get("tokenizer_class") != "TokenizersBackend" or "auto_map" in cfg:
+        return None
+    if cfg.get("added_tokens_decoder"):
+        return None
+    chat_tpl_path = os.path.join(model_dir, "chat_template.jinja")
+    chat_tpl = None
+    if os.path.isfile(chat_tpl_path):
+        with open(chat_tpl_path, encoding="utf-8") as fh:
+            chat_tpl = fh.read()
+
+    init_kwargs = {k: v for k, v in cfg.items() if k != "tokenizer_class"}
+    if chat_tpl is not None:
+        init_kwargs["chat_template"] = chat_tpl
+    # Pass ``tokenizer_file`` (not ``tokenizer_object``, which TokenizersBackend deepcopies via JSON round-trip)
+    # and keep ``added_tokens_decoder`` empty so already-loaded added tokens are not re-registered one by one.
+    init_kwargs["added_tokens_decoder"] = {}
+    init_kwargs["name_or_path"] = model_dir
+    init_kwargs["local_files_only"] = True
+    tok = TokenizersBackend(tokenizer_file=tj_path, **init_kwargs)
+    return tok
+
+
 def load_tokenizer(config: PreprocessingConfig) -> PreTrainedTokenizer:
     logger.info(f"Loading tokenizer from {config.model_name_or_path}")
-    tokenizer = AutoTokenizer.from_pretrained(config.model_name_or_path, trust_remote_code=config.trust_remote_code)
-    apply_tokenizer_overrides(tokenizer, config)
+    # Overlap C99 kernel compilation and tokenizer.json content hashing with Rust tokenizer deserialization.
+    compile_thread = start_native_compile_async()
+    digest_holder: list[str] = []
+    hash_thread = None
+    model_path = config.model_name_or_path
+    tj_path = os.path.join(model_path, "tokenizer.json") if os.path.isdir(model_path) else None
+    if tj_path is not None and os.path.isfile(tj_path):
+        import threading
+
+        def _hash_tj() -> None:
+            try:
+                with open(tj_path, "rb") as fh:
+                    digest_holder.append(hashlib.md5(fh.read()).hexdigest()[:16])
+            except Exception:
+                pass
+
+        hash_thread = threading.Thread(target=_hash_tj, daemon=True)
+        hash_thread.start()
+
+    try:
+        tokenizer = None
+        if os.path.isdir(model_path) and not config.trust_remote_code:
+            try:
+                tokenizer = _try_load_local_tokenizers_backend(model_path)
+            except Exception:
+                tokenizer = None
+        if tokenizer is None:
+            tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=config.trust_remote_code)
+        apply_tokenizer_overrides(tokenizer, config)
+    finally:
+        if hash_thread is not None:
+            hash_thread.join()
+        if compile_thread is not None:
+            compile_thread.join()
+
+    if tj_path is not None:
+        _stamp_local_tokenizer_json(tokenizer, model_path, digest_holder)
 
     logger.info(f"Tokenizer vocab size: {len(tokenizer)}")
     logger.info(f"Pad token: {tokenizer.pad_token}")
@@ -286,6 +395,15 @@ def bake(
 def run_dataset_preparation(args: PrepareDatasetArguments, config: PreprocessingConfig) -> None:
     """Refused under a multi-process launch and while another run bakes the same output; a dry run stops after the
     summary. The destination is checked before the input loads; a local output is baked beside it and swapped in."""
+    compile_thread = None if args.dry_run else start_native_compile_async()
+    try:
+        _run_dataset_preparation_body(args, config)
+    finally:
+        if compile_thread is not None:
+            compile_thread.join()
+
+
+def _run_dataset_preparation_body(args: PrepareDatasetArguments, config: PreprocessingConfig) -> None:
     state = PartialState()
     if state.num_processes > 1:
         # The publish does not coordinate: every rank would push one artifact to one S3 key, directory or Hub repo.
@@ -344,8 +462,16 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
             staged = stage_local_output(destination, args.overwrite)
         else:
             staged = stage_remote_output(output_type, output_key, scratch, args)
-        tokenizer_or_processor = load_vlm_processor(config) if config.is_vlm else load_tokenizer(config)
-        dataset = load_input_dataset(args)
+        if config.is_vlm:
+            tokenizer_or_processor = load_vlm_processor(config)
+            dataset = load_input_dataset(args)
+        else:
+            # Overlap single-threaded Rust tokenizer load with parallel local dataset load.
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                tok_future = pool.submit(load_tokenizer, config)
+                ds_future = pool.submit(load_input_dataset, args)
+                tokenizer_or_processor = tok_future.result()
+                dataset = ds_future.result()
         require_declared_columns(dataset, config, args.input)
         try:
             bake(dataset, tokenizer_or_processor, config, staged, scratch)

@@ -111,5 +111,21 @@ def test_pack_bfd_table_rejects_invalid_overflow_mode():
         pack_bfd_table(table, seq_length=4, on_seq_length_overflow="drop")
 
 
+@pytest.mark.parametrize("overflow", ["truncate", "split"])
+def test_pack_bfd_batches_native_matches_trl_across_multiple_batches(overflow):
+    """Multi-batch parallel C99 BFD packing matches TRL's per-batch ``_pack_bfd`` bit for bit."""
+    from halo.data.pipeline.sequence_packing import pack_bfd_batches_native
+
+    table = _random_table(99, 2503, 64, value_type=pa.int32(), list_type_fn=pa.list_)
+    got = pack_bfd_batches_native(table, seq_length=64, on_seq_length_overflow=overflow, batch_rows=1000, num_proc=4)
+    if got is None:
+        pytest.skip("C99 native acceleration unavailable")
+    ref = pa.concat_tables(
+        [_pack_bfd(table.slice(s, 1000), seq_length=64, on_seq_length_overflow=overflow) for s in range(0, 2503, 1000)]
+    )
+    assert got.schema.equals(ref.schema)
+    assert got.equals(ref)
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

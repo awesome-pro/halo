@@ -1,6 +1,8 @@
 """Batched raw-text tokenization directly to int32 Arrow IPC streams with inline empty-row rejection."""
 
 import contextlib
+import ctypes
+import hashlib
 import json
 import logging
 import multiprocessing as mp
@@ -10,9 +12,11 @@ import struct
 import sys
 from collections import defaultdict
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
+import datasets
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -20,7 +24,17 @@ import torch
 from datasets import Dataset, concatenate_datasets
 from transformers import PreTrainedTokenizerBase
 
+from halo.data.pipeline._native_data import (
+    PATTERN_MISTRAL,
+    PATTERN_O200K,
+    PATTERN_QWEN3,
+    NativeBpeModel,
+    build_native_bpe_model,
+    effective_native_threads,
+    get_native_lib,
+)
 from halo.env import env_pinned
+from halo.hardware import available_host_ram_bytes
 from halo.model_loading.tokenizer_backend import GigatokenTokenizerProxy
 
 logger = logging.getLogger(__name__)
@@ -70,6 +84,42 @@ _FACTORED_PREFIX_REWRITES = (
         r"[^\r\nA-Za-z0-9]?[A-Z]+[a-z]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?",
         r"[^\r\nA-Za-z0-9]?(?:[a-z]+|[A-Z]+[a-z]*)(?i:'s|'t|'re|'ve|'m|'ll|'d)?",
     ),
+)
+
+# Max text bytes processed per native C99 super-batch so int32 Arrow ListArray offsets never approach 2^31 - 1.
+_MAX_NATIVE_SUPERBATCH_BYTES = 1_000_000_000
+# Cap for returning ephemeral scratch Arrow tables directly in memory when dataset caching is disabled.
+_MAX_IN_MEMORY_SCRATCH_BYTES = 2 << 30
+
+# Exact HF Split regexes supported by the zero-backtracking C99 ByteLevel-BPE pre-tokenizer.
+_NATIVE_REGEX_FAMILY_MAP: dict[str, int] = {
+    (
+        r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|"
+        r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|"
+        r"\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+"
+    ): PATTERN_MISTRAL,
+    (
+        r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|"
+        r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|"
+        r"\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+"
+    ): PATTERN_O200K,
+    (
+        r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}|"
+        r" ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"
+    ): PATTERN_QWEN3,
+}
+
+# Extended verification probes covering ASCII, contractions, punctuation, BMP non-ASCII, and non-BMP islands.
+_NATIVE_VERIFICATION_PROBES = (
+    "".join(chr(c) for c in range(128)),
+    "The quick brown fox jumps over the lazy dog. 1234567890!",
+    "a   b  123   \n  \r\n\t  \nNext line  \n\nTrailing   ",
+    "don't I'm we're they've he'll she'd CAN'T IT'S 'starting NASA's HTTPServer",
+    "!!a ?A 12345 a/b/c... --- (foo) [bar] <tag> x < y",
+    "don’t “hello” — world – café Éclair Übung niño €100 £50 ©2026 ® · 90° • x² ↑ ±1",
+    "café naïve résumé e\u0301 don’t “hello” — world\nNext line 🚀🔥",
+    "prefix\u2019suffix mixed\nASCII line after newline\nand another — dash here",
+    "a\u00a0b   !  \t!  foo.\n/bar  foo.\n/\n  日本語テスト  " + "a" * 100,
 )
 
 # Self-test corpus run once per tokenizer to guarantee zero divergence before enabling the ASCII fast path.
@@ -501,6 +551,425 @@ def _try_build_regex_cache_spec(tokenizer: PreTrainedTokenizerBase) -> _RegexCac
     return spec
 
 
+def _can_keep_scratch_in_memory(estimated_bytes: int) -> bool:
+    """True inside ``scratch_dataset_maps`` (caching disabled) when the output fits comfortably in host RAM."""
+    if datasets.is_caching_enabled():
+        return False
+    if estimated_bytes > _MAX_IN_MEMORY_SCRATCH_BYTES:
+        return False
+    available_ram = available_host_ram_bytes()
+    return available_ram is None or estimated_bytes * 8 <= available_ram
+
+
+def _read_unmodified_tokenizer_json_bytes(tokenizer: PreTrainedTokenizerBase, backend: Any) -> bytes | None:
+    """Read local ``tokenizer.json`` bytes directly when stamped unmodified, avoiding Rust->JSON re-serialization."""
+    info = getattr(tokenizer, "_halo_tokenizer_json_path", None)
+    if info is not None:
+        tj_path, expected_size, expected_mtime, expected_base_vocab, expected_n_added = info
+        try:
+            st = os.stat(tj_path)
+            if (
+                st.st_size == expected_size
+                and st.st_mtime_ns == expected_mtime
+                and backend.get_vocab_size(with_added_tokens=False) == expected_base_vocab
+                and len(backend.get_added_tokens_decoder()) == expected_n_added
+            ):
+                with open(tj_path, "rb") as fh:
+                    return fh.read()
+        except OSError:
+            pass
+    return None
+
+
+def _encode_batch_parallel_threads(backend: Any, texts: list[str], num_threads: int) -> list[Any]:
+    """Encode a list of texts across GIL-releasing Rust ``encode_batch_fast`` calls without initializing rayon."""
+    n = len(texts)
+    if n < 256 or num_threads <= 1:
+        return backend.encode_batch_fast(texts, add_special_tokens=False)
+    workers = min(num_threads, 8, max(1, n // 128))
+    if workers <= 1:
+        return backend.encode_batch_fast(texts, add_special_tokens=False)
+    slices = [texts[(n * i) // workers : (n * (i + 1)) // workers] for i in range(workers)]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        parts = list(pool.map(lambda batch: backend.encode_batch_fast(batch, add_special_tokens=False), slices))
+    out: list[Any] = []
+    for part in parts:
+        out.extend(part)
+    return out
+
+
+def _encode_arrow_chunk_native(
+    arr: pa.Array,
+    *,
+    indices_arr: np.ndarray | None,
+    model: NativeBpeModel,
+    backend: Any,
+    cap: int | None,
+    eos_id: int | None,
+    include_attention_mask: bool,
+    schema: pa.Schema,
+    num_threads: int,
+) -> tuple[pa.RecordBatch | None, int]:
+    """Encode one Arrow ``StringArray``/``LargeStringArray`` chunk via the C99 BPE kernel into an Arrow RecordBatch."""
+    n_rows = len(indices_arr) if indices_arr is not None else len(arr)
+    if n_rows == 0:
+        return None, 0
+
+    is_large = pa.types.is_large_string(arr.type)
+    bufs = arr.buffers()
+    validity_ptr = bufs[0].address if bufs[0] is not None else None
+    offs_ptr = bufs[1].address if bufs[1] is not None else None
+    data_ptr = bufs[2].address if (len(bufs) > 2 and bufs[2] is not None) else None
+    if offs_ptr is None:
+        return None, 0
+
+    n_fb = ctypes.c_int32(0)
+    n_isl = ctypes.c_int32(0)
+    lib = model.lib
+    handle = lib.halo_bpe_encode_start(
+        model.handle,
+        data_ptr,
+        offs_ptr,
+        validity_ptr,
+        arr.offset,
+        1 if is_large else 0,
+        indices_arr.ctypes.data if indices_arr is not None else None,
+        n_rows,
+        cap if cap is not None else -1,
+        eos_id if eos_id is not None else -1,
+        num_threads,
+        ctypes.byref(n_fb),
+        ctypes.byref(n_isl),
+    )
+    if not handle:
+        raise RuntimeError("Native C99 BPE encoder failed to start")
+
+    try:
+        fb_count = n_fb.value
+        isl_count = n_isl.value
+        fb_ids_arr: np.ndarray | None = None
+        fb_offs_arr: np.ndarray | None = None
+        isl_ids_arr: np.ndarray | None = None
+        isl_offs_arr: np.ndarray | None = None
+
+        if fb_count > 0 or isl_count > 0:
+            fb_rows = np.empty(max(1, fb_count), dtype=np.int32)
+            isl_starts = np.empty(max(1, isl_count), dtype=np.int64)
+            isl_ends = np.empty(max(1, isl_count), dtype=np.int64)
+            lib.halo_bpe_encode_get_patches(
+                handle,
+                fb_rows.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+                isl_starts.ctypes.data_as(ctypes.POINTER(ctypes.c_int64)),
+                isl_ends.ctypes.data_as(ctypes.POINTER(ctypes.c_int64)),
+            )
+
+            data_mv = memoryview(bufs[2]) if (len(bufs) > 2 and bufs[2] is not None) else memoryview(b"")
+
+            if fb_count > 0:
+                fb_texts: list[str] = []
+                for idx in fb_rows[:fb_count]:
+                    src_idx = int(indices_arr[idx]) if indices_arr is not None else int(idx)
+                    fb_texts.append(arr[src_idx].as_py())
+                fb_encs = backend.encode_batch_fast(fb_texts, add_special_tokens=False)
+                fb_lens = [len(e.ids) for e in fb_encs]
+                fb_offs_arr = np.empty(fb_count + 1, dtype=np.int32)
+                fb_offs_arr[0] = 0
+                np.cumsum(fb_lens, dtype=np.int32, out=fb_offs_arr[1:])
+                total_fb_toks = int(fb_offs_arr[-1])
+                fb_ids_arr = np.empty(max(1, total_fb_toks), dtype=np.int32)
+                pos = 0
+                for e, ln in zip(fb_encs, fb_lens, strict=True):
+                    if ln:
+                        fb_ids_arr[pos : pos + ln] = e.ids
+                        pos += ln
+
+            if isl_count > 0:
+                # Deduplicate island substrings before calling Rust encode_batch_fast.
+                uniq_map: dict[str, int] = {}
+                uniq_texts: list[str] = []
+                isl_to_uniq = np.empty(isl_count, dtype=np.int32)
+                for k in range(isl_count):
+                    s = bytes(data_mv[int(isl_starts[k]) : int(isl_ends[k])]).decode("utf-8")
+                    uid = uniq_map.get(s)
+                    if uid is None:
+                        uid = len(uniq_texts)
+                        uniq_map[s] = uid
+                        uniq_texts.append(s)
+                    isl_to_uniq[k] = uid
+                u_encs = _encode_batch_parallel_threads(backend, uniq_texts, num_threads)
+                u_ids = [np.asarray(e.ids, dtype=np.int32) for e in u_encs]
+                u_lens = np.array([len(a) for a in u_ids], dtype=np.int32)
+                isl_lens = u_lens[isl_to_uniq]
+                isl_offs_arr = np.empty(isl_count + 1, dtype=np.int32)
+                isl_offs_arr[0] = 0
+                np.cumsum(isl_lens, dtype=np.int32, out=isl_offs_arr[1:])
+                total_isl_toks = int(isl_offs_arr[-1])
+                isl_ids_arr = np.empty(max(1, total_isl_toks), dtype=np.int32)
+                pos = 0
+                for uid, ln in zip(isl_to_uniq.tolist(), isl_lens.tolist(), strict=True):
+                    if ln:
+                        isl_ids_arr[pos : pos + ln] = u_ids[uid]
+                        pos += ln
+
+        total_kept = ctypes.c_int32(0)
+        total_toks = ctypes.c_int64(0)
+        rc = lib.halo_bpe_encode_plan_patches(
+            handle,
+            fb_offs_arr.ctypes.data if fb_offs_arr is not None else None,
+            isl_offs_arr.ctypes.data if isl_offs_arr is not None else None,
+            ctypes.byref(total_kept),
+            ctypes.byref(total_toks),
+        )
+        if rc != 0:
+            raise RuntimeError("Native C99 BPE patch planning failed")
+
+        kept = total_kept.value
+        ntoks = total_toks.value
+        if kept == 0:
+            lib.halo_bpe_encode_materialize_fused(handle, None, None, None, None, None, None, 0, 0, 1)
+            handle = None
+            return None, 0
+        if ntoks > 0x7FFF_FFFF:
+            lib.halo_bpe_encode_materialize_fused(handle, None, None, None, None, None, None, 0, 0, 1)
+            handle = None
+            raise OverflowError("Native BPE chunk exceeded int32 ListArray offset limit")
+
+        offs_buf = pa.allocate_buffer((kept + 1) * 4)
+        ids_buf = pa.allocate_buffer(max(1, ntoks) * 4)
+        lib.halo_bpe_encode_materialize_fused(
+            handle,
+            fb_ids_arr.ctypes.data if fb_ids_arr is not None else None,
+            fb_offs_arr.ctypes.data if fb_offs_arr is not None else None,
+            isl_ids_arr.ctypes.data if isl_ids_arr is not None else None,
+            isl_offs_arr.ctypes.data if isl_offs_arr is not None else None,
+            offs_buf.address,
+            ids_buf.address,
+            kept,
+            ntoks,
+            num_threads,
+        )
+        handle = None
+
+        offs_arr = pa.Array.from_buffers(pa.int32(), kept + 1, [None, offs_buf])
+        flat_ids = pa.Array.from_buffers(pa.int32(), ntoks, [None, ids_buf])
+        ids_list_arr = pa.ListArray.from_arrays(offs_arr, flat_ids)
+        if include_attention_mask:
+            mask_arr = pa.ListArray.from_arrays(
+                offs_arr, pa.array(np.ones(ntoks, dtype=np.int8), type=pa.int8())
+            )
+            return pa.RecordBatch.from_arrays([ids_list_arr, mask_arr], schema=schema), kept
+        return pa.RecordBatch.from_arrays([ids_list_arr], schema=schema), kept
+    finally:
+        if handle:
+            lib.halo_bpe_encode_materialize_fused(handle, None, None, None, None, None, None, 0, 0, 1)
+
+
+def _try_build_native_bpe_model(tokenizer: PreTrainedTokenizerBase) -> NativeBpeModel | None:
+    """Build and probe-verify a C99 :class:`NativeBpeModel` for ByteLevel-BPE fast tokenizers, or ``None``."""
+    if get_native_lib() is None:
+        return None
+    if type(tokenizer) is GigatokenTokenizerProxy:
+        return None
+    if not getattr(tokenizer, "is_fast", False):
+        return None
+    backend = getattr(tokenizer, "backend_tokenizer", None)
+    if backend is None or getattr(tokenizer, "split_special_tokens", False):
+        return None
+    try:
+        norm_state = json.loads(backend.normalizer.__getstate__()) if backend.normalizer is not None else None
+        pre_state = json.loads(backend.pre_tokenizer.__getstate__()) if backend.pre_tokenizer is not None else None
+    except Exception:
+        return None
+
+    if norm_state is not None and norm_state.get("type") != "NFC":
+        return None
+    bpe_model = getattr(backend, "model", None)
+    if type(bpe_model).__name__ != "BPE":
+        return None
+    if getattr(bpe_model, "dropout", None) is not None:
+        return None
+    if getattr(bpe_model, "continuing_subword_prefix", None) or getattr(bpe_model, "end_of_word_suffix", None):
+        return None
+    if not isinstance(pre_state, dict) or pre_state.get("type") != "Sequence":
+        return None
+    pretokenizers = pre_state.get("pretokenizers")
+    if not isinstance(pretokenizers, list) or len(pretokenizers) != 2:
+        return None
+    split_spec, byte_spec = pretokenizers
+    if (
+        split_spec.get("type") != "Split"
+        or split_spec.get("behavior") != "Isolated"
+        or split_spec.get("invert", False)
+        or not isinstance(split_spec.get("pattern"), dict)
+        or "Regex" not in split_spec["pattern"]
+    ):
+        return None
+    if (
+        byte_spec.get("type") != "ByteLevel"
+        or byte_spec.get("add_prefix_space", False)
+        or byte_spec.get("use_regex", False)
+    ):
+        return None
+
+    pattern_id = _NATIVE_REGEX_FAMILY_MAP.get(split_spec["pattern"]["Regex"])
+    if pattern_id is None:
+        return None
+
+    added_contents = [tok.content for tok in backend.get_added_tokens_decoder().values()]
+    if any(not content for content in added_contents):
+        return None
+
+    json_bytes = _read_unmodified_tokenizer_json_bytes(tokenizer, backend)
+    if json_bytes is None:
+        json_bytes = backend.to_str().encode("utf-8")
+
+    ignore_merges = bool(getattr(backend.model, "ignore_merges", False))
+    probes = list(_NATIVE_VERIFICATION_PROBES)
+    if added_contents:
+        probes.append(" ".join(f"before{tok}after" for tok in added_contents[:8]))
+    probe_arr = pa.array(probes, type=pa.string())
+    probe_schema = _output_schema(include_attention_mask=False)
+
+    with env_pinned("TOKENIZERS_PARALLELISM", "false"), _raw_text_backend(backend, split_special_tokens=False):
+        expected = [enc.ids for enc in backend.encode_batch_fast(probes, add_special_tokens=False)]
+        # With NFC normalizer, keep BMP non-ASCII routed via Rust islands so composed/decomposed forms match NFC.
+        bmp_modes = (True, False) if norm_state is None else (False,)
+        for enable_bmp in bmp_modes:
+            model = build_native_bpe_model(
+                json_bytes,
+                ignore_merges=ignore_merges,
+                pattern_id=pattern_id,
+                enable_bmp=enable_bmp,
+                added_contents=added_contents,
+            )
+            if model is None:
+                return None
+            batch, _ = _encode_arrow_chunk_native(
+                probe_arr,
+                indices_arr=None,
+                model=model,
+                backend=backend,
+                cap=None,
+                eos_id=None,
+                include_attention_mask=False,
+                schema=probe_schema,
+                num_threads=1,
+            )
+            actual = batch.column(0).to_pylist() if batch is not None else []
+            if actual == expected:
+                return model
+            logger.debug("Native BPE probe diverged (enable_bmp=%s) for %s.", enable_bmp, tokenizer)
+    return None
+
+
+def _encode_native_dataset(
+    *,
+    col: pa.ChunkedArray,
+    indices: pa.ChunkedArray | None,
+    model: NativeBpeModel,
+    backend: Any,
+    cap: int | None,
+    eos_id: int | None,
+    include_attention_mask: bool,
+    schema: pa.Schema,
+    cache_file_name: str,
+    num_proc: int | None,
+) -> Dataset:
+    """Encode an entire Arrow text column via the C99 multi-threaded BPE engine."""
+    n_threads = effective_native_threads(num_proc)
+    batches: list[pa.RecordBatch] = []
+
+    if indices is not None:
+        if col.num_chunks == 1 and indices.num_chunks == 1:
+            idx_np = np.ascontiguousarray(indices.chunk(0).to_numpy(zero_copy_only=False), dtype=np.int64)
+            arr = col.chunk(0)
+            # Slice into super-batches of rows if needed to bound int32 offsets.
+            step = 250_000
+            for start in range(0, len(idx_np), step):
+                batch, kept = _encode_arrow_chunk_native(
+                    arr,
+                    indices_arr=idx_np[start : start + step],
+                    model=model,
+                    backend=backend,
+                    cap=cap,
+                    eos_id=eos_id,
+                    include_attention_mask=include_attention_mask,
+                    schema=schema,
+                    num_threads=n_threads,
+                )
+                if kept > 0 and batch is not None:
+                    batches.append(batch)
+        else:
+            taken = pc.take(col, indices)
+            for chunk in taken.chunks:
+                batch, kept = _encode_arrow_chunk_native(
+                    chunk,
+                    indices_arr=None,
+                    model=model,
+                    backend=backend,
+                    cap=cap,
+                    eos_id=eos_id,
+                    include_attention_mask=include_attention_mask,
+                    schema=schema,
+                    num_threads=n_threads,
+                )
+                if kept > 0 and batch is not None:
+                    batches.append(batch)
+    else:
+        for chunk in col.chunks:
+            chunk_len = len(chunk)
+            if chunk_len == 0:
+                continue
+            data_buf = chunk.buffers()[2] if len(chunk.buffers()) > 2 else None
+            chunk_bytes = data_buf.size if data_buf is not None else 0
+            if chunk_bytes <= _MAX_NATIVE_SUPERBATCH_BYTES:
+                batch, kept = _encode_arrow_chunk_native(
+                    chunk,
+                    indices_arr=None,
+                    model=model,
+                    backend=backend,
+                    cap=cap,
+                    eos_id=eos_id,
+                    include_attention_mask=include_attention_mask,
+                    schema=schema,
+                    num_threads=n_threads,
+                )
+                if kept > 0 and batch is not None:
+                    batches.append(batch)
+            else:
+                n_slices = max(2, (chunk_bytes + _MAX_NATIVE_SUPERBATCH_BYTES - 1) // _MAX_NATIVE_SUPERBATCH_BYTES)
+                step = max(1, (chunk_len + n_slices - 1) // n_slices)
+                for start in range(0, chunk_len, step):
+                    sub = chunk.slice(start, min(step, chunk_len - start))
+                    batch, kept = _encode_arrow_chunk_native(
+                        sub,
+                        indices_arr=None,
+                        model=model,
+                        backend=backend,
+                        cap=cap,
+                        eos_id=eos_id,
+                        include_attention_mask=include_attention_mask,
+                        schema=schema,
+                        num_threads=n_threads,
+                    )
+                    if kept > 0 and batch is not None:
+                        batches.append(batch)
+
+    table = (
+        pa.Table.from_batches(batches, schema=schema)
+        if batches
+        else pa.Table.from_arrays([pa.array([], type=f.type) for f in schema], schema=schema)
+    )
+    if _can_keep_scratch_in_memory(table.nbytes):
+        fp = hashlib.md5(os.path.basename(cache_file_name).encode()).hexdigest()[:16]
+        return Dataset(table, fingerprint=fp)
+
+    tmp_path = f"{cache_file_name}.tmp-{os.getpid()}"
+    _write_batches_to_ipc(tmp_path, schema, batches)
+    os.replace(tmp_path, cache_file_name)
+    return Dataset.from_file(cache_file_name)
+
+
 def _output_schema(include_attention_mask: bool) -> pa.Schema:
     fields = [pa.field("input_ids", pa.list_(pa.int32()))]
     if include_attention_mask:
@@ -907,11 +1376,29 @@ def encode_text_dataset_to_cache(
         and getattr(tokenizer, "backend_tokenizer", None) is not None
     )
     backend = tokenizer.backend_tokenizer if use_fast_backend else None
-    regex_spec = _try_build_regex_cache_spec(tokenizer) if use_fast_backend else None
     split_special_tokens = bool(getattr(tokenizer, "split_special_tokens", False))
 
     col = dataset.data.column(text_field)
     indices = dataset._indices.column(0) if dataset._indices is not None else None
+
+    if use_fast_backend and (pa.types.is_string(col.type) or pa.types.is_large_string(col.type)):
+        native_model = _try_build_native_bpe_model(tokenizer)
+        if native_model is not None:
+            with env_pinned("TOKENIZERS_PARALLELISM", "false"), _raw_text_backend(backend, split_special_tokens):
+                return _encode_native_dataset(
+                    col=col,
+                    indices=indices,
+                    model=native_model,
+                    backend=backend,
+                    cap=cap,
+                    eos_id=eos_id,
+                    include_attention_mask=include_attention_mask,
+                    schema=schema,
+                    cache_file_name=cache_file_name,
+                    num_proc=num_proc,
+                )
+
+    regex_spec = _try_build_regex_cache_spec(tokenizer) if use_fast_backend else None
 
     with env_pinned("TOKENIZERS_PARALLELISM", "false"), _raw_text_backend(backend, split_special_tokens):
         if _can_use_fork_pool(num_proc, n_rows):

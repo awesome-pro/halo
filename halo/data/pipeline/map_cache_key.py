@@ -96,6 +96,28 @@ def _rust_backend_canonical_str(backend: RustTokenizer) -> str:
             backend.enable_truncation(**orig_truncation)
 
 
+def _fast_stamped_tokenizer_sig(val: Any, backend: RustTokenizer) -> str | None:
+    """Return the precomputed file-content digest when ``backend`` is unmodified since local load."""
+    stamp = getattr(val, "_halo_tokenizer_json_stamp", None)
+    if stamp is None:
+        return None
+    base_vocab_size, n_added, norm_state, pre_state, post_state, digest = stamp
+    try:
+        if (
+            backend.get_vocab_size(with_added_tokens=False) != base_vocab_size
+            or len(backend.get_added_tokens_decoder()) != n_added
+        ):
+            return None
+        cur_norm = backend.normalizer.__getstate__() if backend.normalizer is not None else None
+        cur_pre = backend.pre_tokenizer.__getstate__() if backend.pre_tokenizer is not None else None
+        cur_post = backend.post_processor.__getstate__() if backend.post_processor is not None else None
+        if cur_norm == norm_state and cur_pre == pre_state and cur_post == post_state:
+            return digest
+    except Exception:
+        return None
+    return None
+
+
 def _tokenizer_content_sig(val: Any) -> str | None:
     """Content hash of what a tokenizer does to text: its fast backend's state minus the per-call keys, else its
     vocab. ``None`` when neither is readable, warned once per type when reading raised: the ``name_or_path``
@@ -104,6 +126,9 @@ def _tokenizer_content_sig(val: Any) -> str | None:
         backend = getattr(val, "backend_tokenizer", None)
         if backend is not None:
             if isinstance(backend, RustTokenizer):
+                stamped = _fast_stamped_tokenizer_sig(val, backend)
+                if stamped is not None:
+                    return stamped
                 return hashlib.md5(_rust_backend_canonical_str(backend).encode()).hexdigest()[:16]
             state = json.loads(backend.to_str())
             for key in _MUTABLE_BACKEND_STATE_KEYS:
