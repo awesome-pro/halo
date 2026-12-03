@@ -10,6 +10,7 @@ import torch.nn.functional as F
 from halo.distributed.expert_parallel.moe_layer.frozen_banks import EPFrozenBankMixin
 from halo.distributed.expert_parallel.moe_layer.shared_experts_layer import EPGroupLimitedMoELayerBase
 from halo.kernels.fused_glu import resolve_softcapped_glu_mul
+from halo.kernels.inkling2_router import can_use_fused_sigmoid_topk_renorm, fused_sigmoid_topk_renorm
 from halo.models.moe.family_specs import INKLING2, INKLING2_LOOP
 
 
@@ -39,6 +40,29 @@ class EPInkling2MoELayer(EPFrozenBankMixin, EPGroupLimitedMoELayerBase):
         dtype."""
         with torch.amp.autocast("cuda", enabled=False):
             return F.linear(self._router_input(flat).float(), self.gate.weight.float())
+
+    def route_tokens_to_experts(self, router_logits: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        if (
+            self.n_group == 1
+            and self._forced_topk_indices is None
+            and can_use_fused_sigmoid_topk_renorm(router_logits, self.top_k)
+        ):
+            target = self._native_balancing_target()
+            if target is not None or not self._native_balancing_attr or self._native_slot_absence_is_legal():
+                bias = getattr(*target) if target is not None else None
+                transient = self._transient_balancing_bias(router_logits)
+                if transient is not None:
+                    bias = transient if bias is None else (bias + transient)
+                if bias is None or (bias.is_cuda and bias.ndim == 1 and bias.shape[0] == router_logits.shape[1]):
+                    return fused_sigmoid_topk_renorm(
+                        router_logits,
+                        bias,
+                        top_k=self.top_k,
+                        norm_prob=bool(self.norm_topk_prob),
+                        scale=self.routed_scaling_factor,
+                        eps=self._TOPK_WEIGHT_NORM_EPS,
+                    )
+        return super().route_tokens_to_experts(router_logits)
 
     def _adopt_expert_compute(self, original_layer: nn.Module, experts: nn.Module) -> None:
         """``Inkling2SoftcappedSwiGLU(gate, up)`` is the whole combine. Read both bounds off ``experts.act_fn`` so an

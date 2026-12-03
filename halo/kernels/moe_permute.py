@@ -216,7 +216,7 @@ def warm_permute_kernels(num_tokens: int, hidden: int, top_k: int, device: torch
     n_sorted = sorted_token_idx.numel()
     tokens = torch.zeros((num_tokens, hidden), device=device, dtype=dtype, requires_grad=True)
     expert_out = torch.zeros((n_sorted, hidden), device=device, dtype=dtype, requires_grad=True)
-    weights = torch.zeros((n_sorted,), device=device, dtype=dtype, requires_grad=True)
+    weights = torch.zeros((n_sorted,), device=device, dtype=torch.float32, requires_grad=True)
     permuted = MoEGatherPermute.apply(tokens, sorted_token_idx, inv_map)
     unpermuted = MoEWeightedUnpermute.apply(expert_out, weights, sorted_token_idx, inv_map)
     torch.autograd.grad(permuted.sum() + unpermuted.sum(), (tokens, expert_out, weights))
