@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import atexit
 import concurrent.futures
+import contextlib
 import json
 import logging
 import os
@@ -59,10 +60,8 @@ def _get_sandbox() -> Any | None:
 def _close_sandbox() -> None:
     global _SANDBOX_INSTANCE  # noqa: PLW0603
     if _SANDBOX_INSTANCE is not None:
-        try:
+        with contextlib.suppress(Exception):
             _SANDBOX_INSTANCE.close()
-        except Exception:
-            pass
         _SANDBOX_INSTANCE = None
 
 
