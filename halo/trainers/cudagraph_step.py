@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import gc
 import logging
 from dataclasses import dataclass
 
@@ -244,14 +245,17 @@ class StaticSFTCudaGraphRunner:
             return loss, getattr(outputs, "_halo_token_metrics", None)
 
         try:
+            gc.collect()
             for p, sg in zip(trainable_params, static_grads, strict=True):
                 p.grad = sg
             stream = torch.cuda.Stream(device=device)
             stream.wait_stream(torch.cuda.current_stream(device=device))
             with torch.cuda.stream(stream), _no_rng_checkpoint_context(model):
-                _forward_and_backward()
-                for sg in static_grads:
-                    sg.zero_()
+                for _ in range(2):
+                    loss_w, _ = _forward_and_backward()
+                    del loss_w
+                    for sg in static_grads:
+                        sg.zero_()
             torch.cuda.current_stream(device=device).wait_stream(stream)
             torch.cuda.synchronize(device)
 

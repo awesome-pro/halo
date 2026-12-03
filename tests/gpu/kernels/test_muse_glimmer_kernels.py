@@ -5,6 +5,7 @@ lazy vision tower CPU offload/restore, and static CUDA graph capture with non-re
 from __future__ import annotations
 
 import copy
+import gc
 
 import torch
 import torch.nn as nn
@@ -325,10 +326,12 @@ def test_full_lora_model_vision_offload_restore_and_cudagraph_with_nonreentrant_
     out_eager = model(input_ids=ids, labels=labels, use_cache=False, skip_logits=True)
     out_eager.loss.backward()
     eager_loss = out_eager.loss.detach().clone()
+    del out_eager
     trainable = tuple(p for p in model.parameters() if p.requires_grad)
     assert len(trainable) == 4 * 7 * 2  # 4 layers * 7 projections * (A, B)
     eager_grads = [p.grad.detach().clone() for p in trainable]
     model.zero_grad(set_to_none=True)
+    gc.collect()
 
     # CUDA graph capture + replay
     static_ids = ids.clone()
@@ -339,9 +342,12 @@ def test_full_lora_model_vision_offload_restore_and_cudagraph_with_nonreentrant_
     s = torch.cuda.Stream()
     s.wait_stream(torch.cuda.current_stream())
     with torch.cuda.stream(s):
-        for sg in static_grads:
-            sg.zero_()
-        model(input_ids=static_ids, labels=static_labels, use_cache=False, skip_logits=True).loss.backward()
+        for _ in range(2):
+            for sg in static_grads:
+                sg.zero_()
+            out_w = model(input_ids=static_ids, labels=static_labels, use_cache=False, skip_logits=True)
+            out_w.loss.backward()
+            del out_w
         for sg in static_grads:
             sg.zero_()
     torch.cuda.current_stream().wait_stream(s)
