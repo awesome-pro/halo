@@ -28,8 +28,6 @@ _BLOCK_V = 4096
 _NUM_WARPS = 8
 
 _KERNEL_RUNTIME_ARGS = (
-    "vocab_size",
-    "stride_r",
     "logit_scale",
     "softcap",
     "inv_eff_cap",
@@ -38,10 +36,7 @@ _KERNEL_RUNTIME_ARGS = (
 
 if triton is not None:
 
-    @triton.jit(
-        do_not_specialize=list(_KERNEL_RUNTIME_ARGS),
-        do_not_specialize_on_alignment=["logits_ptr", "labels_ptr"],
-    )
+    @triton.jit(do_not_specialize=list(_KERNEL_RUNTIME_ARGS))
     def _softcap_ce_metrics_kernel(
         logits_ptr,
         labels_ptr,

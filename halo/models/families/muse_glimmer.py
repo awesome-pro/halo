@@ -39,7 +39,7 @@ from halo.runtime.ranks import is_global_main_process
 logger = logging.getLogger(__name__)
 
 _FLASH_ATTN_IMPLS = frozenset({"flash_attention_2", "flash_attention_3", "flash_attention_4"})
-_FLASH_ATTN_CACHE: dict[str, tuple[object, object]] = {}
+_flash_attn_cache: dict[str, tuple[object, object]] = {}
 _VISION_SUBMODULE_NAMES = ("vision_tower", "vision_adapter", "vision_projection")
 
 # Kept for parity tests.
@@ -195,11 +195,11 @@ def _build_attention_forward(upstream, cache_name: str):
                 if not v_bshd.is_contiguous():
                     v_bshd = v_bshd.contiguous()
                 impl = self.config._attn_implementation
-                cached_flash = _FLASH_ATTN_CACHE.get(impl)
+                cached_flash = _flash_attn_cache.get(impl)
                 if cached_flash is None:
                     (flash_fn, *_), (process_flash_kwargs_fn, _) = lazy_import_flash_attention(impl)
                     cached_flash = (flash_fn, process_flash_kwargs_fn)
-                    _FLASH_ATTN_CACHE[impl] = cached_flash
+                    _flash_attn_cache[impl] = cached_flash
                 else:
                     flash_fn, process_flash_kwargs_fn = cached_flash
                 seq_len = q_bshd.shape[1]

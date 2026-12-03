@@ -26,10 +26,8 @@ _SUPPORTED_DTYPES = (torch.float32, torch.bfloat16, torch.float16)
 
 _RUNTIME_ARGS = (
     "seq_len",
-    "vocab_size",
     "stride_lb_hi",
     "stride_lb_lo",
-    "stride_ls",
     "stride_yb",
     "stride_ys",
     "ignore_index",
@@ -37,10 +35,7 @@ _RUNTIME_ARGS = (
 
 if triton is not None:
 
-    @triton.jit(
-        do_not_specialize=list(_RUNTIME_ARGS),
-        do_not_specialize_on_alignment=["logits_ptr", "labels_ptr"],
-    )
+    @triton.jit(do_not_specialize=list(_RUNTIME_ARGS))
     def _token_metrics_kernel(
         logits_ptr,
         labels_ptr,

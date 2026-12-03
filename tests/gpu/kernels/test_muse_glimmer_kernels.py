@@ -40,6 +40,7 @@ from halo.models.families.muse_glimmer import (
     offload_unused_vision_modules,
     warm_muse_glimmer_kernels,
 )
+from tests.common.harness import gpu_test_main, record_check
 
 
 def _tiny_config() -> MuseGlimmerConfig:
@@ -527,12 +528,32 @@ def test_cudagraph_with_nonzero_lora_dropout_and_preserve_rng_state():
     assert loss_r2 != loss_r1
 
 
+@gpu_test_main(exact_world_size=1, prefix="muse_glimmer_kernels", partial_state=False)
+def run(ctx) -> dict:
+    checks: dict[str, bool] = {}
+    record_check(
+        checks, "triton_softcap_linear_ce_and_compaction_parity", test_triton_softcap_linear_ce_and_compaction_parity
+    )
+    record_check(checks, "triton_token_metrics_parity", test_triton_token_metrics_parity)
+    record_check(checks, "triton_muse_block_ops_parity", test_triton_muse_block_ops_parity)
+    record_check(
+        checks,
+        "fast_lora_horizontal_fusion_and_packed_swiglu_parity",
+        test_fast_lora_horizontal_fusion_and_packed_swiglu_parity,
+    )
+    record_check(checks, "fast_lora_nonzero_dropout_exact_parity", test_fast_lora_nonzero_dropout_exact_parity)
+    record_check(
+        checks,
+        "full_lora_model_vision_offload_restore_and_cudagraph_with_nonreentrant_gc",
+        test_full_lora_model_vision_offload_restore_and_cudagraph_with_nonreentrant_gc,
+    )
+    record_check(
+        checks,
+        "cudagraph_with_nonzero_lora_dropout_and_preserve_rng_state",
+        test_cudagraph_with_nonzero_lora_dropout_and_preserve_rng_state,
+    )
+    return {"checks": checks}
+
+
 if __name__ == "__main__":
-    test_triton_softcap_linear_ce_and_compaction_parity()
-    test_triton_token_metrics_parity()
-    test_triton_muse_block_ops_parity()
-    test_fast_lora_horizontal_fusion_and_packed_swiglu_parity()
-    test_fast_lora_nonzero_dropout_exact_parity()
-    test_full_lora_model_vision_offload_restore_and_cudagraph_with_nonreentrant_gc()
-    test_cudagraph_with_nonzero_lora_dropout_and_preserve_rng_state()
-    print("ALL_MUSE_GLIMMER_GPU_TESTS_PASSED")
+    run()

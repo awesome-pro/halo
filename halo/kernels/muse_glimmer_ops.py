@@ -50,10 +50,7 @@ def _as_2d_rows(t: torch.Tensor) -> torch.Tensor:
 
 if triton is not None:
 
-    @triton.jit(
-        do_not_specialize=["n_rows", "width", "stride_x", "eps"],
-        do_not_specialize_on_alignment=["x_ptr", "w_ptr", "out_ptr"],
-    )
+    @triton.jit(do_not_specialize=["n_rows", "eps"])
     def _rms_norm_fwd_kernel(
         x_ptr,
         w_ptr,
@@ -81,10 +78,7 @@ if triton is not None:
             y = y * w
         tl.store(out_ptr + row * width + cols, y.to(out_ptr.dtype.element_ty), mask=mask)
 
-    @triton.jit(
-        do_not_specialize=["n_rows", "width", "stride_x", "stride_dy"],
-        do_not_specialize_on_alignment=["x_ptr", "w_ptr", "dy_ptr", "dx_ptr"],
-    )
+    @triton.jit(do_not_specialize=["n_rows"])
     def _rms_norm_bwd_dx_kernel(
         x_ptr,
         w_ptr,
@@ -117,10 +111,7 @@ if triton is not None:
         dx = rstd * (u - x_norm * dot)
         tl.store(dx_ptr + row * width + cols, dx.to(dx_ptr.dtype.element_ty), mask=mask)
 
-    @triton.jit(
-        do_not_specialize=["n_rows", "width", "stride_x", "stride_dy", "n_progs"],
-        do_not_specialize_on_alignment=["x_ptr", "w_ptr", "dy_ptr", "dx_ptr", "partial_dw_ptr"],
-    )
+    @triton.jit(do_not_specialize=["n_rows", "n_progs"])
     def _rms_norm_bwd_dx_dw_kernel(
         x_ptr,
         w_ptr,
@@ -157,10 +148,7 @@ if triton is not None:
             row += n_progs
         tl.store(partial_dw_ptr + pid * width + cols, dw_acc, mask=mask)
 
-    @triton.jit(
-        do_not_specialize=["n_rows", "width", "stride_r", "stride_x", "eps"],
-        do_not_specialize_on_alignment=["res_ptr", "x_ptr", "w_ptr", "out_ptr"],
-    )
+    @triton.jit(do_not_specialize=["n_rows", "eps"])
     def _post_norm_res_add_fwd_kernel(
         res_ptr,
         x_ptr,
@@ -189,10 +177,7 @@ if triton is not None:
         out = (res + y_post).to(out_ptr.dtype.element_ty)
         tl.store(out_ptr + row * width + cols, out, mask=mask)
 
-    @triton.jit(
-        do_not_specialize=["n_rows", "width", "stride_r", "stride_x", "post_eps", "pre_eps"],
-        do_not_specialize_on_alignment=["res_ptr", "x_ptr", "w_post_ptr", "w_pre_ptr", "new_res_ptr", "mlp_in_ptr"],
-    )
+    @triton.jit(do_not_specialize=["n_rows", "post_eps", "pre_eps"])
     def _sandwich_norm_res_fwd_kernel(
         res_ptr,
         x_ptr,
@@ -236,19 +221,7 @@ if triton is not None:
         mlp_in = (nr_f * rstd2 * w2).to(out_ty)
         tl.store(mlp_in_ptr + row * width + cols, mlp_in, mask=mask)
 
-    @triton.jit(
-        do_not_specialize=["n_rows", "width", "stride_x", "stride_dnr", "stride_dmi"],
-        do_not_specialize_on_alignment=[
-            "x_ptr",
-            "new_res_ptr",
-            "w_post_ptr",
-            "w_pre_ptr",
-            "dnr_ptr",
-            "dmi_ptr",
-            "dres_ptr",
-            "dx_ptr",
-        ],
-    )
+    @triton.jit(do_not_specialize=["n_rows"])
     def _sandwich_norm_res_bwd_dx_kernel(
         x_ptr,
         new_res_ptr,
@@ -306,19 +279,7 @@ if triton is not None:
             dx = rstd1 * (u1 - x_norm * dot1)
             tl.store(dx_ptr + row * width + cols, dx.to(dx_ptr.dtype.element_ty), mask=mask)
 
-    @triton.jit(
-        do_not_specialize=["n_rows", "width", "stride_x", "stride_dnr", "stride_dmi", "n_progs"],
-        do_not_specialize_on_alignment=[
-            "x_ptr",
-            "new_res_ptr",
-            "w_post_ptr",
-            "w_pre_ptr",
-            "dnr_ptr",
-            "dmi_ptr",
-            "dres_ptr",
-            "dx_ptr",
-        ],
-    )
+    @triton.jit(do_not_specialize=["n_rows", "n_progs"])
     def _sandwich_norm_res_bwd_all_kernel(
         x_ptr,
         new_res_ptr,
@@ -503,26 +464,7 @@ if triton is not None:
         tl.store(dx_base + d_offs[None, :], dx1.to(dx_ty), mask=mask)
         tl.store(dx_base + half_dim + d_offs[None, :], dx2.to(dx_ty), mask=mask)
 
-    @triton.jit(
-        do_not_specialize=[
-            "n_tokens",
-            "seq_len",
-            "n_q_heads",
-            "n_k_heads",
-            "n_q_groups",
-            "stride_qt",
-            "stride_qh",
-            "stride_kt",
-            "stride_kh",
-            "stride_cb",
-            "stride_cs",
-            "stride_sb",
-            "stride_ss",
-            "qk_scale",
-            "eps",
-        ],
-        do_not_specialize_on_alignment=["q_ptr", "k_ptr", "cos_ptr", "sin_ptr", "qo_ptr", "ko_ptr"],
-    )
+    @triton.jit(do_not_specialize=["n_tokens", "seq_len", "n_q_heads", "n_k_heads", "n_q_groups", "qk_scale", "eps"])
     def _qk_norm_rope_bshd_fwd_kernel(
         q_ptr,
         k_ptr,
@@ -618,38 +560,7 @@ if triton is not None:
                 HEADS_PER_BLK=HEADS_PER_BLK,
             )
 
-    @triton.jit(
-        do_not_specialize=[
-            "n_tokens",
-            "seq_len",
-            "n_q_heads",
-            "n_k_heads",
-            "n_q_groups",
-            "stride_qt",
-            "stride_qh",
-            "stride_kt",
-            "stride_kh",
-            "stride_dqt",
-            "stride_dqh",
-            "stride_dkt",
-            "stride_dkh",
-            "stride_cb",
-            "stride_cs",
-            "stride_sb",
-            "stride_ss",
-            "qk_scale",
-        ],
-        do_not_specialize_on_alignment=[
-            "q_ptr",
-            "k_ptr",
-            "cos_ptr",
-            "sin_ptr",
-            "dqo_ptr",
-            "dko_ptr",
-            "dq_ptr",
-            "dk_ptr",
-        ],
-    )
+    @triton.jit(do_not_specialize=["n_tokens", "seq_len", "n_q_heads", "n_k_heads", "n_q_groups", "qk_scale"])
     def _qk_norm_rope_bshd_bwd_kernel(
         q_ptr,
         k_ptr,
@@ -758,10 +669,7 @@ if triton is not None:
                     HEADS_PER_BLK=HEADS_PER_BLK,
                 )
 
-    @triton.jit(
-        do_not_specialize=["n_rows", "width", "stride_a", "stride_g"],
-        do_not_specialize_on_alignment=["a_ptr", "g_ptr", "out_ptr"],
-    )
+    @triton.jit(do_not_specialize=["n_rows"])
     def _sigmoid_gate_2d_fwd_kernel(
         a_ptr,
         g_ptr,
@@ -784,10 +692,7 @@ if triton is not None:
             out = a * tl.sigmoid(g)
             tl.store(out_ptr + row * width + cols, out.to(out_ptr.dtype.element_ty), mask=mask)
 
-    @triton.jit(
-        do_not_specialize=["n_rows", "width", "stride_a", "stride_g", "stride_dy", "need_a", "need_g"],
-        do_not_specialize_on_alignment=["a_ptr", "g_ptr", "dy_ptr", "da_ptr", "dg_ptr"],
-    )
+    @triton.jit(do_not_specialize=["n_rows", "need_a", "need_g"])
     def _sigmoid_gate_2d_bwd_kernel(
         a_ptr,
         g_ptr,
