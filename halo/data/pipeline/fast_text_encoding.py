@@ -10,6 +10,7 @@ import os
 import re
 import struct
 import sys
+import weakref
 from collections import defaultdict
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -33,6 +34,7 @@ from halo.data.pipeline._native_data import (
     effective_native_threads,
     get_native_lib,
 )
+from halo.data.pipeline.map_cache_key import tokenizer_backend_structural_signature
 from halo.env import env_pinned
 from halo.hardware import available_host_ram_bytes
 from halo.model_loading.tokenizer_backend import GigatokenTokenizerProxy
@@ -564,20 +566,22 @@ def _can_keep_scratch_in_memory(estimated_bytes: int) -> bool:
 def _read_unmodified_tokenizer_json_bytes(tokenizer: PreTrainedTokenizerBase, backend: Any) -> bytes | None:
     """Read local ``tokenizer.json`` bytes directly when stamped unmodified, avoiding Rust->JSON re-serialization."""
     info = getattr(tokenizer, "_halo_tokenizer_json_path", None)
-    if info is not None:
-        tj_path, expected_size, expected_mtime, expected_base_vocab, expected_n_added = info
-        try:
-            st = os.stat(tj_path)
-            if (
-                st.st_size == expected_size
-                and st.st_mtime_ns == expected_mtime
-                and backend.get_vocab_size(with_added_tokens=False) == expected_base_vocab
-                and len(backend.get_added_tokens_decoder()) == expected_n_added
-            ):
-                with open(tj_path, "rb") as fh:
-                    return fh.read()
-        except OSError:
-            pass
+    if info is None:
+        return None
+    try:
+        tj_path, expected_size, expected_mtime, expected_backend_ref, expected_sig = info
+        if isinstance(expected_backend_ref, weakref.ReferenceType) and expected_backend_ref() is not backend:
+            return None
+        st = os.stat(tj_path)
+        if (
+            st.st_size == expected_size
+            and st.st_mtime_ns == expected_mtime
+            and tokenizer_backend_structural_signature(backend, include_call_state=True) == expected_sig
+        ):
+            with open(tj_path, "rb") as fh:
+                return fh.read()
+    except Exception:
+        return None
     return None
 
 
@@ -754,9 +758,7 @@ def _encode_arrow_chunk_native(
         flat_ids = pa.Array.from_buffers(pa.int32(), ntoks, [None, ids_buf])
         ids_list_arr = pa.ListArray.from_arrays(offs_arr, flat_ids)
         if include_attention_mask:
-            mask_arr = pa.ListArray.from_arrays(
-                offs_arr, pa.array(np.ones(ntoks, dtype=np.int8), type=pa.int8())
-            )
+            mask_arr = pa.ListArray.from_arrays(offs_arr, pa.array(np.ones(ntoks, dtype=np.int8), type=pa.int8()))
             return pa.RecordBatch.from_arrays([ids_list_arr, mask_arr], schema=schema), kept
         return pa.RecordBatch.from_arrays([ids_list_arr], schema=schema), kept
     finally:
@@ -1384,6 +1386,13 @@ def encode_text_dataset_to_cache(
     if use_fast_backend and (pa.types.is_string(col.type) or pa.types.is_large_string(col.type)):
         native_model = _try_build_native_bpe_model(tokenizer)
         if native_model is not None:
+            logger.info(
+                "Encoding %d text rows via native C99 ByteLevel-BPE (pattern=%d, bmp=%s, threads=%d).",
+                n_rows,
+                native_model.pattern_id,
+                native_model.enable_bmp,
+                effective_native_threads(num_proc),
+            )
             with env_pinned("TOKENIZERS_PARALLELISM", "false"), _raw_text_backend(backend, split_special_tokens):
                 return _encode_native_dataset(
                     col=col,
@@ -1399,6 +1408,12 @@ def encode_text_dataset_to_cache(
                 )
 
     regex_spec = _try_build_regex_cache_spec(tokenizer) if use_fast_backend else None
+    fallback_mode = (
+        "regex-cached Rust"
+        if regex_spec is not None
+        else ("batched Rust" if backend is not None else "Python __call__")
+    )
+    logger.info("Encoding %d text rows via %s fallback.", n_rows, fallback_mode)
 
     with env_pinned("TOKENIZERS_PARALLELISM", "false"), _raw_text_backend(backend, split_special_tokens):
         if _can_use_fork_pool(num_proc, n_rows):

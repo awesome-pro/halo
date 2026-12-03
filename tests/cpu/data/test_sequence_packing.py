@@ -6,7 +6,11 @@ import pyarrow as pa
 import pytest
 from trl.data_utils import _pack_bfd
 
-from halo.data.pipeline.sequence_packing import _BITMASK_MAX_SEQ_LENGTH, pack_bfd_table
+from halo.data.pipeline.sequence_packing import (
+    _BITMASK_MAX_SEQ_LENGTH,
+    pack_bfd_batches_native,
+    pack_bfd_table,
+)
 
 
 def _random_table(
@@ -114,8 +118,6 @@ def test_pack_bfd_table_rejects_invalid_overflow_mode():
 @pytest.mark.parametrize("overflow", ["truncate", "split"])
 def test_pack_bfd_batches_native_matches_trl_across_multiple_batches(overflow):
     """Multi-batch parallel C99 BFD packing matches TRL's per-batch ``_pack_bfd`` bit for bit."""
-    from halo.data.pipeline.sequence_packing import pack_bfd_batches_native
-
     table = _random_table(99, 2503, 64, value_type=pa.int32(), list_type_fn=pa.list_)
     got = pack_bfd_batches_native(table, seq_length=64, on_seq_length_overflow=overflow, batch_rows=1000, num_proc=4)
     if got is None:

@@ -7,18 +7,24 @@ compiler is available.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
-import logging
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
 
-logger = logging.getLogger(__name__)
+import numpy as np
+
+from halo.env import env_flag
+from halo.log import info_logger
+
+logger = info_logger(__name__)
 
 # Pre-tokenizer regex family IDs shared with the C99 scanner.
 PATTERN_MISTRAL = 0  # Mistral Small 4, Nemotron 3.5
@@ -3177,7 +3183,6 @@ def build_safe_bmp_cls_table() -> bytes:
     global _bmp_cls_table_cache
     if _bmp_cls_table_cache is not None:
         return _bmp_cls_table_cache
-    import unicodedata
 
     tbl = bytearray(65536)
     # Safe frozen BMP blocks covering >95% of non-ASCII text in English/European web corpora.
@@ -3202,10 +3207,8 @@ def build_safe_bmp_cls_table() -> bytes:
                 tbl[cp] = CLS_UPPER
             elif cat in ("Nd", "Nl", "No"):
                 tbl[cp] = CLS_DIGIT
-            elif cat[0] in ("P", "S"):
-                # Verify it isn't whitespace (all P* and S* are non-whitespace).
-                if not ch.isspace():
-                    tbl[cp] = CLS_PUNCT
+            elif cat[0] in ("P", "S") and not ch.isspace():
+                tbl[cp] = CLS_PUNCT
     _bmp_cls_table_cache = bytes(tbl)
     return _bmp_cls_table_cache
 
@@ -3225,7 +3228,17 @@ def _configure_signatures(lib: ctypes.CDLL) -> None:
     lib.halo_hash_bytes_parallel.restype = None
 
     lib.halo_parquet_col_prepare.argtypes = [
-        c_u8p, c_sz, c_i64p, c_i64p, c_i32p, c_i32, c_i64, c_i32, c_i32, c_i32, c_i64p
+        c_u8p,
+        c_sz,
+        c_i64p,
+        c_i64p,
+        c_i32p,
+        c_i32,
+        c_i64,
+        c_i32,
+        c_i32,
+        c_i32,
+        c_i64p,
     ]
     lib.halo_parquet_col_prepare.restype = c_vp
 
@@ -3239,7 +3252,19 @@ def _configure_signatures(lib: ctypes.CDLL) -> None:
     lib.halo_bpe_model_free.restype = None
 
     lib.halo_bpe_encode_start.argtypes = [
-        c_vp, c_u8p, c_vp, c_u8p, c_i64, c_i32, c_vp, c_i32, c_i32, c_i32, c_i32, c_i32p, c_i32p
+        c_vp,
+        c_u8p,
+        c_vp,
+        c_u8p,
+        c_i64,
+        c_i32,
+        c_vp,
+        c_i32,
+        c_i32,
+        c_i32,
+        c_i32,
+        c_i32p,
+        c_i32p,
     ]
     lib.halo_bpe_encode_start.restype = c_vp
 
@@ -3256,7 +3281,20 @@ def _configure_signatures(lib: ctypes.CDLL) -> None:
     lib.halo_bfd_plan.restype = c_vp
 
     lib.halo_bfd_materialize.argtypes = [
-        c_vp, c_i32, c_up, c_up, c_up, c_i32p, c_i32p, c_vp, c_vp, c_i32, c_i32, c_i32, c_i64, c_i32
+        c_vp,
+        c_i32,
+        c_up,
+        c_up,
+        c_up,
+        c_i32p,
+        c_i32p,
+        c_vp,
+        c_vp,
+        c_i32,
+        c_i32,
+        c_i32,
+        c_i64,
+        c_i32,
     ]
     lib.halo_bfd_materialize.restype = None
 
@@ -3286,7 +3324,9 @@ def _split_c_units() -> tuple[tuple[str, str], ...]:
     i3 = _C_SOURCE.index(_C_SPLIT_MARKERS[2])
     i4 = _C_SOURCE.index(_C_SPLIT_MARKERS[3])
     i5 = _C_SOURCE.index(_C_SPLIT_MARKERS[4])
-    bpe_defs_end = _C_SOURCE.index("/* Minimal strict JSON helpers for parsing tokenizer.json vocab & merges cleanly */", i1)
+    bpe_defs_end = _C_SOURCE.index(
+        "/* Minimal strict JSON helpers for parsing tokenizer.json vocab & merges cleanly */", i1
+    )
     bpe_defs = _C_BPE_HEADER + _C_SOURCE[i1:bpe_defs_end]
     # Extract EncodeHandle / EncodeChunk / IslandRec struct definitions + free_encode_handle for the materialize unit.
     enc_structs_end = _C_SOURCE.index("static int push_island(", i3)
@@ -3319,11 +3359,19 @@ def get_native_lib() -> ctypes.CDLL | None:
         if _lib_loaded:
             return _lib_instance
         _lib_loaded = True
-        if os.environ.get("HALO_DISABLE_NATIVE_DATA") == "1" or sys.platform != "linux":
+        if env_flag("HALO_DISABLE_NATIVE_DATA"):
+            logger.info(
+                "Native C99 data kernels disabled via HALO_DISABLE_NATIVE_DATA; using Python/PyArrow fallback."
+            )
+            return None
+        if sys.platform != "linux":
+            logger.info("Native C99 data kernels unavailable on %s; using Python/PyArrow fallback.", sys.platform)
             return None
         cc = shutil.which("gcc") or shutil.which("cc")
         if cc is None:
+            logger.info("Native C99 data kernels unavailable (no gcc/cc found); using Python/PyArrow fallback.")
             return None
+        t0 = time.perf_counter()
         try:
             units = _split_c_units()
             with tempfile.TemporaryDirectory(prefix="halo_native_") as tmp:
@@ -3357,8 +3405,13 @@ def get_native_lib() -> ctypes.CDLL | None:
                 lib = ctypes.CDLL(so_path)
                 _configure_signatures(lib)
                 _lib_instance = lib
+                logger.info(
+                    "Compiled native C99 data kernels in %.0f ms (%s).",
+                    (time.perf_counter() - t0) * 1000.0,
+                    os.path.basename(cc),
+                )
         except Exception as exc:
-            logger.debug("Native C99 data acceleration unavailable (%s); using Python fallback.", exc)
+            logger.warning("Native C99 data kernel compilation failed (%s); using Python/PyArrow fallback.", exc)
             _lib_instance = None
         return _lib_instance
 
@@ -3376,7 +3429,7 @@ def effective_native_threads(requested: int | None = None) -> int:
 
 def start_native_compile_async() -> threading.Thread | None:
     """Kick off background compilation of the C99 library (must be joined before process exit)."""
-    if _lib_loaded or os.environ.get("HALO_DISABLE_NATIVE_DATA") == "1" or sys.platform != "linux":
+    if _lib_loaded or env_flag("HALO_DISABLE_NATIVE_DATA") or sys.platform != "linux":
         return None
     t = threading.Thread(target=get_native_lib, daemon=True)
     t.start()
@@ -3396,10 +3449,8 @@ class NativeBpeModel:
         handle = getattr(self, "handle", None)
         if handle:
             self.handle = None
-            try:
+            with contextlib.suppress(Exception):
                 self.lib.halo_bpe_model_free(handle)
-            except Exception:
-                pass
 
 
 def build_native_bpe_model(
@@ -3423,8 +3474,6 @@ def build_native_bpe_model(
         offs[i] = pos
         pos += len(part)
     offs[len(added_parts)] = pos
-
-    import numpy as np
 
     json_arr = np.frombuffer(json_bytes, dtype=np.uint8)
     bmp_arr = np.frombuffer(bmp_table, dtype=np.uint8) if bmp_table is not None else None

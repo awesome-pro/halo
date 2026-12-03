@@ -9,6 +9,7 @@ import inspect
 import json
 import logging
 import types
+import weakref
 from collections.abc import Callable
 from typing import Any
 
@@ -96,22 +97,81 @@ def _rust_backend_canonical_str(backend: RustTokenizer) -> str:
             backend.enable_truncation(**orig_truncation)
 
 
+def tokenizer_backend_structural_signature(backend: Any, *, include_call_state: bool = False) -> tuple[Any, ...]:
+    """Cheap structural fingerprint of a Rust ``tokenizers.Tokenizer`` covering components, model, and added tokens.
+
+    Used to verify that an in-memory backend has not been mutated since local ``tokenizer.json`` load (even when
+    ``base_vocab_size`` and ``len(added_tokens_decoder)`` stay unchanged).
+    """
+    base_vocab_size = backend.get_vocab_size(with_added_tokens=False)
+    added = backend.get_added_tokens_decoder()
+    added_items = sorted(
+        (tid, tok.content, tok.single_word, tok.lstrip, tok.rstrip, tok.normalized, tok.special)
+        for tid, tok in added.items()
+    )
+    added_digest = hashlib.md5(repr(added_items).encode("utf-8")).hexdigest()
+    norm_state = backend.normalizer.__getstate__() if backend.normalizer is not None else None
+    pre_state = backend.pre_tokenizer.__getstate__() if backend.pre_tokenizer is not None else None
+    post_state = backend.post_processor.__getstate__() if backend.post_processor is not None else None
+    dec_state = backend.decoder.__getstate__() if backend.decoder is not None else None
+    encode_special = bool(getattr(backend, "encode_special_tokens", False))
+
+    model = backend.model
+    model_attrs = (
+        type(model).__name__,
+        getattr(model, "dropout", None),
+        getattr(model, "ignore_merges", None),
+        getattr(model, "unk_token", None),
+        getattr(model, "continuing_subword_prefix", None),
+        getattr(model, "end_of_word_suffix", None),
+        getattr(model, "fuse_unk", None),
+        getattr(model, "byte_fallback", None),
+    )
+    if base_vocab_size > 0:
+        step = max(1, base_vocab_size // 32)
+        sample_ids = list(range(0, base_vocab_size, step))
+        if sample_ids[-1] != base_vocab_size - 1:
+            sample_ids.append(base_vocab_size - 1)
+        sample_vocab = tuple(backend.id_to_token(i) for i in sample_ids)
+    else:
+        sample_vocab = ()
+    try:
+        merge_probe = tuple(tuple(tok.id for tok in model.tokenize(s)) for s in ("the", "and", "aaaa"))
+    except Exception:
+        merge_probe = None
+
+    core = (
+        base_vocab_size,
+        len(added),
+        added_digest,
+        norm_state,
+        pre_state,
+        post_state,
+        dec_state,
+        encode_special,
+        model_attrs,
+        sample_vocab,
+        merge_probe,
+    )
+    if not include_call_state:
+        return core
+    trunc = backend.truncation
+    pad = backend.padding
+    trunc_sig = tuple(sorted(trunc.items())) if isinstance(trunc, dict) else trunc
+    pad_sig = tuple(sorted(pad.items())) if isinstance(pad, dict) else pad
+    return (*core, trunc_sig, pad_sig)
+
+
 def _fast_stamped_tokenizer_sig(val: Any, backend: RustTokenizer) -> str | None:
     """Return the precomputed file-content digest when ``backend`` is unmodified since local load."""
     stamp = getattr(val, "_halo_tokenizer_json_stamp", None)
     if stamp is None:
         return None
-    base_vocab_size, n_added, norm_state, pre_state, post_state, digest = stamp
+    backend_ref, expected_sig, digest = stamp
     try:
-        if (
-            backend.get_vocab_size(with_added_tokens=False) != base_vocab_size
-            or len(backend.get_added_tokens_decoder()) != n_added
-        ):
+        if isinstance(backend_ref, weakref.ReferenceType) and backend_ref() is not backend:
             return None
-        cur_norm = backend.normalizer.__getstate__() if backend.normalizer is not None else None
-        cur_pre = backend.pre_tokenizer.__getstate__() if backend.pre_tokenizer is not None else None
-        cur_post = backend.post_processor.__getstate__() if backend.post_processor is not None else None
-        if cur_norm == norm_state and cur_pre == pre_state and cur_post == post_state:
+        if tokenizer_backend_structural_signature(backend, include_call_state=False) == expected_sig:
             return digest
     except Exception:
         return None

@@ -504,9 +504,10 @@ def coordinated_pack(
                     return Dataset(native_table, fingerprint=fp)
                 tmp_path = f"{out_cache}.tmp-{os.getpid()}"
                 ipc_opts = pa.ipc.IpcWriteOptions(use_threads=False)
-                with pa.OSFile(tmp_path, "wb") as sink, pa.ipc.new_stream(
-                    sink, native_table.schema, options=ipc_opts
-                ) as writer:
+                with (
+                    pa.OSFile(tmp_path, "wb") as sink,
+                    pa.ipc.new_stream(sink, native_table.schema, options=ipc_opts) as writer,
+                ):
                     for batch in native_table.to_batches():
                         writer.write_batch(batch)
                 os.replace(tmp_path, out_cache)
@@ -521,7 +522,11 @@ def coordinated_pack(
         )
 
     packed = coordinated_dataset_operation(
-        pack_rows, dataset=dataset, operation_name=operation_name, num_proc=map_num_proc, cache_file_name=cache_file_name
+        pack_rows,
+        dataset=dataset,
+        operation_name=operation_name,
+        num_proc=map_num_proc,
+        cache_file_name=cache_file_name,
     )
     # TRL's own restore: the input's format, its format columns joined by the ones the packer added.
     source_format = documents.format

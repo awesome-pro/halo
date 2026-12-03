@@ -8,6 +8,8 @@ import logging
 import os
 import shutil
 import sys
+import threading
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
@@ -20,11 +22,17 @@ from huggingface_hub.errors import EntryNotFoundError, RepositoryNotFoundError
 from tokenizers import Tokenizer as RustTokenizer
 from transformers import AutoConfig, AutoProcessor, AutoTokenizer, PreTrainedTokenizer
 
+try:
+    from transformers import TokenizersBackend as _TokenizersBackend
+except ImportError:
+    _TokenizersBackend = None
+
 from halo.checkpoint.atomic import DISPLACED_SUFFIX, clear_staging_path
 from halo.data.collators.collator_rules import reject_unpackable_family
 from halo.data.conversation import TEMPLATE_COLUMN_KNOBS
 from halo.data.pipeline._native_data import start_native_compile_async
 from halo.data.pipeline.coordinated_map import dataset_num_proc_override, ensure_cache_dir, scratch_dataset_maps
+from halo.data.pipeline.map_cache_key import tokenizer_backend_structural_signature
 from halo.data.preprocessed.metadata import PreprocessingConfig
 from halo.data.preprocessed.preparation import preprocess_dataset
 from halo.data.render_columns import reject_missing_render_column
@@ -86,29 +94,47 @@ def apply_tokenizer_overrides(tokenizer, config: PreprocessingConfig) -> None:
         tokenizer.pad_token = tokenizer.eos_token
 
 
-def _stamp_local_tokenizer_json(tokenizer: Any, model_dir: str, digest_holder: list[str]) -> None:
+def _local_dir_has_external_token_overrides(model_dir: str) -> bool:
+    """True when ``model_dir`` carries extra token files outside ``tokenizer.json`` that mutate the backend at load."""
+    if os.path.isfile(os.path.join(model_dir, "added_tokens.json")) or os.path.isfile(
+        os.path.join(model_dir, "special_tokens_map.json")
+    ):
+        return True
+    tc_path = os.path.join(model_dir, "tokenizer_config.json")
+    if os.path.isfile(tc_path):
+        try:
+            with open(tc_path, encoding="utf-8") as fh:
+                cfg = json.load(fh)
+            if cfg.get("added_tokens_decoder"):
+                return True
+        except Exception:
+            return True
+    return False
+
+
+def _stamp_local_tokenizer_json(
+    tokenizer: Any,
+    model_dir: str,
+    digest_holder: list[str],
+    pre_override_sig: tuple[Any, ...] | None = None,
+) -> None:
     """Attach a verified local ``tokenizer.json`` stamp so downstream cache-key hashing and BPE loading avoid a
     redundant 17 MB Rust->JSON serialization round-trip."""
     backend = getattr(tokenizer, "backend_tokenizer", None)
     if not isinstance(backend, RustTokenizer) or not digest_holder:
         return
+    if _local_dir_has_external_token_overrides(model_dir):
+        return
     tj_path = os.path.join(model_dir, "tokenizer.json")
     try:
         st = os.stat(tj_path)
-        base_vocab_size = backend.get_vocab_size(with_added_tokens=False)
-        n_added = len(backend.get_added_tokens_decoder())
-        norm_state = backend.normalizer.__getstate__() if backend.normalizer is not None else None
-        pre_state = backend.pre_tokenizer.__getstate__() if backend.pre_tokenizer is not None else None
-        post_state = backend.post_processor.__getstate__() if backend.post_processor is not None else None
-        tokenizer._halo_tokenizer_json_stamp = (
-            base_vocab_size,
-            n_added,
-            norm_state,
-            pre_state,
-            post_state,
-            digest_holder[0],
-        )
-        tokenizer._halo_tokenizer_json_path = (tj_path, st.st_size, st.st_mtime_ns, base_vocab_size, n_added)
+        full_sig = tokenizer_backend_structural_signature(backend, include_call_state=True)
+        if pre_override_sig is not None and full_sig != pre_override_sig:
+            return
+        core_sig = tokenizer_backend_structural_signature(backend, include_call_state=False)
+        backend_ref = weakref.ref(backend)
+        tokenizer._halo_tokenizer_json_stamp = (backend_ref, core_sig, digest_holder[0])
+        tokenizer._halo_tokenizer_json_path = (tj_path, st.st_size, st.st_mtime_ns, backend_ref, full_sig)
     except Exception:
         pass
 
@@ -116,6 +142,8 @@ def _stamp_local_tokenizer_json(tokenizer: Any, model_dir: str, digest_holder: l
 def _try_load_local_tokenizers_backend(model_dir: str) -> PreTrainedTokenizer | None:
     """Fast-path local ``TokenizersBackend`` loader that skips ``PreTrainedTokenizerBase``'s full Python
     ``json.load(tokenizer.json)`` parse and avoids redundant re-registration of already-loaded added tokens."""
+    if _TokenizersBackend is None:
+        return None
     tj_path = os.path.join(model_dir, "tokenizer.json")
     tc_path = os.path.join(model_dir, "tokenizer_config.json")
     if not (os.path.isfile(tj_path) and os.path.isfile(tc_path)):
@@ -123,10 +151,6 @@ def _try_load_local_tokenizers_backend(model_dir: str) -> PreTrainedTokenizer | 
     if os.path.isfile(os.path.join(model_dir, "added_tokens.json")) or os.path.isfile(
         os.path.join(model_dir, "special_tokens_map.json")
     ):
-        return None
-    try:
-        from transformers import TokenizersBackend
-    except ImportError:
         return None
     try:
         with open(tc_path, encoding="utf-8") as fh:
@@ -151,7 +175,7 @@ def _try_load_local_tokenizers_backend(model_dir: str) -> PreTrainedTokenizer | 
     init_kwargs["added_tokens_decoder"] = {}
     init_kwargs["name_or_path"] = model_dir
     init_kwargs["local_files_only"] = True
-    tok = TokenizersBackend(tokenizer_file=tj_path, **init_kwargs)
+    tok = _TokenizersBackend(tokenizer_file=tj_path, **init_kwargs)
     return tok
 
 
@@ -164,7 +188,6 @@ def load_tokenizer(config: PreprocessingConfig) -> PreTrainedTokenizer:
     model_path = config.model_name_or_path
     tj_path = os.path.join(model_path, "tokenizer.json") if os.path.isdir(model_path) else None
     if tj_path is not None and os.path.isfile(tj_path):
-        import threading
 
         def _hash_tj() -> None:
             try:
@@ -176,6 +199,7 @@ def load_tokenizer(config: PreprocessingConfig) -> PreTrainedTokenizer:
         hash_thread = threading.Thread(target=_hash_tj, daemon=True)
         hash_thread.start()
 
+    pre_override_sig = None
     try:
         tokenizer = None
         if os.path.isdir(model_path) and not config.trust_remote_code:
@@ -185,6 +209,10 @@ def load_tokenizer(config: PreprocessingConfig) -> PreTrainedTokenizer:
                 tokenizer = None
         if tokenizer is None:
             tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=config.trust_remote_code)
+        backend = getattr(tokenizer, "backend_tokenizer", None)
+        if tj_path is not None and isinstance(backend, RustTokenizer):
+            with contextlib.suppress(Exception):
+                pre_override_sig = tokenizer_backend_structural_signature(backend, include_call_state=True)
         apply_tokenizer_overrides(tokenizer, config)
     finally:
         if hash_thread is not None:
@@ -193,7 +221,7 @@ def load_tokenizer(config: PreprocessingConfig) -> PreTrainedTokenizer:
             compile_thread.join()
 
     if tj_path is not None:
-        _stamp_local_tokenizer_json(tokenizer, model_path, digest_holder)
+        _stamp_local_tokenizer_json(tokenizer, model_path, digest_holder, pre_override_sig)
 
     logger.info(f"Tokenizer vocab size: {len(tokenizer)}")
     logger.info(f"Pad token: {tokenizer.pad_token}")

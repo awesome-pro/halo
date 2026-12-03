@@ -1,28 +1,36 @@
 #!/usr/bin/env python
 """Bit-exact parity and edge-case tests for batched raw-text tokenization (:mod:`halo.data.pipeline.fast_text_encoding`)."""
 
+import hashlib
 import multiprocessing as mp
 import os
 
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from datasets import Dataset
-from tokenizers import AddedToken, Regex, Tokenizer, normalizers, pre_tokenizers
+from tokenizers import AddedToken, Regex, Tokenizer, decoders, normalizers, pre_tokenizers, processors
 from tokenizers.models import BPE
 from transformers import PreTrainedTokenizerFast
 
+from halo.data.pipeline._native_data import get_native_lib
 from halo.data.pipeline.coordinated_map import coordinated_pack
 from halo.data.pipeline.fast_text_encoding import (
     _encode_fork_parallel,
     _output_schema,
     _raw_text_backend,
+    _read_unmodified_tokenizer_json_bytes,
     _try_build_regex_cache_spec,
     encode_text_dataset_to_cache,
     lower_unicode_regex_to_ascii,
 )
+from halo.data.pipeline.map_cache_key import _fast_stamped_tokenizer_sig
 from halo.data.pipeline.rejected_rows import is_valid_example
 from halo.data.pipeline.text_rows import build_text_row_processor
 from halo.data.preprocessed.metadata import PreprocessingConfig
+from halo.data.preprocessed.prepare_dataset_tool import _stamp_local_tokenizer_json
 from halo.data.preprocessed.tokenization import tokenize_dataset
+from halo.data.sources.loading import _read_parquet_fast
 from tests.common.tiny_models import word_level_tokenizer
 
 # Exact pre-tokenizer regexes of the Mistral/Nemotron, GPT-OSS/Inkling2, and Qwen3 families.
@@ -383,8 +391,6 @@ def test_lower_unicode_regex_returns_none_for_unsupported_unicode_class():
 )
 def test_native_bpe_matches_python_fallback_bit_for_bit(pattern, ignore_merges, nfc, monkeypatch, tmp_path):
     """When native C99 acceleration is available, it produces bit-identical IDs to the Python fallback."""
-    from halo.data.pipeline._native_data import get_native_lib
-
     if get_native_lib() is None:
         pytest.skip("C99 native acceleration unavailable")
 
@@ -420,11 +426,6 @@ def test_native_bpe_matches_python_fallback_bit_for_bit(pattern, ignore_merges, 
 
 def test_native_parquet_reader_matches_pyarrow_and_falls_back_on_nulls(tmp_path):
     """Parallel C99 Snappy Parquet decoding matches ``pq.read_table`` bit for bit and falls back on nulls/ints."""
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
-    from halo.data.sources.loading import _read_parquet_fast
-
     texts = [f"Doc {i}: don’t “quote” — café {i * 7} " + ("abc " * (i % 17)) for i in range(2500)]
     ids = [f"id-{i:05d}" for i in range(2500)]
     tbl = pa.table({"id": pa.array(ids, type=pa.string()), "text": pa.array(texts, type=pa.string())})
@@ -442,6 +443,95 @@ def test_native_parquet_reader_matches_pyarrow_and_falls_back_on_nulls(tmp_path)
     pq.write_table(null_tbl, null_path, compression="SNAPPY")
     got_null, _ = _read_parquet_fast(null_path)
     assert got_null.equals(pq.read_table(null_path))
+
+
+def _save_and_stamp_tokenizer(tmp_path, name: str, tokenizer: PreTrainedTokenizerFast) -> PreTrainedTokenizerFast:
+    model_dir = tmp_path / name
+    model_dir.mkdir()
+    tj_path = model_dir / "tokenizer.json"
+    tokenizer.backend_tokenizer.save(str(tj_path))
+    digest = hashlib.md5(tj_path.read_bytes()).hexdigest()[:16]
+    _stamp_local_tokenizer_json(tokenizer, str(model_dir), [digest])
+    assert _read_unmodified_tokenizer_json_bytes(tokenizer, tokenizer.backend_tokenizer) is not None
+    assert _fast_stamped_tokenizer_sig(tokenizer, tokenizer.backend_tokenizer) == digest
+    return tokenizer
+
+
+def test_unmodified_tokenizer_json_shortcut_rejects_same_size_in_memory_mutations(tmp_path):
+    """Same-count in-memory mutations must invalidate the on-disk ``tokenizer.json`` shortcut and preserve parity."""
+    sample_texts = [
+        "The quick brown fox jumps over the lazy dog.",
+        "Hello <s> world [INST] café e\u0301 [/INST] </s>",
+        "aaaa and the quick test 12345",
+    ]
+    dataset = Dataset.from_dict({"text": sample_texts})
+
+    # 1. Replacing normalizer (same vocab & added-token counts)
+    tok = _save_and_stamp_tokenizer(tmp_path, "norm", _build_byte_level_bpe_tokenizer(_MISTRAL_REGEX))
+    tok.backend_tokenizer.normalizer = normalizers.Lowercase()
+    assert _read_unmodified_tokenizer_json_bytes(tok, tok.backend_tokenizer) is None
+    assert _fast_stamped_tokenizer_sig(tok, tok.backend_tokenizer) is None
+    cfg = PreprocessingConfig(model_name_or_path="fake/model", mode="text", max_length=64, pack_sequences=True)
+    assert tokenize_dataset(dataset, tok, cfg)[:] == _reference_tokenize(
+        sample_texts, tok, max_length=64, append_eos=True, truncate=False, include_attention_mask=False
+    )
+
+    # 2. Replacing pre_tokenizer (same vocab & added-token counts)
+    tok = _save_and_stamp_tokenizer(tmp_path, "pre", _build_byte_level_bpe_tokenizer(_MISTRAL_REGEX))
+    tok.backend_tokenizer.pre_tokenizer = pre_tokenizers.Sequence(
+        [
+            pre_tokenizers.Split(Regex(_QWEN3_REGEX), behavior="isolated", invert=False),
+            pre_tokenizers.ByteLevel(add_prefix_space=False, trim_offsets=True, use_regex=False),
+        ]
+    )
+    assert _read_unmodified_tokenizer_json_bytes(tok, tok.backend_tokenizer) is None
+    assert _fast_stamped_tokenizer_sig(tok, tok.backend_tokenizer) is None
+    assert tokenize_dataset(dataset, tok, cfg)[:] == _reference_tokenize(
+        sample_texts, tok, max_length=64, append_eos=True, truncate=False, include_attention_mask=False
+    )
+
+    # 3. Replacing post_processor or decoder (same counts)
+    tok = _save_and_stamp_tokenizer(tmp_path, "post_dec", _build_byte_level_bpe_tokenizer(_MISTRAL_REGEX))
+    tok.backend_tokenizer.post_processor = processors.ByteLevel(trim_offsets=False)
+    assert _read_unmodified_tokenizer_json_bytes(tok, tok.backend_tokenizer) is None
+    assert _fast_stamped_tokenizer_sig(tok, tok.backend_tokenizer) is None
+
+    tok = _save_and_stamp_tokenizer(tmp_path, "dec", _build_byte_level_bpe_tokenizer(_MISTRAL_REGEX))
+    tok.backend_tokenizer.decoder = decoders.ByteLevel()
+    assert _read_unmodified_tokenizer_json_bytes(tok, tok.backend_tokenizer) is None
+    assert _fast_stamped_tokenizer_sig(tok, tok.backend_tokenizer) is None
+
+    # 4. Enabling truncation / padding invalidates the raw file shortcut (while map_cache_key still ignores call state)
+    tok = _save_and_stamp_tokenizer(tmp_path, "trunc_pad", _build_byte_level_bpe_tokenizer(_MISTRAL_REGEX))
+    tok.backend_tokenizer.enable_truncation(max_length=16)
+    assert _read_unmodified_tokenizer_json_bytes(tok, tok.backend_tokenizer) is None
+    assert _fast_stamped_tokenizer_sig(tok, tok.backend_tokenizer) is not None
+    tok.backend_tokenizer.no_truncation()
+    tok.backend_tokenizer.enable_padding(pad_id=tok.eos_token_id, pad_token="</s>")
+    assert _read_unmodified_tokenizer_json_bytes(tok, tok.backend_tokenizer) is None
+    assert _fast_stamped_tokenizer_sig(tok, tok.backend_tokenizer) is not None
+
+    # 5. Overwriting an existing added token's flags without changing len(get_added_tokens_decoder())
+    tok = _save_and_stamp_tokenizer(tmp_path, "added_flags", _build_byte_level_bpe_tokenizer(_MISTRAL_REGEX))
+    n_added_before = len(tok.backend_tokenizer.get_added_tokens_decoder())
+    tok.backend_tokenizer.add_tokens([AddedToken("<s>", special=False, lstrip=True, rstrip=True)])
+    assert len(tok.backend_tokenizer.get_added_tokens_decoder()) == n_added_before
+    assert _read_unmodified_tokenizer_json_bytes(tok, tok.backend_tokenizer) is None
+    assert _fast_stamped_tokenizer_sig(tok, tok.backend_tokenizer) is None
+    assert tokenize_dataset(dataset, tok, cfg)[:] == _reference_tokenize(
+        sample_texts, tok, max_length=64, append_eos=True, truncate=False, include_attention_mask=False
+    )
+
+    # 6. Replacing backend.model with a same-size BPE having different merges (identical vocab size & added count!)
+    tok = _save_and_stamp_tokenizer(tmp_path, "same_size_bpe", _build_byte_level_bpe_tokenizer(_MISTRAL_REGEX))
+    base_vocab = tok.backend_tokenizer.get_vocab(with_added_tokens=False)
+    tok.backend_tokenizer.model = BPE(vocab=base_vocab, merges=[], ignore_merges=False)
+    assert tok.backend_tokenizer.get_vocab_size(with_added_tokens=False) == len(base_vocab)
+    assert _read_unmodified_tokenizer_json_bytes(tok, tok.backend_tokenizer) is None
+    assert _fast_stamped_tokenizer_sig(tok, tok.backend_tokenizer) is None
+    assert tokenize_dataset(dataset, tok, cfg)[:] == _reference_tokenize(
+        sample_texts, tok, max_length=64, append_eos=True, truncate=False, include_attention_mask=False
+    )
 
 
 if __name__ == "__main__":
