@@ -627,7 +627,10 @@ class DistributedTrainerMixin(
         # HF sets sync_gradients before every training_step, so this is the window's last microbatch.
         self._set_window_end(self.accelerator.sync_gradients)
         try:
-            loss = super().training_step(model, inputs, num_items_in_batch)
+            cg_step = getattr(self, "_try_static_cudagraph_step", None)
+            loss = cg_step(model, inputs, num_items_in_batch) if cg_step is not None else None
+            if loss is None:
+                loss = super().training_step(model, inputs, num_items_in_batch)
         except torch.OutOfMemoryError as e:
             # The peers die on launch failures in whatever kernel is on-stream (DeepEP combine, cuBLAS; Xid 43),
             # which read like a compute bug, so the rank that ran out of memory says so, whichever rank it is.

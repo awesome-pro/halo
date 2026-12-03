@@ -56,9 +56,12 @@ _ROW_ONE_MINUS_BETA1 = tl.constexpr(6)
 _ROW_ONE_MINUS_BETA2 = tl.constexpr(7)
 # Each program binary-searches its launch's first-program row, one probe per halving: 8 probes at this cap.
 _MAX_TENSORS_PER_LAUNCH = 256
-# B200 and B300, where the multi-tensor launch is measured. Elsewhere each launch steps one tensor at TABLE_SIZE 1,
-# which compiles to a lone tensor's per-element code.
-_MULTI_TENSOR_LAUNCH_CAPABILITIES = frozenset({(10, 0), (10, 3)})
+# H200 (SM90), B200 (SM100) and B300 (SM103), where the multi-tensor launch is measured. Elsewhere each launch steps
+# one tensor at TABLE_SIZE 1, which compiles to a lone tensor's per-element code.
+_MULTI_TENSOR_LAUNCH_CAPABILITIES = frozenset({(9, 0), (10, 0), (10, 3)})
+_PINNED_RING_SLOTS = 4
+_TABLE_CACHE_MAX_ENTRIES = 64
+_fused_table_cache: dict[tuple, list] = {}
 # A program's lookup and table reads run once for all its blocks (the two 1 - beta reads run per block), so a block
 # costs about what a lone launch's program does; more would leave a launch of small tensors too few programs to fill
 # the GPU.
@@ -329,13 +332,47 @@ def _tensors_per_launch(device: torch.device) -> int:
     return 1
 
 
+def _cached_cuda_tables(updates: Sequence[_FusedUpdate], device: torch.device) -> tuple[Tensor, Tensor, int]:
+    """Reuse precomputed pointer-offset rows and pinned host ring buffers when tensor addresses are unchanged."""
+    layout_key = (
+        device,
+        tuple((t.data_ptr(), t.numel(), t.element_size(), t.is_contiguous()) for u in updates for t in u.tensors),
+    )
+    entry = _fused_table_cache.get(layout_key)
+    if entry is None:
+        index_cpu, hparams_cpu, num_programs = _launch_tables(updates)
+        if len(_fused_table_cache) >= _TABLE_CACHE_MAX_ENTRIES:
+            _fused_table_cache.clear()
+        ring = [(index_cpu.clone().pin_memory(), hparams_cpu.clone().pin_memory()) for _ in range(_PINNED_RING_SLOTS)]
+        entry = [num_programs, ring, 0]
+        _fused_table_cache[layout_key] = entry
+        host_index, host_hparams = ring[0]
+        return host_index.to(device, non_blocking=True), host_hparams.to(device, non_blocking=True), num_programs
+
+    num_programs, ring, slot = entry
+    slot = (slot + 1) % _PINNED_RING_SLOTS
+    entry[2] = slot
+    host_index, host_hparams = ring[slot]
+    host_index[_ROW_SEED.value] = torch.tensor([u.seed for u in updates], dtype=torch.int64)
+    h0 = updates[0].hparams
+    if all(u.hparams == h0 for u in updates):
+        for r, val in enumerate(h0):
+            host_hparams[r].fill_(val)
+    else:
+        host_hparams.copy_(torch.tensor(list(zip(*(u.hparams for u in updates), strict=True)), dtype=torch.float32))
+    return host_index.to(device, non_blocking=True), host_hparams.to(device, non_blocking=True), num_programs
+
+
 def _fused_adam_bf16_step(updates: Sequence[_FusedUpdate], grad_scale: Tensor | None, skip: Tensor | None) -> None:
     """Step non-empty ``updates``, at most :func:`_tensors_per_launch` sharing a group key, in one kernel launch."""
-    index, hparams, num_programs = _launch_tables(updates)
     device = updates[0].tensors[0].device
-    # A pageable copy would synchronize the stream at the step's head.
-    index = index.pin_memory().to(device, non_blocking=True)
-    hparams = hparams.pin_memory().to(device, non_blocking=True)
+    if device.type == "cuda":
+        index, hparams, num_programs = _cached_cuda_tables(updates, device)
+    else:
+        index, hparams, num_programs = _launch_tables(updates)
+        # A pageable copy would synchronize the stream at the step's head.
+        index = index.pin_memory().to(device, non_blocking=True)
+        hparams = hparams.pin_memory().to(device, non_blocking=True)
     _launch_fused(updates, index, hparams, num_programs, grad_scale, skip, _tensors_per_launch(device))
 
 

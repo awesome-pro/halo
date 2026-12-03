@@ -122,6 +122,28 @@ class GradientClippingMixin:
 
         self.accelerator.clip_grad_norm_ = qlora_clip_grad_norm_
 
+    def _install_single_gpu_deferred_clip(self) -> None:
+        """Single-GPU bf16 clip: defer the clip scale into ``AdamWBF16.step()`` to eliminate the separate
+        ``_foreach_mul_`` read+write pass over all gradients, falling back to in-place scaling otherwise."""
+
+        def clip_grad_norm_(parameters, max_norm, norm_type=2) -> torch.Tensor:
+            require_l2(norm_type, "Single-GPU deferred")
+            params = trainable_clip_params(parameters)
+            if not params:
+                return torch.tensor(0.0, device=current_device())
+            shards = local_grad_shards(params)
+            total_norm = local_grad_norm_sq(shards, device=current_device()).sqrt()
+            if not is_clipping_enabled(max_norm):
+                return total_norm
+            deferred = self._grad_scale_deferring_optimizer(params)
+            if deferred is not None:
+                deferred.defer_grad_scale(clip_coefficient(float(max_norm), total_norm))
+            else:
+                scale_shards_to_max_norm_(shards, float(max_norm), total_norm)
+            return total_norm
+
+        self.accelerator.clip_grad_norm_ = clip_grad_norm_
+
     def _global_norm_clip(self, path: str, sync: Callable[[list], None], *, defer_to_optimizer: bool):
         """A ``clip_grad_norm_`` that runs ``sync``, then clips to the global L2 norm; with ``defer_to_optimizer`` the
         coefficient goes to :meth:`_grad_scale_deferring_optimizer` instead of a pass over the grads."""
