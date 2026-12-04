@@ -1,0 +1,68 @@
+# Halo Offline GRPO config for gpt-oss-20b on 1x B200 (live attention sinks + FA4 + Harmony)
+# Calibrated against negative-gradient collapse: loss_type=grpo (equal per-completion weight),
+# lr=6e-6, kl_beta=0.05, best_completion_emphasis=1.5, LoRA r=32 alpha=64.
+model_name_or_path: unsloth/gpt-oss-20b-BF16
+attn_implementation: flash_attention_4
+reset_sinks: false
+chat_template: jinja-templates/gpt-oss/gpt-oss-harmony.jinja
+force_chat_template: true
+reasoning_effort_field: reasoning_effort
+moe_balancing: none
+
+# Parallelism: single B200 (192 GiB HBM3e) with LoRA + chunked GRPO logprobs
+expert_parallel_size: 1
+
+# LoRA across attention + native grouped MoE experts, auto-merged into a servable BF16 HF checkpoint on save
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.0
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_up_proj
+  - down_proj
+merge_expert_lora_on_save: true
+
+# Offline GRPO objective: per-completion mean avoids 5x over-weighting 2048-tok truncated failures
+loss_type: grpo
+advantage_method: z_norm
+best_completion_emphasis: 1.5
+policy_gradient_formulation: prob_weighted
+kl_beta: 0.05
+min_log_prob: -3.0
+drop_degenerate_groups: true
+use_chunked_grpo_logprobs: true
+disable_dropout: true
+
+# Sequence lengths
+max_prompt_length: 1280
+max_completion_length: 2048
+
+# Training schedule
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 16
+gradient_checkpointing: true
+num_train_epochs: 1.0
+learning_rate: 6.0e-6
+lr_scheduler_type: cosine
+warmup_steps: 10
+weight_decay: 0.01
+max_grad_norm: 1.0
+bf16: true
+seed: 42
+data_seed: 42
+
+# Logging & saving
+logging_steps: 5
+logging_first_step: true
+eval_strategy: "no"
+save_strategy: epoch
+save_total_limit: 1
+save_only_model: true
+report_to: []
+dataloader_num_workers: 2
+remove_unused_columns: false
+dataloader_drop_last: false

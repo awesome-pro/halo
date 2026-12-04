@@ -1,0 +1,4430 @@
+{
+  "n_boot": 10000,
+  "checkpoints": {
+    "arm_a_r2__low": {
+      "dev120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.6556,
+          "ci95": [
+            0.5861,
+            0.725
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 395.7,
+          "ci95": [
+            317.3,
+            480.5
+          ],
+          "median": 221.0
+        },
+        "total_tokens": {
+          "mean": 579.4,
+          "ci95": [
+            510.9,
+            654.3
+          ]
+        },
+        "truncation": {
+          "mean": 0.0444,
+          "ci95": [
+            0.0222,
+            0.0694
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 90,
+            "accuracy": 0.5111,
+            "mean_analysis_tokens": 289.9,
+            "median_analysis_tokens": 242.5,
+            "truncation": 0.0333
+          },
+          "or_constraints": {
+            "n_rollouts": 90,
+            "accuracy": 0.7,
+            "mean_analysis_tokens": 1018.5,
+            "median_analysis_tokens": 824.0,
+            "truncation": 0.1444
+          },
+          "py_algo": {
+            "n_rollouts": 90,
+            "accuracy": 0.7333,
+            "mean_analysis_tokens": 57.4,
+            "median_analysis_tokens": 49.0,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 90,
+            "accuracy": 0.6778,
+            "mean_analysis_tokens": 216.8,
+            "median_analysis_tokens": 193.5,
+            "truncation": 0.0
+          }
+        }
+      },
+      "fresh80": {
+        "n_tasks": 80,
+        "n_rollouts": 240,
+        "accuracy": {
+          "mean": 0.6292,
+          "ci95": [
+            0.5458,
+            0.7083
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 439.0,
+          "ci95": [
+            350.8,
+            536.7
+          ],
+          "median": 327.5
+        },
+        "total_tokens": {
+          "mean": 648.3,
+          "ci95": [
+            575.0,
+            727.8
+          ]
+        },
+        "truncation": {
+          "mean": 0.0083,
+          "ci95": [
+            0.0,
+            0.0208
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 60,
+            "accuracy": 0.1667,
+            "mean_analysis_tokens": 321.8,
+            "median_analysis_tokens": 307.5,
+            "truncation": 0.0
+          },
+          "or_constraints": {
+            "n_rollouts": 60,
+            "accuracy": 0.6167,
+            "mean_analysis_tokens": 1101.0,
+            "median_analysis_tokens": 1040.5,
+            "truncation": 0.0333
+          },
+          "py_algo": {
+            "n_rollouts": 60,
+            "accuracy": 0.8333,
+            "mean_analysis_tokens": 36.8,
+            "median_analysis_tokens": 20.5,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 60,
+            "accuracy": 0.9,
+            "mean_analysis_tokens": 296.2,
+            "median_analysis_tokens": 328.5,
+            "truncation": 0.0
+          }
+        }
+      },
+      "combined200": {
+        "n_tasks": 200,
+        "n_rollouts": 600,
+        "accuracy": {
+          "mean": 0.645,
+          "ci95": [
+            0.5917,
+            0.6967
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 413.0,
+          "ci95": [
+            352.3,
+            476.4
+          ],
+          "median": 283.5
+        },
+        "total_tokens": {
+          "mean": 606.9,
+          "ci95": [
+            555.1,
+            661.5
+          ]
+        },
+        "truncation": {
+          "mean": 0.03,
+          "ci95": [
+            0.015,
+            0.0467
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 150,
+            "accuracy": 0.3733,
+            "mean_analysis_tokens": 302.6,
+            "median_analysis_tokens": 296.5,
+            "truncation": 0.02
+          },
+          "or_constraints": {
+            "n_rollouts": 150,
+            "accuracy": 0.6667,
+            "mean_analysis_tokens": 1051.5,
+            "median_analysis_tokens": 996.5,
+            "truncation": 0.1
+          },
+          "py_algo": {
+            "n_rollouts": 150,
+            "accuracy": 0.7733,
+            "mean_analysis_tokens": 49.2,
+            "median_analysis_tokens": 45.0,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 150,
+            "accuracy": 0.7667,
+            "mean_analysis_tokens": 248.6,
+            "median_analysis_tokens": 271.5,
+            "truncation": 0.0
+          }
+        }
+      },
+      "ood120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.975,
+          "ci95": [
+            0.9556,
+            0.9917
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 310.9,
+          "ci95": [
+            278.5,
+            342.2
+          ],
+          "median": 363.0
+        },
+        "total_tokens": {
+          "mean": 326.4,
+          "ci95": [
+            293.9,
+            357.5
+          ]
+        },
+        "truncation": {
+          "mean": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "by_domain": {
+          "ood_retention": {
+            "n_rollouts": 360,
+            "accuracy": 0.975,
+            "mean_analysis_tokens": 310.9,
+            "median_analysis_tokens": 363.0,
+            "truncation": 0.0
+          }
+        }
+      }
+    },
+    "arm_a_r2__medium": {
+      "dev120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.7,
+          "ci95": [
+            0.625,
+            0.7694
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 931.2,
+          "ci95": [
+            826.9,
+            1039.4
+          ],
+          "median": 746.0
+        },
+        "total_tokens": {
+          "mean": 1109.2,
+          "ci95": [
+            1014.7,
+            1206.8
+          ]
+        },
+        "truncation": {
+          "mean": 0.1694,
+          "ci95": [
+            0.1139,
+            0.2306
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 90,
+            "accuracy": 0.8444,
+            "mean_analysis_tokens": 901.6,
+            "median_analysis_tokens": 520.5,
+            "truncation": 0.0778
+          },
+          "or_constraints": {
+            "n_rollouts": 90,
+            "accuracy": 0.4333,
+            "mean_analysis_tokens": 1610.1,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.5444
+          },
+          "py_algo": {
+            "n_rollouts": 90,
+            "accuracy": 0.7667,
+            "mean_analysis_tokens": 507.1,
+            "median_analysis_tokens": 398.5,
+            "truncation": 0.0333
+          },
+          "sql_analytics": {
+            "n_rollouts": 90,
+            "accuracy": 0.7556,
+            "mean_analysis_tokens": 706,
+            "median_analysis_tokens": 651.0,
+            "truncation": 0.0222
+          }
+        }
+      },
+      "fresh80": {
+        "n_tasks": 80,
+        "n_rollouts": 240,
+        "accuracy": {
+          "mean": 0.7,
+          "ci95": [
+            0.6125,
+            0.7792
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 1137.9,
+          "ci95": [
+            1025.4,
+            1258.4
+          ],
+          "median": 998.0
+        },
+        "total_tokens": {
+          "mean": 1336.1,
+          "ci95": [
+            1239.9,
+            1435.7
+          ]
+        },
+        "truncation": {
+          "mean": 0.225,
+          "ci95": [
+            0.1458,
+            0.3125
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 60,
+            "accuracy": 0.8333,
+            "mean_analysis_tokens": 954.6,
+            "median_analysis_tokens": 910.5,
+            "truncation": 0.0167
+          },
+          "or_constraints": {
+            "n_rollouts": 60,
+            "accuracy": 0.1667,
+            "mean_analysis_tokens": 1896.3,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.8167
+          },
+          "py_algo": {
+            "n_rollouts": 60,
+            "accuracy": 0.95,
+            "mean_analysis_tokens": 635.2,
+            "median_analysis_tokens": 493.0,
+            "truncation": 0.0167
+          },
+          "sql_analytics": {
+            "n_rollouts": 60,
+            "accuracy": 0.85,
+            "mean_analysis_tokens": 1065.4,
+            "median_analysis_tokens": 1035.0,
+            "truncation": 0.05
+          }
+        }
+      },
+      "combined200": {
+        "n_tasks": 200,
+        "n_rollouts": 600,
+        "accuracy": {
+          "mean": 0.7,
+          "ci95": [
+            0.6433,
+            0.755
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 1013.9,
+          "ci95": [
+            934.1,
+            1094.2
+          ],
+          "median": 890.0
+        },
+        "total_tokens": {
+          "mean": 1200.0,
+          "ci95": [
+            1127.5,
+            1272.0
+          ]
+        },
+        "truncation": {
+          "mean": 0.1917,
+          "ci95": [
+            0.1433,
+            0.2433
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 150,
+            "accuracy": 0.84,
+            "mean_analysis_tokens": 922.8,
+            "median_analysis_tokens": 869.0,
+            "truncation": 0.0533
+          },
+          "or_constraints": {
+            "n_rollouts": 150,
+            "accuracy": 0.3267,
+            "mean_analysis_tokens": 1724.6,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.6533
+          },
+          "py_algo": {
+            "n_rollouts": 150,
+            "accuracy": 0.84,
+            "mean_analysis_tokens": 558.4,
+            "median_analysis_tokens": 422.5,
+            "truncation": 0.0267
+          },
+          "sql_analytics": {
+            "n_rollouts": 150,
+            "accuracy": 0.7933,
+            "mean_analysis_tokens": 849.7,
+            "median_analysis_tokens": 789.5,
+            "truncation": 0.0333
+          }
+        }
+      },
+      "ood120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 554.9,
+          "ci95": [
+            500.6,
+            607.7
+          ],
+          "median": 568.0
+        },
+        "total_tokens": {
+          "mean": 570.1,
+          "ci95": [
+            515.8,
+            623.0
+          ]
+        },
+        "truncation": {
+          "mean": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "by_domain": {
+          "ood_retention": {
+            "n_rollouts": 360,
+            "accuracy": 1.0,
+            "mean_analysis_tokens": 554.9,
+            "median_analysis_tokens": 568.0,
+            "truncation": 0.0
+          }
+        }
+      }
+    },
+    "arm_b_r2__low": {
+      "dev120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.7472,
+          "ci95": [
+            0.6806,
+            0.8111
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 307.9,
+          "ci95": [
+            235.3,
+            387.6
+          ],
+          "median": 107.5
+        },
+        "total_tokens": {
+          "mean": 498.1,
+          "ci95": [
+            436.9,
+            565.6
+          ]
+        },
+        "truncation": {
+          "mean": 0.025,
+          "ci95": [
+            0.0083,
+            0.0444
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 90,
+            "accuracy": 0.5778,
+            "mean_analysis_tokens": 265.8,
+            "median_analysis_tokens": 193.0,
+            "truncation": 0.0
+          },
+          "or_constraints": {
+            "n_rollouts": 90,
+            "accuracy": 0.7889,
+            "mean_analysis_tokens": 877.7,
+            "median_analysis_tokens": 618.0,
+            "truncation": 0.1
+          },
+          "py_algo": {
+            "n_rollouts": 90,
+            "accuracy": 0.7778,
+            "mean_analysis_tokens": 32.5,
+            "median_analysis_tokens": 24.0,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 90,
+            "accuracy": 0.8444,
+            "mean_analysis_tokens": 55.4,
+            "median_analysis_tokens": 41.5,
+            "truncation": 0.0
+          }
+        }
+      },
+      "fresh80": {
+        "n_tasks": 80,
+        "n_rollouts": 240,
+        "accuracy": {
+          "mean": 0.6333,
+          "ci95": [
+            0.5583,
+            0.7083
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 313.2,
+          "ci95": [
+            241.1,
+            393.2
+          ],
+          "median": 193.5
+        },
+        "total_tokens": {
+          "mean": 527.9,
+          "ci95": [
+            471.1,
+            589.2
+          ]
+        },
+        "truncation": {
+          "mean": 0.0083,
+          "ci95": [
+            0.0,
+            0.0208
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 60,
+            "accuracy": 0.35,
+            "mean_analysis_tokens": 318.1,
+            "median_analysis_tokens": 303.0,
+            "truncation": 0.0
+          },
+          "or_constraints": {
+            "n_rollouts": 60,
+            "accuracy": 0.5667,
+            "mean_analysis_tokens": 847.8,
+            "median_analysis_tokens": 829.0,
+            "truncation": 0.0333
+          },
+          "py_algo": {
+            "n_rollouts": 60,
+            "accuracy": 0.85,
+            "mean_analysis_tokens": 28.7,
+            "median_analysis_tokens": 15.0,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 60,
+            "accuracy": 0.7667,
+            "mean_analysis_tokens": 58.3,
+            "median_analysis_tokens": 41.0,
+            "truncation": 0.0
+          }
+        }
+      },
+      "combined200": {
+        "n_tasks": 200,
+        "n_rollouts": 600,
+        "accuracy": {
+          "mean": 0.7017,
+          "ci95": [
+            0.6517,
+            0.7517
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 310.0,
+          "ci95": [
+            256.6,
+            365.8
+          ],
+          "median": 119.0
+        },
+        "total_tokens": {
+          "mean": 510.0,
+          "ci95": [
+            465.9,
+            556.9
+          ]
+        },
+        "truncation": {
+          "mean": 0.0183,
+          "ci95": [
+            0.0083,
+            0.0317
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 150,
+            "accuracy": 0.4867,
+            "mean_analysis_tokens": 286.7,
+            "median_analysis_tokens": 278.0,
+            "truncation": 0.0
+          },
+          "or_constraints": {
+            "n_rollouts": 150,
+            "accuracy": 0.7,
+            "mean_analysis_tokens": 865.7,
+            "median_analysis_tokens": 751.0,
+            "truncation": 0.0733
+          },
+          "py_algo": {
+            "n_rollouts": 150,
+            "accuracy": 0.8067,
+            "mean_analysis_tokens": 31.0,
+            "median_analysis_tokens": 23.5,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 150,
+            "accuracy": 0.8133,
+            "mean_analysis_tokens": 56.6,
+            "median_analysis_tokens": 41.0,
+            "truncation": 0.0
+          }
+        }
+      },
+      "ood120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.9611,
+          "ci95": [
+            0.9333,
+            0.9833
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 287.9,
+          "ci95": [
+            258.3,
+            316.6
+          ],
+          "median": 334.5
+        },
+        "total_tokens": {
+          "mean": 303.5,
+          "ci95": [
+            273.9,
+            332.0
+          ]
+        },
+        "truncation": {
+          "mean": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "by_domain": {
+          "ood_retention": {
+            "n_rollouts": 360,
+            "accuracy": 0.9611,
+            "mean_analysis_tokens": 287.9,
+            "median_analysis_tokens": 334.5,
+            "truncation": 0.0
+          }
+        }
+      }
+    },
+    "arm_b_r2__medium": {
+      "dev120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.7333,
+          "ci95": [
+            0.6611,
+            0.8
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 654.3,
+          "ci95": [
+            550.5,
+            766.4
+          ],
+          "median": 403.0
+        },
+        "total_tokens": {
+          "mean": 837.6,
+          "ci95": [
+            744.3,
+            937.5
+          ]
+        },
+        "truncation": {
+          "mean": 0.1167,
+          "ci95": [
+            0.0639,
+            0.175
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 90,
+            "accuracy": 0.8222,
+            "mean_analysis_tokens": 636.8,
+            "median_analysis_tokens": 389.0,
+            "truncation": 0.0
+          },
+          "or_constraints": {
+            "n_rollouts": 90,
+            "accuracy": 0.5111,
+            "mean_analysis_tokens": 1383.9,
+            "median_analysis_tokens": 1401.5,
+            "truncation": 0.4667
+          },
+          "py_algo": {
+            "n_rollouts": 90,
+            "accuracy": 0.7556,
+            "mean_analysis_tokens": 226.7,
+            "median_analysis_tokens": 153.0,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 90,
+            "accuracy": 0.8444,
+            "mean_analysis_tokens": 369.8,
+            "median_analysis_tokens": 349.0,
+            "truncation": 0.0
+          }
+        }
+      },
+      "fresh80": {
+        "n_tasks": 80,
+        "n_rollouts": 240,
+        "accuracy": {
+          "mean": 0.7,
+          "ci95": [
+            0.6167,
+            0.7792
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 788.4,
+          "ci95": [
+            663.9,
+            926.0
+          ],
+          "median": 584.0
+        },
+        "total_tokens": {
+          "mean": 995.5,
+          "ci95": [
+            892.5,
+            1109.6
+          ]
+        },
+        "truncation": {
+          "mean": 0.1542,
+          "ci95": [
+            0.0917,
+            0.2292
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 60,
+            "accuracy": 0.7167,
+            "mean_analysis_tokens": 641.2,
+            "median_analysis_tokens": 620.5,
+            "truncation": 0.0
+          },
+          "or_constraints": {
+            "n_rollouts": 60,
+            "accuracy": 0.25,
+            "mean_analysis_tokens": 1722.5,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.6167
+          },
+          "py_algo": {
+            "n_rollouts": 60,
+            "accuracy": 0.95,
+            "mean_analysis_tokens": 211.4,
+            "median_analysis_tokens": 264.5,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 60,
+            "accuracy": 0.8833,
+            "mean_analysis_tokens": 578.3,
+            "median_analysis_tokens": 539.0,
+            "truncation": 0.0
+          }
+        }
+      },
+      "combined200": {
+        "n_tasks": 200,
+        "n_rollouts": 600,
+        "accuracy": {
+          "mean": 0.72,
+          "ci95": [
+            0.6667,
+            0.7717
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 707.9,
+          "ci95": [
+            624.4,
+            793.4
+          ],
+          "median": 516.0
+        },
+        "total_tokens": {
+          "mean": 900.7,
+          "ci95": [
+            828.6,
+            973.9
+          ]
+        },
+        "truncation": {
+          "mean": 0.1317,
+          "ci95": [
+            0.09,
+            0.1767
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 150,
+            "accuracy": 0.78,
+            "mean_analysis_tokens": 638.5,
+            "median_analysis_tokens": 596.0,
+            "truncation": 0.0
+          },
+          "or_constraints": {
+            "n_rollouts": 150,
+            "accuracy": 0.4067,
+            "mean_analysis_tokens": 1519.4,
+            "median_analysis_tokens": 2044.5,
+            "truncation": 0.5267
+          },
+          "py_algo": {
+            "n_rollouts": 150,
+            "accuracy": 0.8333,
+            "mean_analysis_tokens": 220.6,
+            "median_analysis_tokens": 183.0,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 150,
+            "accuracy": 0.86,
+            "mean_analysis_tokens": 453.2,
+            "median_analysis_tokens": 426.0,
+            "truncation": 0.0
+          }
+        }
+      },
+      "ood120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.9944,
+          "ci95": [
+            0.9861,
+            1.0
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 450.2,
+          "ci95": [
+            405.8,
+            493.4
+          ],
+          "median": 463.5
+        },
+        "total_tokens": {
+          "mean": 466.1,
+          "ci95": [
+            421.6,
+            509.4
+          ]
+        },
+        "truncation": {
+          "mean": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "by_domain": {
+          "ood_retention": {
+            "n_rollouts": 360,
+            "accuracy": 0.9944,
+            "mean_analysis_tokens": 450.2,
+            "median_analysis_tokens": 463.5,
+            "truncation": 0.0
+          }
+        }
+      }
+    },
+    "arm_b_r3__high_2048": {
+      "dev120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.3833,
+          "ci95": [
+            0.3056,
+            0.4583
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 1615.5,
+          "ci95": [
+            1518.9,
+            1710.6
+          ],
+          "median": 2045.0
+        },
+        "total_tokens": {
+          "mean": 1688.3,
+          "ci95": [
+            1602.0,
+            1773.5
+          ]
+        },
+        "truncation": {
+          "mean": 0.6028,
+          "ci95": [
+            0.5278,
+            0.6778
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 90,
+            "accuracy": 0.5111,
+            "mean_analysis_tokens": 1420.2,
+            "median_analysis_tokens": 1362.0,
+            "truncation": 0.4889
+          },
+          "or_constraints": {
+            "n_rollouts": 90,
+            "accuracy": 0.1556,
+            "mean_analysis_tokens": 1987.5,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.8444
+          },
+          "py_algo": {
+            "n_rollouts": 90,
+            "accuracy": 0.4667,
+            "mean_analysis_tokens": 1471,
+            "median_analysis_tokens": 1712.5,
+            "truncation": 0.4778
+          },
+          "sql_analytics": {
+            "n_rollouts": 90,
+            "accuracy": 0.4,
+            "mean_analysis_tokens": 1583.2,
+            "median_analysis_tokens": 2043.5,
+            "truncation": 0.6
+          }
+        }
+      },
+      "fresh80": {
+        "n_tasks": 80,
+        "n_rollouts": 240,
+        "accuracy": {
+          "mean": 0.0625,
+          "ci95": [
+            0.0333,
+            0.0958
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 2006.4,
+          "ci95": [
+            1976.2,
+            2029.9
+          ],
+          "median": 2045.0
+        },
+        "total_tokens": {
+          "mean": 2025.0,
+          "ci95": [
+            2004.0,
+            2040.9
+          ]
+        },
+        "truncation": {
+          "mean": 0.9375,
+          "ci95": [
+            0.9042,
+            0.9667
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 60,
+            "accuracy": 0.0667,
+            "mean_analysis_tokens": 2030.5,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.9333
+          },
+          "or_constraints": {
+            "n_rollouts": 60,
+            "accuracy": 0.0,
+            "mean_analysis_tokens": 2044.2,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 1.0
+          },
+          "py_algo": {
+            "n_rollouts": 60,
+            "accuracy": 0.0667,
+            "mean_analysis_tokens": 1984.9,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.9333
+          },
+          "sql_analytics": {
+            "n_rollouts": 60,
+            "accuracy": 0.1167,
+            "mean_analysis_tokens": 1965.9,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.8833
+          }
+        }
+      },
+      "combined200": {
+        "n_tasks": 200,
+        "n_rollouts": 600,
+        "accuracy": {
+          "mean": 0.255,
+          "ci95": [
+            0.205,
+            0.3067
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 1771.8,
+          "ci95": [
+            1707.4,
+            1834.6
+          ],
+          "median": 2045.0
+        },
+        "total_tokens": {
+          "mean": 1823.0,
+          "ci95": [
+            1765.5,
+            1877.7
+          ]
+        },
+        "truncation": {
+          "mean": 0.7367,
+          "ci95": [
+            0.685,
+            0.7883
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 150,
+            "accuracy": 0.3333,
+            "mean_analysis_tokens": 1664.3,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.6667
+          },
+          "or_constraints": {
+            "n_rollouts": 150,
+            "accuracy": 0.0933,
+            "mean_analysis_tokens": 2010.1,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.9067
+          },
+          "py_algo": {
+            "n_rollouts": 150,
+            "accuracy": 0.3067,
+            "mean_analysis_tokens": 1676.6,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.66
+          },
+          "sql_analytics": {
+            "n_rollouts": 150,
+            "accuracy": 0.2867,
+            "mean_analysis_tokens": 1736.3,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.7133
+          }
+        }
+      },
+      "ood120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.9361,
+          "ci95": [
+            0.9056,
+            0.9639
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 1032.9,
+          "ci95": [
+            916.0,
+            1146.1
+          ],
+          "median": 1131.5
+        },
+        "total_tokens": {
+          "mean": 1047.9,
+          "ci95": [
+            931.2,
+            1161.1
+          ]
+        },
+        "truncation": {
+          "mean": 0.0639,
+          "ci95": [
+            0.0361,
+            0.0944
+          ]
+        },
+        "by_domain": {
+          "ood_retention": {
+            "n_rollouts": 360,
+            "accuracy": 0.9361,
+            "mean_analysis_tokens": 1032.9,
+            "median_analysis_tokens": 1131.5,
+            "truncation": 0.0639
+          }
+        }
+      }
+    },
+    "arm_b_r3__low": {
+      "dev120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.7611,
+          "ci95": [
+            0.6944,
+            0.825
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 239.6,
+          "ci95": [
+            186.7,
+            296.8
+          ],
+          "median": 101.0
+        },
+        "total_tokens": {
+          "mean": 421.1,
+          "ci95": [
+            378.3,
+            468.7
+          ]
+        },
+        "truncation": {
+          "mean": 0.0056,
+          "ci95": [
+            0.0,
+            0.0139
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 90,
+            "accuracy": 0.5556,
+            "mean_analysis_tokens": 262.8,
+            "median_analysis_tokens": 201.5,
+            "truncation": 0.0
+          },
+          "or_constraints": {
+            "n_rollouts": 90,
+            "accuracy": 0.8444,
+            "mean_analysis_tokens": 624.5,
+            "median_analysis_tokens": 445.0,
+            "truncation": 0.0222
+          },
+          "py_algo": {
+            "n_rollouts": 90,
+            "accuracy": 0.7667,
+            "mean_analysis_tokens": 29.1,
+            "median_analysis_tokens": 25.0,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 90,
+            "accuracy": 0.8778,
+            "mean_analysis_tokens": 42.1,
+            "median_analysis_tokens": 31.0,
+            "truncation": 0.0
+          }
+        }
+      },
+      "fresh80": {
+        "n_tasks": 80,
+        "n_rollouts": 240,
+        "accuracy": {
+          "mean": 0.5833,
+          "ci95": [
+            0.4958,
+            0.6708
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 260.7,
+          "ci95": [
+            201.8,
+            324.7
+          ],
+          "median": 119.5
+        },
+        "total_tokens": {
+          "mean": 471.7,
+          "ci95": [
+            428.9,
+            516.8
+          ]
+        },
+        "truncation": {
+          "mean": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 60,
+            "accuracy": 0.2,
+            "mean_analysis_tokens": 309.8,
+            "median_analysis_tokens": 308.0,
+            "truncation": 0.0
+          },
+          "or_constraints": {
+            "n_rollouts": 60,
+            "accuracy": 0.5667,
+            "mean_analysis_tokens": 672.5,
+            "median_analysis_tokens": 643.0,
+            "truncation": 0.0
+          },
+          "py_algo": {
+            "n_rollouts": 60,
+            "accuracy": 0.8333,
+            "mean_analysis_tokens": 27.0,
+            "median_analysis_tokens": 20.5,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 60,
+            "accuracy": 0.7333,
+            "mean_analysis_tokens": 33.7,
+            "median_analysis_tokens": 39.5,
+            "truncation": 0.0
+          }
+        }
+      },
+      "combined200": {
+        "n_tasks": 200,
+        "n_rollouts": 600,
+        "accuracy": {
+          "mean": 0.69,
+          "ci95": [
+            0.635,
+            0.7433
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 248.1,
+          "ci95": [
+            208.1,
+            290.5
+          ],
+          "median": 108.0
+        },
+        "total_tokens": {
+          "mean": 441.3,
+          "ci95": [
+            409.8,
+            475.2
+          ]
+        },
+        "truncation": {
+          "mean": 0.0033,
+          "ci95": [
+            0.0,
+            0.0083
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 150,
+            "accuracy": 0.4133,
+            "mean_analysis_tokens": 281.6,
+            "median_analysis_tokens": 281.0,
+            "truncation": 0.0
+          },
+          "or_constraints": {
+            "n_rollouts": 150,
+            "accuracy": 0.7333,
+            "mean_analysis_tokens": 643.7,
+            "median_analysis_tokens": 492.0,
+            "truncation": 0.0133
+          },
+          "py_algo": {
+            "n_rollouts": 150,
+            "accuracy": 0.7933,
+            "mean_analysis_tokens": 28.3,
+            "median_analysis_tokens": 25.0,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 150,
+            "accuracy": 0.82,
+            "mean_analysis_tokens": 38.7,
+            "median_analysis_tokens": 32.0,
+            "truncation": 0.0
+          }
+        }
+      },
+      "ood120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.9583,
+          "ci95": [
+            0.9306,
+            0.9806
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 273.5,
+          "ci95": [
+            246.4,
+            300.1
+          ],
+          "median": 318.5
+        },
+        "total_tokens": {
+          "mean": 289.3,
+          "ci95": [
+            262.1,
+            315.6
+          ]
+        },
+        "truncation": {
+          "mean": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "by_domain": {
+          "ood_retention": {
+            "n_rollouts": 360,
+            "accuracy": 0.9583,
+            "mean_analysis_tokens": 273.5,
+            "median_analysis_tokens": 318.5,
+            "truncation": 0.0
+          }
+        }
+      }
+    },
+    "arm_b_r3__medium": {
+      "dev120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.775,
+          "ci95": [
+            0.7083,
+            0.8389
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 572.5,
+          "ci95": [
+            468.1,
+            684.3
+          ],
+          "median": 311.0
+        },
+        "total_tokens": {
+          "mean": 754.2,
+          "ci95": [
+            662.4,
+            853.0
+          ]
+        },
+        "truncation": {
+          "mean": 0.1056,
+          "ci95": [
+            0.0556,
+            0.1611
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 90,
+            "accuracy": 0.8333,
+            "mean_analysis_tokens": 576.9,
+            "median_analysis_tokens": 350.0,
+            "truncation": 0.0111
+          },
+          "or_constraints": {
+            "n_rollouts": 90,
+            "accuracy": 0.5667,
+            "mean_analysis_tokens": 1303.5,
+            "median_analysis_tokens": 1098.0,
+            "truncation": 0.4111
+          },
+          "py_algo": {
+            "n_rollouts": 90,
+            "accuracy": 0.8222,
+            "mean_analysis_tokens": 136.1,
+            "median_analysis_tokens": 85.5,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 90,
+            "accuracy": 0.8778,
+            "mean_analysis_tokens": 273.7,
+            "median_analysis_tokens": 297.0,
+            "truncation": 0.0
+          }
+        }
+      },
+      "fresh80": {
+        "n_tasks": 80,
+        "n_rollouts": 240,
+        "accuracy": {
+          "mean": 0.725,
+          "ci95": [
+            0.6458,
+            0.8
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 626.8,
+          "ci95": [
+            512.2,
+            757.2
+          ],
+          "median": 464.5
+        },
+        "total_tokens": {
+          "mean": 840.4,
+          "ci95": [
+            746.3,
+            946.5
+          ]
+        },
+        "truncation": {
+          "mean": 0.0708,
+          "ci95": [
+            0.0333,
+            0.1167
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 60,
+            "accuracy": 0.6,
+            "mean_analysis_tokens": 560.4,
+            "median_analysis_tokens": 553.0,
+            "truncation": 0.0
+          },
+          "or_constraints": {
+            "n_rollouts": 60,
+            "accuracy": 0.5167,
+            "mean_analysis_tokens": 1464.5,
+            "median_analysis_tokens": 1533.0,
+            "truncation": 0.2833
+          },
+          "py_algo": {
+            "n_rollouts": 60,
+            "accuracy": 0.9833,
+            "mean_analysis_tokens": 168.9,
+            "median_analysis_tokens": 198.5,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 60,
+            "accuracy": 0.8,
+            "mean_analysis_tokens": 313.3,
+            "median_analysis_tokens": 326.0,
+            "truncation": 0.0
+          }
+        }
+      },
+      "combined200": {
+        "n_tasks": 200,
+        "n_rollouts": 600,
+        "accuracy": {
+          "mean": 0.755,
+          "ci95": [
+            0.7033,
+            0.805
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 594.2,
+          "ci95": [
+            514.5,
+            676.3
+          ],
+          "median": 387.5
+        },
+        "total_tokens": {
+          "mean": 788.7,
+          "ci95": [
+            720.1,
+            860.5
+          ]
+        },
+        "truncation": {
+          "mean": 0.0917,
+          "ci95": [
+            0.0567,
+            0.13
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 150,
+            "accuracy": 0.74,
+            "mean_analysis_tokens": 570.3,
+            "median_analysis_tokens": 540.5,
+            "truncation": 0.0067
+          },
+          "or_constraints": {
+            "n_rollouts": 150,
+            "accuracy": 0.5467,
+            "mean_analysis_tokens": 1367.9,
+            "median_analysis_tokens": 1460.0,
+            "truncation": 0.36
+          },
+          "py_algo": {
+            "n_rollouts": 150,
+            "accuracy": 0.8867,
+            "mean_analysis_tokens": 149.2,
+            "median_analysis_tokens": 99.0,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 150,
+            "accuracy": 0.8467,
+            "mean_analysis_tokens": 289.5,
+            "median_analysis_tokens": 300.5,
+            "truncation": 0.0
+          }
+        }
+      },
+      "ood120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.9944,
+          "ci95": [
+            0.9861,
+            1.0
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 410.8,
+          "ci95": [
+            371.0,
+            450.2
+          ],
+          "median": 446.5
+        },
+        "total_tokens": {
+          "mean": 426.4,
+          "ci95": [
+            386.5,
+            465.9
+          ]
+        },
+        "truncation": {
+          "mean": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "by_domain": {
+          "ood_retention": {
+            "n_rollouts": 360,
+            "accuracy": 0.9944,
+            "mean_analysis_tokens": 410.8,
+            "median_analysis_tokens": 446.5,
+            "truncation": 0.0
+          }
+        }
+      }
+    },
+    "base__high_2048": {
+      "dev120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.225,
+          "ci95": [
+            0.1583,
+            0.2944
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 1833.4,
+          "ci95": [
+            1761.4,
+            1902.2
+          ],
+          "median": 2045.0
+        },
+        "total_tokens": {
+          "mean": 1864.4,
+          "ci95": [
+            1798.2,
+            1926.9
+          ]
+        },
+        "truncation": {
+          "mean": 0.775,
+          "ci95": [
+            0.7056,
+            0.8417
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 90,
+            "accuracy": 0.4889,
+            "mean_analysis_tokens": 1572.8,
+            "median_analysis_tokens": 2044.0,
+            "truncation": 0.5111
+          },
+          "or_constraints": {
+            "n_rollouts": 90,
+            "accuracy": 0.0444,
+            "mean_analysis_tokens": 2034,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.9556
+          },
+          "py_algo": {
+            "n_rollouts": 90,
+            "accuracy": 0.1667,
+            "mean_analysis_tokens": 1909.4,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.8333
+          },
+          "sql_analytics": {
+            "n_rollouts": 90,
+            "accuracy": 0.2,
+            "mean_analysis_tokens": 1817.6,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.8
+          }
+        }
+      },
+      "fresh80": {
+        "n_tasks": 80,
+        "n_rollouts": 240,
+        "accuracy": {
+          "mean": 0.0042,
+          "ci95": [
+            0.0,
+            0.0125
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 2044.0,
+          "ci95": [
+            2042.3,
+            2044.9
+          ],
+          "median": 2045.0
+        },
+        "total_tokens": {
+          "mean": 2047.4,
+          "ci95": [
+            2046.1,
+            2048.0
+          ]
+        },
+        "truncation": {
+          "mean": 0.9958,
+          "ci95": [
+            0.9875,
+            1.0
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 60,
+            "accuracy": 0.0167,
+            "mean_analysis_tokens": 2041.4,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.9833
+          },
+          "or_constraints": {
+            "n_rollouts": 60,
+            "accuracy": 0.0,
+            "mean_analysis_tokens": 2044.9,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 1.0
+          },
+          "py_algo": {
+            "n_rollouts": 60,
+            "accuracy": 0.0,
+            "mean_analysis_tokens": 2044.9,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 1.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 60,
+            "accuracy": 0.0,
+            "mean_analysis_tokens": 2045.0,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 1.0
+          }
+        }
+      },
+      "combined200": {
+        "n_tasks": 200,
+        "n_rollouts": 600,
+        "accuracy": {
+          "mean": 0.1367,
+          "ci95": [
+            0.095,
+            0.18
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 1917.7,
+          "ci95": [
+            1871.9,
+            1960.2
+          ],
+          "median": 2045.0
+        },
+        "total_tokens": {
+          "mean": 1937.6,
+          "ci95": [
+            1896.4,
+            1975.8
+          ]
+        },
+        "truncation": {
+          "mean": 0.8633,
+          "ci95": [
+            0.82,
+            0.905
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 150,
+            "accuracy": 0.3,
+            "mean_analysis_tokens": 1760.2,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.7
+          },
+          "or_constraints": {
+            "n_rollouts": 150,
+            "accuracy": 0.0267,
+            "mean_analysis_tokens": 2038.4,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.9733
+          },
+          "py_algo": {
+            "n_rollouts": 150,
+            "accuracy": 0.1,
+            "mean_analysis_tokens": 1963.6,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.9
+          },
+          "sql_analytics": {
+            "n_rollouts": 150,
+            "accuracy": 0.12,
+            "mean_analysis_tokens": 1908.5,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.88
+          }
+        }
+      },
+      "ood120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.7222,
+          "ci95": [
+            0.6583,
+            0.7833
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 1257.6,
+          "ci95": [
+            1135.2,
+            1376.9
+          ],
+          "median": 1483.0
+        },
+        "total_tokens": {
+          "mean": 1270.2,
+          "ci95": [
+            1148.5,
+            1389.1
+          ]
+        },
+        "truncation": {
+          "mean": 0.2778,
+          "ci95": [
+            0.2167,
+            0.3417
+          ]
+        },
+        "by_domain": {
+          "ood_retention": {
+            "n_rollouts": 360,
+            "accuracy": 0.7222,
+            "mean_analysis_tokens": 1257.6,
+            "median_analysis_tokens": 1483.0,
+            "truncation": 0.2778
+          }
+        }
+      }
+    },
+    "base__high_4096": {
+      "dev120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.3944,
+          "ci95": [
+            0.3194,
+            0.4694
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 3184.6,
+          "ci95": [
+            2979.5,
+            3386.2
+          ],
+          "median": 4093.0
+        },
+        "total_tokens": {
+          "mean": 3238.6,
+          "ci95": [
+            3040.3,
+            3433.7
+          ]
+        },
+        "truncation": {
+          "mean": 0.5944,
+          "ci95": [
+            0.5222,
+            0.6694
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 90,
+            "accuracy": 0.5889,
+            "mean_analysis_tokens": 2461.6,
+            "median_analysis_tokens": 2217.0,
+            "truncation": 0.4111
+          },
+          "or_constraints": {
+            "n_rollouts": 90,
+            "accuracy": 0.3556,
+            "mean_analysis_tokens": 3673.1,
+            "median_analysis_tokens": 4093.0,
+            "truncation": 0.6444
+          },
+          "py_algo": {
+            "n_rollouts": 90,
+            "accuracy": 0.2667,
+            "mean_analysis_tokens": 3434.3,
+            "median_analysis_tokens": 4093.0,
+            "truncation": 0.7333
+          },
+          "sql_analytics": {
+            "n_rollouts": 90,
+            "accuracy": 0.3667,
+            "mean_analysis_tokens": 3169.4,
+            "median_analysis_tokens": 4092.0,
+            "truncation": 0.5889
+          }
+        }
+      },
+      "fresh80": {
+        "n_tasks": 80,
+        "n_rollouts": 240,
+        "accuracy": {
+          "mean": 0.1542,
+          "ci95": [
+            0.0958,
+            0.2208
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 3943.8,
+          "ci95": [
+            3869.1,
+            4009.7
+          ],
+          "median": 4093.0
+        },
+        "total_tokens": {
+          "mean": 3959.0,
+          "ci95": [
+            3888.2,
+            4021.0
+          ]
+        },
+        "truncation": {
+          "mean": 0.8417,
+          "ci95": [
+            0.775,
+            0.9042
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 60,
+            "accuracy": 0.5167,
+            "mean_analysis_tokens": 3641.3,
+            "median_analysis_tokens": 3910.0,
+            "truncation": 0.4833
+          },
+          "or_constraints": {
+            "n_rollouts": 60,
+            "accuracy": 0.1,
+            "mean_analysis_tokens": 3992.9,
+            "median_analysis_tokens": 4093.0,
+            "truncation": 0.9
+          },
+          "py_algo": {
+            "n_rollouts": 60,
+            "accuracy": 0.0,
+            "mean_analysis_tokens": 4092.9,
+            "median_analysis_tokens": 4093.0,
+            "truncation": 1.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 60,
+            "accuracy": 0.0,
+            "mean_analysis_tokens": 4048.2,
+            "median_analysis_tokens": 4093.0,
+            "truncation": 0.9833
+          }
+        }
+      },
+      "combined200": {
+        "n_tasks": 200,
+        "n_rollouts": 600,
+        "accuracy": {
+          "mean": 0.2983,
+          "ci95": [
+            0.245,
+            0.3517
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 3488.3,
+          "ci95": [
+            3350.6,
+            3619.1
+          ],
+          "median": 4093.0
+        },
+        "total_tokens": {
+          "mean": 3526.7,
+          "ci95": [
+            3393.8,
+            3652.0
+          ]
+        },
+        "truncation": {
+          "mean": 0.6933,
+          "ci95": [
+            0.64,
+            0.7467
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 150,
+            "accuracy": 0.56,
+            "mean_analysis_tokens": 2933.5,
+            "median_analysis_tokens": 3725.0,
+            "truncation": 0.44
+          },
+          "or_constraints": {
+            "n_rollouts": 150,
+            "accuracy": 0.2533,
+            "mean_analysis_tokens": 3801.0,
+            "median_analysis_tokens": 4093.0,
+            "truncation": 0.7467
+          },
+          "py_algo": {
+            "n_rollouts": 150,
+            "accuracy": 0.16,
+            "mean_analysis_tokens": 3697.7,
+            "median_analysis_tokens": 4093.0,
+            "truncation": 0.84
+          },
+          "sql_analytics": {
+            "n_rollouts": 150,
+            "accuracy": 0.22,
+            "mean_analysis_tokens": 3520.9,
+            "median_analysis_tokens": 4093.0,
+            "truncation": 0.7467
+          }
+        }
+      },
+      "ood120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.9944,
+          "ci95": [
+            0.9861,
+            1.0
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 1396.7,
+          "ci95": [
+            1244.4,
+            1547.4
+          ],
+          "median": 1489.0
+        },
+        "total_tokens": {
+          "mean": 1412.5,
+          "ci95": [
+            1260.0,
+            1562.9
+          ]
+        },
+        "truncation": {
+          "mean": 0.0056,
+          "ci95": [
+            0.0,
+            0.0139
+          ]
+        },
+        "by_domain": {
+          "ood_retention": {
+            "n_rollouts": 360,
+            "accuracy": 0.9944,
+            "mean_analysis_tokens": 1396.7,
+            "median_analysis_tokens": 1489.0,
+            "truncation": 0.0056
+          }
+        }
+      }
+    },
+    "base__low": {
+      "dev120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.5528,
+          "ci95": [
+            0.4778,
+            0.625
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 369.9,
+          "ci95": [
+            294.8,
+            453.6
+          ],
+          "median": 215.5
+        },
+        "total_tokens": {
+          "mean": 550.7,
+          "ci95": [
+            485.8,
+            624.8
+          ]
+        },
+        "truncation": {
+          "mean": 0.1778,
+          "ci95": [
+            0.125,
+            0.2333
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 90,
+            "accuracy": 0.2222,
+            "mean_analysis_tokens": 310.3,
+            "median_analysis_tokens": 248.0,
+            "truncation": 0.6
+          },
+          "or_constraints": {
+            "n_rollouts": 90,
+            "accuracy": 0.7667,
+            "mean_analysis_tokens": 961.9,
+            "median_analysis_tokens": 760.0,
+            "truncation": 0.1111
+          },
+          "py_algo": {
+            "n_rollouts": 90,
+            "accuracy": 0.7444,
+            "mean_analysis_tokens": 54.2,
+            "median_analysis_tokens": 33.0,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 90,
+            "accuracy": 0.4778,
+            "mean_analysis_tokens": 153.3,
+            "median_analysis_tokens": 55.0,
+            "truncation": 0.0
+          }
+        }
+      },
+      "fresh80": {
+        "n_tasks": 80,
+        "n_rollouts": 240,
+        "accuracy": {
+          "mean": 0.5167,
+          "ci95": [
+            0.4333,
+            0.5958
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 354.9,
+          "ci95": [
+            286.2,
+            431.0
+          ],
+          "median": 295.5
+        },
+        "total_tokens": {
+          "mean": 558.0,
+          "ci95": [
+            503.8,
+            617.8
+          ]
+        },
+        "truncation": {
+          "mean": 0.0833,
+          "ci95": [
+            0.0458,
+            0.125
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 60,
+            "accuracy": 0.15,
+            "mean_analysis_tokens": 322.8,
+            "median_analysis_tokens": 322.5,
+            "truncation": 0.3333
+          },
+          "or_constraints": {
+            "n_rollouts": 60,
+            "accuracy": 0.5667,
+            "mean_analysis_tokens": 843.4,
+            "median_analysis_tokens": 823.0,
+            "truncation": 0.0
+          },
+          "py_algo": {
+            "n_rollouts": 60,
+            "accuracy": 0.7,
+            "mean_analysis_tokens": 33.8,
+            "median_analysis_tokens": 17.0,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 60,
+            "accuracy": 0.65,
+            "mean_analysis_tokens": 219.8,
+            "median_analysis_tokens": 129.0,
+            "truncation": 0.0
+          }
+        }
+      },
+      "combined200": {
+        "n_tasks": 200,
+        "n_rollouts": 600,
+        "accuracy": {
+          "mean": 0.5383,
+          "ci95": [
+            0.4817,
+            0.5933
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 363.9,
+          "ci95": [
+            310.2,
+            421.5
+          ],
+          "median": 242.0
+        },
+        "total_tokens": {
+          "mean": 553.6,
+          "ci95": [
+            507.5,
+            602.1
+          ]
+        },
+        "truncation": {
+          "mean": 0.14,
+          "ci95": [
+            0.105,
+            0.1783
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 150,
+            "accuracy": 0.1933,
+            "mean_analysis_tokens": 315.3,
+            "median_analysis_tokens": 295.5,
+            "truncation": 0.4933
+          },
+          "or_constraints": {
+            "n_rollouts": 150,
+            "accuracy": 0.6867,
+            "mean_analysis_tokens": 914.5,
+            "median_analysis_tokens": 799.0,
+            "truncation": 0.0667
+          },
+          "py_algo": {
+            "n_rollouts": 150,
+            "accuracy": 0.7267,
+            "mean_analysis_tokens": 46.0,
+            "median_analysis_tokens": 30.5,
+            "truncation": 0.0
+          },
+          "sql_analytics": {
+            "n_rollouts": 150,
+            "accuracy": 0.5467,
+            "mean_analysis_tokens": 179.9,
+            "median_analysis_tokens": 95.5,
+            "truncation": 0.0
+          }
+        }
+      },
+      "ood120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.9778,
+          "ci95": [
+            0.9556,
+            0.9944
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 311.2,
+          "ci95": [
+            278.7,
+            342.3
+          ],
+          "median": 360.0
+        },
+        "total_tokens": {
+          "mean": 329.1,
+          "ci95": [
+            296.6,
+            360.1
+          ]
+        },
+        "truncation": {
+          "mean": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "by_domain": {
+          "ood_retention": {
+            "n_rollouts": 360,
+            "accuracy": 0.9778,
+            "mean_analysis_tokens": 311.2,
+            "median_analysis_tokens": 360.0,
+            "truncation": 0.0
+          }
+        }
+      }
+    },
+    "base__medium": {
+      "dev120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.6,
+          "ci95": [
+            0.5222,
+            0.675
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 1023.3,
+          "ci95": [
+            917.2,
+            1134.5
+          ],
+          "median": 841.0
+        },
+        "total_tokens": {
+          "mean": 1187.6,
+          "ci95": [
+            1090.4,
+            1289.1
+          ]
+        },
+        "truncation": {
+          "mean": 0.225,
+          "ci95": [
+            0.1611,
+            0.2917
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 90,
+            "accuracy": 0.7444,
+            "mean_analysis_tokens": 948.1,
+            "median_analysis_tokens": 545.0,
+            "truncation": 0.1778
+          },
+          "or_constraints": {
+            "n_rollouts": 90,
+            "accuracy": 0.4444,
+            "mean_analysis_tokens": 1658.9,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.5444
+          },
+          "py_algo": {
+            "n_rollouts": 90,
+            "accuracy": 0.6667,
+            "mean_analysis_tokens": 716.3,
+            "median_analysis_tokens": 492.0,
+            "truncation": 0.1333
+          },
+          "sql_analytics": {
+            "n_rollouts": 90,
+            "accuracy": 0.5444,
+            "mean_analysis_tokens": 770.1,
+            "median_analysis_tokens": 682.0,
+            "truncation": 0.0444
+          }
+        }
+      },
+      "fresh80": {
+        "n_tasks": 80,
+        "n_rollouts": 240,
+        "accuracy": {
+          "mean": 0.6625,
+          "ci95": [
+            0.575,
+            0.75
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 1250.1,
+          "ci95": [
+            1144.4,
+            1357.4
+          ],
+          "median": 1134.5
+        },
+        "total_tokens": {
+          "mean": 1433.5,
+          "ci95": [
+            1344.5,
+            1523.6
+          ]
+        },
+        "truncation": {
+          "mean": 0.2708,
+          "ci95": [
+            0.1875,
+            0.3583
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 60,
+            "accuracy": 0.9,
+            "mean_analysis_tokens": 1028.8,
+            "median_analysis_tokens": 958.5,
+            "truncation": 0.0167
+          },
+          "or_constraints": {
+            "n_rollouts": 60,
+            "accuracy": 0.1167,
+            "mean_analysis_tokens": 1921.4,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.85
+          },
+          "py_algo": {
+            "n_rollouts": 60,
+            "accuracy": 0.9167,
+            "mean_analysis_tokens": 864.3,
+            "median_analysis_tokens": 758.0,
+            "truncation": 0.0833
+          },
+          "sql_analytics": {
+            "n_rollouts": 60,
+            "accuracy": 0.7167,
+            "mean_analysis_tokens": 1185.9,
+            "median_analysis_tokens": 1078.5,
+            "truncation": 0.1333
+          }
+        }
+      },
+      "combined200": {
+        "n_tasks": 200,
+        "n_rollouts": 600,
+        "accuracy": {
+          "mean": 0.625,
+          "ci95": [
+            0.5667,
+            0.6833
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 1114.1,
+          "ci95": [
+            1033.1,
+            1193.1
+          ],
+          "median": 981.5
+        },
+        "total_tokens": {
+          "mean": 1285.9,
+          "ci95": [
+            1213.4,
+            1357.8
+          ]
+        },
+        "truncation": {
+          "mean": 0.2433,
+          "ci95": [
+            0.1917,
+            0.2967
+          ]
+        },
+        "by_domain": {
+          "json_policy": {
+            "n_rollouts": 150,
+            "accuracy": 0.8067,
+            "mean_analysis_tokens": 980.4,
+            "median_analysis_tokens": 946.5,
+            "truncation": 0.1133
+          },
+          "or_constraints": {
+            "n_rollouts": 150,
+            "accuracy": 0.3133,
+            "mean_analysis_tokens": 1763.9,
+            "median_analysis_tokens": 2045.0,
+            "truncation": 0.6667
+          },
+          "py_algo": {
+            "n_rollouts": 150,
+            "accuracy": 0.7667,
+            "mean_analysis_tokens": 775.5,
+            "median_analysis_tokens": 548.0,
+            "truncation": 0.1133
+          },
+          "sql_analytics": {
+            "n_rollouts": 150,
+            "accuracy": 0.6133,
+            "mean_analysis_tokens": 936.4,
+            "median_analysis_tokens": 845.0,
+            "truncation": 0.08
+          }
+        }
+      },
+      "ood120": {
+        "n_tasks": 120,
+        "n_rollouts": 360,
+        "accuracy": {
+          "mean": 0.9917,
+          "ci95": [
+            0.9778,
+            1.0
+          ]
+        },
+        "analysis_tokens": {
+          "mean": 578.4,
+          "ci95": [
+            521.4,
+            635.4
+          ],
+          "median": 593.0
+        },
+        "total_tokens": {
+          "mean": 594.6,
+          "ci95": [
+            537.8,
+            651.6
+          ]
+        },
+        "truncation": {
+          "mean": 0.0028,
+          "ci95": [
+            0.0,
+            0.0083
+          ]
+        },
+        "by_domain": {
+          "ood_retention": {
+            "n_rollouts": 360,
+            "accuracy": 0.9917,
+            "mean_analysis_tokens": 578.4,
+            "median_analysis_tokens": 593.0,
+            "truncation": 0.0028
+          }
+        }
+      }
+    }
+  },
+  "comparisons": {
+    "arm_a_r2__medium__vs__base__medium": {
+      "dev120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.6,
+          "b_mean": 0.7,
+          "delta": 0.1,
+          "ci95": [
+            0.058333,
+            0.144444
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1023.347222,
+          "b_mean": 931.216667,
+          "delta": -92.130556,
+          "ci95": [
+            -133.047222,
+            -54.716667
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1187.597222,
+          "b_mean": 1109.186111,
+          "delta": -78.411111,
+          "ci95": [
+            -110.694444,
+            -47.561111
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.225,
+          "b_mean": 0.169444,
+          "delta": -0.055556,
+          "ci95": [
+            -0.091667,
+            -0.022222
+          ],
+          "p_value": 0.0016
+        }
+      },
+      "fresh80": {
+        "accuracy": {
+          "n_tasks": 80,
+          "a_mean": 0.6625,
+          "b_mean": 0.7,
+          "delta": 0.0375,
+          "ci95": [
+            -0.020833,
+            0.095833
+          ],
+          "p_value": 0.262674
+        },
+        "analysis_tokens": {
+          "n_tasks": 80,
+          "a_mean": 1250.116667,
+          "b_mean": 1137.8875,
+          "delta": -112.229167,
+          "ci95": [
+            -168.95,
+            -54.4
+          ],
+          "p_value": 0.0005
+        },
+        "total_tokens": {
+          "n_tasks": 80,
+          "a_mean": 1433.466667,
+          "b_mean": 1336.108333,
+          "delta": -97.358333,
+          "ci95": [
+            -149.679167,
+            -44.2875
+          ],
+          "p_value": 0.0014
+        },
+        "truncation": {
+          "n_tasks": 80,
+          "a_mean": 0.270833,
+          "b_mean": 0.225,
+          "delta": -0.045833,
+          "ci95": [
+            -0.083333,
+            -0.008333
+          ],
+          "p_value": 0.034197
+        }
+      },
+      "combined200": {
+        "accuracy": {
+          "n_tasks": 200,
+          "a_mean": 0.625,
+          "b_mean": 0.7,
+          "delta": 0.075,
+          "ci95": [
+            0.04,
+            0.11
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 200,
+          "a_mean": 1114.055,
+          "b_mean": 1013.885,
+          "delta": -100.17,
+          "ci95": [
+            -133.696667,
+            -67.001667
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 200,
+          "a_mean": 1285.945,
+          "b_mean": 1199.955,
+          "delta": -85.99,
+          "ci95": [
+            -114.65,
+            -56.796667
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 200,
+          "a_mean": 0.243333,
+          "b_mean": 0.191667,
+          "delta": -0.051667,
+          "ci95": [
+            -0.078333,
+            -0.026667
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "ood120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.991667,
+          "b_mean": 1.0,
+          "delta": 0.008333,
+          "ci95": [
+            0.0,
+            0.022222
+          ],
+          "p_value": 0.49725
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 578.441667,
+          "b_mean": 554.866667,
+          "delta": -23.575,
+          "ci95": [
+            -45.719444,
+            -1.530556
+          ],
+          "p_value": 0.034697
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 594.630556,
+          "b_mean": 570.061111,
+          "delta": -24.569444,
+          "ci95": [
+            -46.575,
+            -2.519444
+          ],
+          "p_value": 0.028297
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.002778,
+          "b_mean": 0.0,
+          "delta": -0.002778,
+          "ci95": [
+            -0.008333,
+            0.0
+          ],
+          "p_value": 1.0
+        }
+      }
+    },
+    "arm_b_r2__medium__vs__base__medium": {
+      "dev120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.6,
+          "b_mean": 0.733333,
+          "delta": 0.133333,
+          "ci95": [
+            0.083333,
+            0.186111
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1023.347222,
+          "b_mean": 654.283333,
+          "delta": -369.063889,
+          "ci95": [
+            -422.536111,
+            -319.197222
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1187.597222,
+          "b_mean": 837.566667,
+          "delta": -350.030556,
+          "ci95": [
+            -393.938889,
+            -307.119444
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.225,
+          "b_mean": 0.116667,
+          "delta": -0.108333,
+          "ci95": [
+            -0.152778,
+            -0.069444
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "fresh80": {
+        "accuracy": {
+          "n_tasks": 80,
+          "a_mean": 0.6625,
+          "b_mean": 0.7,
+          "delta": 0.0375,
+          "ci95": [
+            -0.0375,
+            0.1125
+          ],
+          "p_value": 0.377762
+        },
+        "analysis_tokens": {
+          "n_tasks": 80,
+          "a_mean": 1250.116667,
+          "b_mean": 788.3625,
+          "delta": -461.754167,
+          "ci95": [
+            -531.008333,
+            -396.720833
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 80,
+          "a_mean": 1433.466667,
+          "b_mean": 995.4625,
+          "delta": -438.004167,
+          "ci95": [
+            -500.2625,
+            -377.945833
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 80,
+          "a_mean": 0.270833,
+          "b_mean": 0.154167,
+          "delta": -0.116667,
+          "ci95": [
+            -0.166667,
+            -0.070833
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "combined200": {
+        "accuracy": {
+          "n_tasks": 200,
+          "a_mean": 0.625,
+          "b_mean": 0.72,
+          "delta": 0.095,
+          "ci95": [
+            0.051667,
+            0.136667
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 200,
+          "a_mean": 1114.055,
+          "b_mean": 707.915,
+          "delta": -406.14,
+          "ci95": [
+            -449.111667,
+            -363.976667
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 200,
+          "a_mean": 1285.945,
+          "b_mean": 900.725,
+          "delta": -385.22,
+          "ci95": [
+            -421.785,
+            -347.768333
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 200,
+          "a_mean": 0.243333,
+          "b_mean": 0.131667,
+          "delta": -0.111667,
+          "ci95": [
+            -0.145,
+            -0.081667
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "ood120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.991667,
+          "b_mean": 0.994444,
+          "delta": 0.002778,
+          "ci95": [
+            0.0,
+            0.008333
+          ],
+          "p_value": 1.0
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 578.441667,
+          "b_mean": 450.219444,
+          "delta": -128.222222,
+          "ci95": [
+            -149.938889,
+            -106.994444
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 594.630556,
+          "b_mean": 466.141667,
+          "delta": -128.488889,
+          "ci95": [
+            -150.191667,
+            -106.905556
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.002778,
+          "b_mean": 0.0,
+          "delta": -0.002778,
+          "ci95": [
+            -0.008333,
+            0.0
+          ],
+          "p_value": 1.0
+        }
+      }
+    },
+    "arm_b_r3__medium__vs__base__medium": {
+      "dev120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.6,
+          "b_mean": 0.775,
+          "delta": 0.175,
+          "ci95": [
+            0.122222,
+            0.230556
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1023.347222,
+          "b_mean": 572.527778,
+          "delta": -450.819444,
+          "ci95": [
+            -511.1,
+            -392.602778
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1187.597222,
+          "b_mean": 754.188889,
+          "delta": -433.408333,
+          "ci95": [
+            -484.441667,
+            -381.872222
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.225,
+          "b_mean": 0.105556,
+          "delta": -0.119444,
+          "ci95": [
+            -0.166667,
+            -0.077778
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "fresh80": {
+        "accuracy": {
+          "n_tasks": 80,
+          "a_mean": 0.6625,
+          "b_mean": 0.725,
+          "delta": 0.0625,
+          "ci95": [
+            -0.029167,
+            0.154167
+          ],
+          "p_value": 0.225177
+        },
+        "analysis_tokens": {
+          "n_tasks": 80,
+          "a_mean": 1250.116667,
+          "b_mean": 626.766667,
+          "delta": -623.35,
+          "ci95": [
+            -694.208333,
+            -553.754167
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 80,
+          "a_mean": 1433.466667,
+          "b_mean": 840.441667,
+          "delta": -593.025,
+          "ci95": [
+            -658.120833,
+            -527.304167
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 80,
+          "a_mean": 0.270833,
+          "b_mean": 0.070833,
+          "delta": -0.2,
+          "ci95": [
+            -0.270833,
+            -0.133333
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "combined200": {
+        "accuracy": {
+          "n_tasks": 200,
+          "a_mean": 0.625,
+          "b_mean": 0.755,
+          "delta": 0.13,
+          "ci95": [
+            0.08,
+            0.18
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 200,
+          "a_mean": 1114.055,
+          "b_mean": 594.223333,
+          "delta": -519.831667,
+          "ci95": [
+            -568.083333,
+            -472.606667
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 200,
+          "a_mean": 1285.945,
+          "b_mean": 788.69,
+          "delta": -497.255,
+          "ci95": [
+            -540.183333,
+            -454.666667
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 200,
+          "a_mean": 0.243333,
+          "b_mean": 0.091667,
+          "delta": -0.151667,
+          "ci95": [
+            -0.191667,
+            -0.115
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "ood120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.991667,
+          "b_mean": 0.994444,
+          "delta": 0.002778,
+          "ci95": [
+            -0.005556,
+            0.013889
+          ],
+          "p_value": 1.0
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 578.441667,
+          "b_mean": 410.794444,
+          "delta": -167.647222,
+          "ci95": [
+            -191.441667,
+            -144.411111
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 594.630556,
+          "b_mean": 426.427778,
+          "delta": -168.202778,
+          "ci95": [
+            -191.872222,
+            -144.791667
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.002778,
+          "b_mean": 0.0,
+          "delta": -0.002778,
+          "ci95": [
+            -0.008333,
+            0.0
+          ],
+          "p_value": 1.0
+        }
+      }
+    },
+    "arm_b_r2__medium__vs__arm_a_r2__medium": {
+      "dev120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.7,
+          "b_mean": 0.733333,
+          "delta": 0.033333,
+          "ci95": [
+            -0.008333,
+            0.075
+          ],
+          "p_value": 0.151585
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 931.216667,
+          "b_mean": 654.283333,
+          "delta": -276.933333,
+          "ci95": [
+            -315.936111,
+            -239.508333
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1109.186111,
+          "b_mean": 837.566667,
+          "delta": -271.619444,
+          "ci95": [
+            -308.961111,
+            -235.041667
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.169444,
+          "b_mean": 0.116667,
+          "delta": -0.052778,
+          "ci95": [
+            -0.077778,
+            -0.030556
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "fresh80": {
+        "accuracy": {
+          "n_tasks": 80,
+          "a_mean": 0.7,
+          "b_mean": 0.7,
+          "delta": -0.0,
+          "ci95": [
+            -0.058333,
+            0.058333
+          ],
+          "p_value": 1.0
+        },
+        "analysis_tokens": {
+          "n_tasks": 80,
+          "a_mean": 1137.8875,
+          "b_mean": 788.3625,
+          "delta": -349.525,
+          "ci95": [
+            -407.383333,
+            -293.175
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 80,
+          "a_mean": 1336.108333,
+          "b_mean": 995.4625,
+          "delta": -340.645833,
+          "ci95": [
+            -398.216667,
+            -284.0625
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 80,
+          "a_mean": 0.225,
+          "b_mean": 0.154167,
+          "delta": -0.070833,
+          "ci95": [
+            -0.1125,
+            -0.033333
+          ],
+          "p_value": 0.0014
+        }
+      },
+      "combined200": {
+        "accuracy": {
+          "n_tasks": 200,
+          "a_mean": 0.7,
+          "b_mean": 0.72,
+          "delta": 0.02,
+          "ci95": [
+            -0.013333,
+            0.053333
+          ],
+          "p_value": 0.312369
+        },
+        "analysis_tokens": {
+          "n_tasks": 200,
+          "a_mean": 1013.885,
+          "b_mean": 707.915,
+          "delta": -305.97,
+          "ci95": [
+            -340.053333,
+            -272.566667
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 200,
+          "a_mean": 1199.955,
+          "b_mean": 900.725,
+          "delta": -299.23,
+          "ci95": [
+            -332.681667,
+            -266.735
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 200,
+          "a_mean": 0.191667,
+          "b_mean": 0.131667,
+          "delta": -0.06,
+          "ci95": [
+            -0.083333,
+            -0.038333
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "ood120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 1.0,
+          "b_mean": 0.994444,
+          "delta": -0.005556,
+          "ci95": [
+            -0.013889,
+            0.0
+          ],
+          "p_value": 0.49725
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 554.866667,
+          "b_mean": 450.219444,
+          "delta": -104.647222,
+          "ci95": [
+            -127.691667,
+            -82.075
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 570.061111,
+          "b_mean": 466.141667,
+          "delta": -103.919444,
+          "ci95": [
+            -126.988889,
+            -80.997222
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.0,
+          "b_mean": 0.0,
+          "delta": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "p_value": 1.0
+        }
+      }
+    },
+    "arm_b_r3__medium__vs__arm_a_r2__medium": {
+      "dev120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.7,
+          "b_mean": 0.775,
+          "delta": 0.075,
+          "ci95": [
+            0.036111,
+            0.116667
+          ],
+          "p_value": 0.0008
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 931.216667,
+          "b_mean": 572.527778,
+          "delta": -358.688889,
+          "ci95": [
+            -401.708333,
+            -317.133333
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1109.186111,
+          "b_mean": 754.188889,
+          "delta": -354.997222,
+          "ci95": [
+            -396.775,
+            -313.6
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.169444,
+          "b_mean": 0.105556,
+          "delta": -0.063889,
+          "ci95": [
+            -0.097222,
+            -0.033333
+          ],
+          "p_value": 0.0003
+        }
+      },
+      "fresh80": {
+        "accuracy": {
+          "n_tasks": 80,
+          "a_mean": 0.7,
+          "b_mean": 0.725,
+          "delta": 0.025,
+          "ci95": [
+            -0.058333,
+            0.108333
+          ],
+          "p_value": 0.625437
+        },
+        "analysis_tokens": {
+          "n_tasks": 80,
+          "a_mean": 1137.8875,
+          "b_mean": 626.766667,
+          "delta": -511.120833,
+          "ci95": [
+            -572.554167,
+            -451.033333
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 80,
+          "a_mean": 1336.108333,
+          "b_mean": 840.441667,
+          "delta": -495.666667,
+          "ci95": [
+            -557.183333,
+            -435.125
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 80,
+          "a_mean": 0.225,
+          "b_mean": 0.070833,
+          "delta": -0.154167,
+          "ci95": [
+            -0.225,
+            -0.091667
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "combined200": {
+        "accuracy": {
+          "n_tasks": 200,
+          "a_mean": 0.7,
+          "b_mean": 0.755,
+          "delta": 0.055,
+          "ci95": [
+            0.013333,
+            0.096667
+          ],
+          "p_value": 0.012899
+        },
+        "analysis_tokens": {
+          "n_tasks": 200,
+          "a_mean": 1013.885,
+          "b_mean": 594.223333,
+          "delta": -419.661667,
+          "ci95": [
+            -456.756667,
+            -382.25
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 200,
+          "a_mean": 1199.955,
+          "b_mean": 788.69,
+          "delta": -411.265,
+          "ci95": [
+            -447.871667,
+            -374.553333
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 200,
+          "a_mean": 0.191667,
+          "b_mean": 0.091667,
+          "delta": -0.1,
+          "ci95": [
+            -0.133333,
+            -0.068333
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "ood120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 1.0,
+          "b_mean": 0.994444,
+          "delta": -0.005556,
+          "ci95": [
+            -0.013889,
+            0.0
+          ],
+          "p_value": 0.49765
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 554.866667,
+          "b_mean": 410.794444,
+          "delta": -144.072222,
+          "ci95": [
+            -169.375,
+            -119.95
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 570.061111,
+          "b_mean": 426.427778,
+          "delta": -143.633333,
+          "ci95": [
+            -169.033333,
+            -119.397222
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.0,
+          "b_mean": 0.0,
+          "delta": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "p_value": 1.0
+        }
+      }
+    },
+    "arm_b_r3__low__vs__base__low": {
+      "dev120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.552778,
+          "b_mean": 0.761111,
+          "delta": 0.208333,
+          "ci95": [
+            0.141667,
+            0.277778
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 369.916667,
+          "b_mean": 239.630556,
+          "delta": -130.286111,
+          "ci95": [
+            -170.930556,
+            -94.647222
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 550.727778,
+          "b_mean": 421.1,
+          "delta": -129.627778,
+          "ci95": [
+            -170.172222,
+            -93.716667
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.177778,
+          "b_mean": 0.005556,
+          "delta": -0.172222,
+          "ci95": [
+            -0.230556,
+            -0.122222
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "fresh80": {
+        "accuracy": {
+          "n_tasks": 80,
+          "a_mean": 0.516667,
+          "b_mean": 0.583333,
+          "delta": 0.066667,
+          "ci95": [
+            -0.008333,
+            0.141667
+          ],
+          "p_value": 0.09789
+        },
+        "analysis_tokens": {
+          "n_tasks": 80,
+          "a_mean": 354.9125,
+          "b_mean": 260.741667,
+          "delta": -94.170833,
+          "ci95": [
+            -127.0375,
+            -61.679167
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 80,
+          "a_mean": 558.033333,
+          "b_mean": 471.695833,
+          "delta": -86.3375,
+          "ci95": [
+            -120.2125,
+            -53.1
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 80,
+          "a_mean": 0.083333,
+          "b_mean": 0.0,
+          "delta": -0.083333,
+          "ci95": [
+            -0.125,
+            -0.045833
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "combined200": {
+        "accuracy": {
+          "n_tasks": 200,
+          "a_mean": 0.538333,
+          "b_mean": 0.69,
+          "delta": 0.151667,
+          "ci95": [
+            0.103333,
+            0.203333
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 200,
+          "a_mean": 363.915,
+          "b_mean": 248.075,
+          "delta": -115.84,
+          "ci95": [
+            -143.56,
+            -90.043333
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 200,
+          "a_mean": 553.65,
+          "b_mean": 441.338333,
+          "delta": -112.311667,
+          "ci95": [
+            -139.751667,
+            -86.126667
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 200,
+          "a_mean": 0.14,
+          "b_mean": 0.003333,
+          "delta": -0.136667,
+          "ci95": [
+            -0.175,
+            -0.101667
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "ood120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.977778,
+          "b_mean": 0.958333,
+          "delta": -0.019444,
+          "ci95": [
+            -0.041667,
+            0.0
+          ],
+          "p_value": 0.143186
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 311.236111,
+          "b_mean": 273.538889,
+          "delta": -37.697222,
+          "ci95": [
+            -47.294444,
+            -28.686111
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 329.055556,
+          "b_mean": 289.263889,
+          "delta": -39.791667,
+          "ci95": [
+            -50.302778,
+            -30.172222
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.0,
+          "b_mean": 0.0,
+          "delta": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "p_value": 1.0
+        }
+      }
+    },
+    "arm_b_r3__low__vs__base__medium": {
+      "dev120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.6,
+          "b_mean": 0.761111,
+          "delta": 0.161111,
+          "ci95": [
+            0.086111,
+            0.236111
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1023.347222,
+          "b_mean": 239.630556,
+          "delta": -783.716667,
+          "ci95": [
+            -862.8,
+            -705.963889
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1187.597222,
+          "b_mean": 421.1,
+          "delta": -766.497222,
+          "ci95": [
+            -838.680556,
+            -695.683333
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.225,
+          "b_mean": 0.005556,
+          "delta": -0.219444,
+          "ci95": [
+            -0.286111,
+            -0.158333
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "fresh80": {
+        "accuracy": {
+          "n_tasks": 80,
+          "a_mean": 0.6625,
+          "b_mean": 0.583333,
+          "delta": -0.079167,
+          "ci95": [
+            -0.204167,
+            0.041667
+          ],
+          "p_value": 0.242576
+        },
+        "analysis_tokens": {
+          "n_tasks": 80,
+          "a_mean": 1250.116667,
+          "b_mean": 260.741667,
+          "delta": -989.375,
+          "ci95": [
+            -1064.766667,
+            -914.129167
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 80,
+          "a_mean": 1433.466667,
+          "b_mean": 471.695833,
+          "delta": -961.770833,
+          "ci95": [
+            -1029.625,
+            -894.016667
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 80,
+          "a_mean": 0.270833,
+          "b_mean": 0.0,
+          "delta": -0.270833,
+          "ci95": [
+            -0.354167,
+            -0.1875
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "combined200": {
+        "accuracy": {
+          "n_tasks": 200,
+          "a_mean": 0.625,
+          "b_mean": 0.69,
+          "delta": 0.065,
+          "ci95": [
+            -0.003333,
+            0.133333
+          ],
+          "p_value": 0.074193
+        },
+        "analysis_tokens": {
+          "n_tasks": 200,
+          "a_mean": 1114.055,
+          "b_mean": 248.075,
+          "delta": -865.98,
+          "ci95": [
+            -923.523333,
+            -809.523333
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 200,
+          "a_mean": 1285.945,
+          "b_mean": 441.338333,
+          "delta": -844.606667,
+          "ci95": [
+            -896.486667,
+            -792.488333
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 200,
+          "a_mean": 0.243333,
+          "b_mean": 0.003333,
+          "delta": -0.24,
+          "ci95": [
+            -0.293333,
+            -0.19
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "ood120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.991667,
+          "b_mean": 0.958333,
+          "delta": -0.033333,
+          "ci95": [
+            -0.058333,
+            -0.013889
+          ],
+          "p_value": 0.0031
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 578.441667,
+          "b_mean": 273.538889,
+          "delta": -304.902778,
+          "ci95": [
+            -338.922222,
+            -271.452778
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 594.630556,
+          "b_mean": 289.263889,
+          "delta": -305.366667,
+          "ci95": [
+            -339.036111,
+            -272.1
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.002778,
+          "b_mean": 0.0,
+          "delta": -0.002778,
+          "ci95": [
+            -0.008333,
+            0.0
+          ],
+          "p_value": 1.0
+        }
+      }
+    },
+    "arm_b_r3__medium__vs__base__high_2048": {
+      "dev120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.225,
+          "b_mean": 0.775,
+          "delta": 0.55,
+          "ci95": [
+            0.469444,
+            0.627778
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1833.444444,
+          "b_mean": 572.527778,
+          "delta": -1260.916667,
+          "ci95": [
+            -1364.341667,
+            -1152.469444
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1864.422222,
+          "b_mean": 754.188889,
+          "delta": -1110.233333,
+          "ci95": [
+            -1195.694444,
+            -1019.775
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.775,
+          "b_mean": 0.105556,
+          "delta": -0.669444,
+          "ci95": [
+            -0.744444,
+            -0.591667
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "fresh80": {
+        "accuracy": {
+          "n_tasks": 80,
+          "a_mean": 0.004167,
+          "b_mean": 0.725,
+          "delta": 0.720833,
+          "ci95": [
+            0.6375,
+            0.8
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 80,
+          "a_mean": 2044.0375,
+          "b_mean": 626.766667,
+          "delta": -1417.270833,
+          "ci95": [
+            -1531.945833,
+            -1291.695833
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 80,
+          "a_mean": 2047.379167,
+          "b_mean": 840.441667,
+          "delta": -1206.9375,
+          "ci95": [
+            -1301.391667,
+            -1103.0875
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 80,
+          "a_mean": 0.995833,
+          "b_mean": 0.070833,
+          "delta": -0.925,
+          "ci95": [
+            -0.9625,
+            -0.879167
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "combined200": {
+        "accuracy": {
+          "n_tasks": 200,
+          "a_mean": 0.136667,
+          "b_mean": 0.755,
+          "delta": 0.618333,
+          "ci95": [
+            0.558333,
+            0.675
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 200,
+          "a_mean": 1917.681667,
+          "b_mean": 594.223333,
+          "delta": -1323.458333,
+          "ci95": [
+            -1402.016667,
+            -1241.928333
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 200,
+          "a_mean": 1937.605,
+          "b_mean": 788.69,
+          "delta": -1148.915,
+          "ci95": [
+            -1213.615,
+            -1080.9
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 200,
+          "a_mean": 0.863333,
+          "b_mean": 0.091667,
+          "delta": -0.771667,
+          "ci95": [
+            -0.823333,
+            -0.718333
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "ood120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.722222,
+          "b_mean": 0.994444,
+          "delta": 0.272222,
+          "ci95": [
+            0.208333,
+            0.336111
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1257.605556,
+          "b_mean": 410.794444,
+          "delta": -846.811111,
+          "ci95": [
+            -932.630556,
+            -760.1
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1270.213889,
+          "b_mean": 426.427778,
+          "delta": -843.786111,
+          "ci95": [
+            -929.152778,
+            -757.591667
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.277778,
+          "b_mean": 0.0,
+          "delta": -0.277778,
+          "ci95": [
+            -0.341667,
+            -0.216667
+          ],
+          "p_value": 0.0001
+        }
+      }
+    },
+    "arm_b_r3__medium__vs__base__high_4096": {
+      "dev120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.394444,
+          "b_mean": 0.775,
+          "delta": 0.380556,
+          "ci95": [
+            0.311111,
+            0.45
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 3184.602778,
+          "b_mean": 572.527778,
+          "delta": -2612.075,
+          "ci95": [
+            -2791.0,
+            -2427.288889
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 3238.555556,
+          "b_mean": 754.188889,
+          "delta": -2484.366667,
+          "ci95": [
+            -2643.75,
+            -2316.230556
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.594444,
+          "b_mean": 0.105556,
+          "delta": -0.488889,
+          "ci95": [
+            -0.563889,
+            -0.413889
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "fresh80": {
+        "accuracy": {
+          "n_tasks": 80,
+          "a_mean": 0.154167,
+          "b_mean": 0.725,
+          "delta": 0.570833,
+          "ci95": [
+            0.458333,
+            0.675
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 80,
+          "a_mean": 3943.829167,
+          "b_mean": 626.766667,
+          "delta": -3317.0625,
+          "ci95": [
+            -3447.195833,
+            -3180.454167
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 80,
+          "a_mean": 3959.0125,
+          "b_mean": 840.441667,
+          "delta": -3118.570833,
+          "ci95": [
+            -3222.158333,
+            -3008.6
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 80,
+          "a_mean": 0.841667,
+          "b_mean": 0.070833,
+          "delta": -0.770833,
+          "ci95": [
+            -0.8375,
+            -0.695833
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "combined200": {
+        "accuracy": {
+          "n_tasks": 200,
+          "a_mean": 0.298333,
+          "b_mean": 0.755,
+          "delta": 0.456667,
+          "ci95": [
+            0.395,
+            0.516667
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 200,
+          "a_mean": 3488.293333,
+          "b_mean": 594.223333,
+          "delta": -2894.07,
+          "ci95": [
+            -3022.78,
+            -2758.64
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 200,
+          "a_mean": 3526.738333,
+          "b_mean": 788.69,
+          "delta": -2738.048333,
+          "ci95": [
+            -2851.18,
+            -2618.291667
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 200,
+          "a_mean": 0.693333,
+          "b_mean": 0.091667,
+          "delta": -0.601667,
+          "ci95": [
+            -0.656667,
+            -0.545
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "ood120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.994444,
+          "b_mean": 0.994444,
+          "delta": 0.0,
+          "ci95": [
+            -0.011111,
+            0.011111
+          ],
+          "p_value": 1.0
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1396.666667,
+          "b_mean": 410.794444,
+          "delta": -985.872222,
+          "ci95": [
+            -1101.897222,
+            -869.641667
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1412.480556,
+          "b_mean": 426.427778,
+          "delta": -986.052778,
+          "ci95": [
+            -1101.986111,
+            -869.833333
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.005556,
+          "b_mean": 0.0,
+          "delta": -0.005556,
+          "ci95": [
+            -0.013889,
+            0.0
+          ],
+          "p_value": 0.49915
+        }
+      }
+    },
+    "arm_b_r3__high_2048__vs__base__high_2048": {
+      "dev120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.225,
+          "b_mean": 0.383333,
+          "delta": 0.158333,
+          "ci95": [
+            0.108333,
+            0.211111
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1833.444444,
+          "b_mean": 1615.463889,
+          "delta": -217.980556,
+          "ci95": [
+            -272.886111,
+            -164.733333
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1864.422222,
+          "b_mean": 1688.288889,
+          "delta": -176.133333,
+          "ci95": [
+            -220.8,
+            -133.297222
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.775,
+          "b_mean": 0.602778,
+          "delta": -0.172222,
+          "ci95": [
+            -0.225,
+            -0.122222
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "fresh80": {
+        "accuracy": {
+          "n_tasks": 80,
+          "a_mean": 0.004167,
+          "b_mean": 0.0625,
+          "delta": 0.058333,
+          "ci95": [
+            0.025,
+            0.091667
+          ],
+          "p_value": 0.0018
+        },
+        "analysis_tokens": {
+          "n_tasks": 80,
+          "a_mean": 2044.0375,
+          "b_mean": 2006.3625,
+          "delta": -37.675,
+          "ci95": [
+            -67.825,
+            -13.654167
+          ],
+          "p_value": 0.0005
+        },
+        "total_tokens": {
+          "n_tasks": 80,
+          "a_mean": 2047.379167,
+          "b_mean": 2024.970833,
+          "delta": -22.408333,
+          "ci95": [
+            -43.875,
+            -6.15
+          ],
+          "p_value": 0.002
+        },
+        "truncation": {
+          "n_tasks": 80,
+          "a_mean": 0.995833,
+          "b_mean": 0.9375,
+          "delta": -0.058333,
+          "ci95": [
+            -0.091667,
+            -0.025
+          ],
+          "p_value": 0.0018
+        }
+      },
+      "combined200": {
+        "accuracy": {
+          "n_tasks": 200,
+          "a_mean": 0.136667,
+          "b_mean": 0.255,
+          "delta": 0.118333,
+          "ci95": [
+            0.085,
+            0.153333
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 200,
+          "a_mean": 1917.681667,
+          "b_mean": 1771.823333,
+          "delta": -145.858333,
+          "ci95": [
+            -183.256667,
+            -111.311667
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 200,
+          "a_mean": 1937.605,
+          "b_mean": 1822.961667,
+          "delta": -114.643333,
+          "ci95": [
+            -144.593333,
+            -86.688333
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 200,
+          "a_mean": 0.863333,
+          "b_mean": 0.736667,
+          "delta": -0.126667,
+          "ci95": [
+            -0.163333,
+            -0.093333
+          ],
+          "p_value": 0.0001
+        }
+      },
+      "ood120": {
+        "accuracy": {
+          "n_tasks": 120,
+          "a_mean": 0.722222,
+          "b_mean": 0.936111,
+          "delta": 0.213889,
+          "ci95": [
+            0.158333,
+            0.272222
+          ],
+          "p_value": 0.0001
+        },
+        "analysis_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1257.605556,
+          "b_mean": 1032.858333,
+          "delta": -224.747222,
+          "ci95": [
+            -258.141667,
+            -192.761111
+          ],
+          "p_value": 0.0001
+        },
+        "total_tokens": {
+          "n_tasks": 120,
+          "a_mean": 1270.213889,
+          "b_mean": 1047.933333,
+          "delta": -222.280556,
+          "ci95": [
+            -255.6,
+            -190.211111
+          ],
+          "p_value": 0.0001
+        },
+        "truncation": {
+          "n_tasks": 120,
+          "a_mean": 0.277778,
+          "b_mean": 0.063889,
+          "delta": -0.213889,
+          "ci95": [
+            -0.272222,
+            -0.158333
+          ],
+          "p_value": 0.0001
+        }
+      }
+    }
+  }
+}

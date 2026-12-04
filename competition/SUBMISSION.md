@@ -1,45 +1,81 @@
 # Submission
 
-<!-- One page at most. This file says in words what submission.yaml says in fields, so keep the two in step:
-update this file in the same commit as the manifest, and state no number here that the manifest does not hold. -->
-
 ## Track
 
-- Track: <!-- for example opt-gemma or ft-gpt-oss -->
-- Model: <!-- its Hub ID, for example openai/gpt-oss-20b: the same value as extra.model in submission.yaml -->
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Track: `ft-gpt-oss`
+- Model: `unsloth/gpt-oss-20b-BF16` -> `abhinandanbuilds/gpt-oss-20b-harmony-concise-grpo` (`arm_b_r3`, merged BF16 with live attention sinks)
+- Dataset: `abhinandanbuilds/ft-gpt-oss-harmony-verify` (640 deterministic zero-contamination tasks across 4 splits)
+- Best-use tracks: `modal`
+- Team lead: @awesome-pro
+- Branch of the public fork that holds the final code: `ft-gpt-oss`
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+We built a self-contained Halo 1.3.0 post-training, deterministic benchmark, and unified evaluation pipeline under `projects/ft_gpt_oss/` (zero edits to Halo core on clean `db5cca3f2f529557a50dc9c76d116469dfbbdb32`) to solve `gpt-oss-20b`'s overthinking and effort-calibration tax using Iterative Group-Relative Concise Offline GRPO. Under realistic serving budgets (`2,048` and `4,096` tokens), stock `unsloth/gpt-oss-20b-BF16` drops to `53.83%` at `low`, burns `1,114.1` analysis tokens with `24.3%` mid-thought truncation at `medium` (`62.50%`), and collapses to `13.67%` (`high@2048`) and `29.83%` (`high@4096`), while standard Accuracy-Only RL (`Arm A R2`) lifts accuracy (`70.00%`) but barely reduces reasoning bloat (`1,013.9` tokens, `19.2%` truncation).
+
+1. **Zero-Contamination Deterministic Benchmark (`domains.py`, `verifier.py`, `build_dataset.py`):** Procedurally generated **640 locally verifiable tasks** (zero external API keys, `640/640` reference pass, `0/640` dummy pass, `0%` prompt overlap across all 4 splits, `0%` family overlap into `fresh_unseen` and `ood_retention`): `train` (`320`, 12 families across `sql_analytics`, `json_policy`, `py_algo`, `or_constraints`), `dev` (`120`, disjoint instances), `fresh_unseen` (`80`, 6 completely unseen schemas/families: `fresh_supply_chain`, `fresh_clinical`, `fresh_insurance`, `fresh_lru_ttl`, `fresh_circuit_breaker`, `fresh_shift_rostering`), and eval-only `ood_retention` (`120`, unseen multi-step math & Python code-tracing).
+2. **Exact Harmony + Live-Sink Iterative Offline GRPO (`rollout_and_eval.py`, `configs/offline_grpo_gptoss.yaml`, `run_iterative_pipeline.sh`):** Collects `G=8` on-policy rollouts per prompt via `halo:vllm-0.32.0` using Halo's exact `jinja-templates/gpt-oss/gpt-oss-harmony.jinja` template (`reasoning_effort_field: reasoning_effort`), parses `analysis` and `final` channels into exact `{"role": "assistant", "thinking": ..., "content": ...}` pairs, and trains via stock `scripts/training/grpo/offline.py` (`attn_implementation: flash_attention_4`, `reset_sinks: false`, grouped MoE + attention LoRA `r=32, alpha=64` with `merge_expert_lora_on_save: true`).
+3. **Strict Accuracy-Dominant Conciseness Reward & Stability Calibration:** Failing rollouts strictly receive `0.0` (never rewarding short wrong answers); passing rollouts score in `[0.65, 1.00]` via `0.65 + 0.35 * (0.60 * rel_conciseness + 0.40 * exp(-max(0, L - 260) / 650))`. Every passing rollout strictly dominates every failure by at least `+0.65`, while all-pass groups still provide safe conciseness signal (`264–286/320` active groups vs `127–172/320` for Accuracy-Only `Arm A`). An initial Round-1 run with token-sum `loss_type: dr_grpo` (`lr=2.5e-5, kl_beta=0.02`) suffered negative-gradient collapse (`KL=0.62` nats, `positive/logps_mean -0.50`) because 2,048-token truncated failures outweighed 400-token passing solutions 5:1; switching to per-completion-mean `loss_type: grpo`, `lr=6e-6 -> 1e-5`, `kl_beta=0.05 -> 0.03`, and `best_completion_emphasis=1.5` locked KL cleanly within `0.011–0.016` nats across all three rounds (`train_loss`: `-0.0713 -> -0.0758 -> -0.0788`).
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+### Unified Single-Load `halo:vllm-0.32.0` Evaluation (10,560 Verified Rollouts, Modal 1x B200, Seeds 42/43/44, `B=10,000` Paired Bootstrap)
+
+| Model & Effort | `combined200` Acc [95% CI] | `combined200` `analysis` Tok (Med) | `combined200` Trunc | `dev120` Acc | `fresh80` Acc (`analysis` Tok) | `ood120` Acc (`analysis` Tok) |
+|---|---:|---:|---:|---:|---:|---:|
+| **`Base (low)`** | `53.83%` [48.17, 59.33] | `363.9` (`242.0`) | `14.0%` | `55.28%` | `51.67%` (`354.9`) | `97.78%` (`311.2`) |
+| **`Base (medium)`** | `62.50%` [56.67, 68.33] | `1,114.1` (`981.5`) | `24.3%` | `60.00%` | `66.25%` (`1,250.1`) | `99.17%` (`578.4`) |
+| **`Base (high@2048)`** | `13.67%` [9.50, 18.00] | `1,917.7` (`2,045.0`) | `86.3%` | `22.50%` | `0.42%` (`2,044.0`) | `72.22%` (`1,257.6`) |
+| **`Base (high@4096)`** | `29.83%` [24.50, 35.17] | `3,488.3` (`4,093.0`) | `69.3%` | `39.44%` | `15.42%` (`3,943.8`) | `99.44%` (`1,396.7`) |
+| **`Arm A R2 (med)`** *(Acc-Only)* | `70.00%` [64.33, 75.50] | `1,013.9` (`890.0`) | `19.2%` | `70.00%` | `70.00%` (`1,137.9`) | `100.00%` (`554.9`) |
+| **`Arm B R2 (med)`** *(Matched 2-Rd)* | `72.00%` [66.67, 77.17] | `707.9` (`516.0`) | `13.2%` | `73.33%` | `70.00%` (`788.4`) | `99.44%` (`450.2`) |
+| **`Arm B R3 (med)`** *(Shipped)* | **`75.50%`** [70.33, 80.50] | **`594.2`** (`387.5`) | **`9.2%`** | **`77.50%`** | **`72.50%`** (**`626.8`**) | **`99.44%`** (**`410.8`**) |
+| **`Arm B R3 (low)`** *(Ultra-Fast)* | **`69.00%`** [63.50, 74.33] | **`248.1`** (`108.0`) | **`0.3%`** | **`76.11%`** | `58.33%` (`260.7`) | `95.83%` (`273.5`) |
+
+- **Headline vs Base (`Arm B R3 (med)` vs `Base (med)`):** `combined200` **`+13.00 pp`** (`62.50% -> 75.50%`, `p = 0.0001`), **`-46.7%`** mean analysis tokens (`1,114.1 -> 594.2`, median **`-60.5%`**, `p = 0.0001`), **`-15.17 pp`** truncation (`24.3% -> 9.2%`, `p = 0.0001`); `dev120` **`+17.50 pp`** (`60.00% -> 77.50%`, `p = 0.0001`, `-44.1%` tok); unseen `fresh80` **`+6.25 pp`** (`66.25% -> 72.50%`, `p = 0.2252`), **`-49.9%`** tokens (`1,250.1 -> 626.8`, `p = 0.0001`), **`-20.00 pp`** truncation (`27.1% -> 7.1%`, `p = 0.0001`); unseen `ood120` **`99.44%`** (`358/360`, `+0.28 pp`, `p = 1.0000`) with **`-29.0%`** zero-shot OOD token reduction (`578.4 -> 410.8`, `p = 0.0001`, `0.0%` trunc).
+- **Direct Causal Isolation vs Matched Accuracy-Only (`Arm A R2`):** At matched 2 rounds, `Arm B R2` matches/exceeds `Arm A R2` (`72.00%` vs `70.00%`, `p = 0.3124`) while slashing tokens **`-30.2%`** (`p = 0.0001`) and truncation **`-6.00 pp`** (`p = 0.0001`), maintaining `fresh80` parity (`70.00%`) at **`-30.7%`** tokens (`p = 0.0001`) and cutting `ood120` tokens **`-18.9%`** (`p = 0.0001`). At Round 3, `Arm B R3 (med)` beats `Arm A R2` by **`+5.50 pp`** (`p = 0.0129`) at **`-41.4%`** tokens (`p = 0.0001`) and **`-10.00 pp`** truncation (`p = 0.0001`).
+- **Zero-Shot Effort-Low Frontier Dominance:** `Arm B R3 (low)` beats `Base (medium)` on `combined200` (`69.00%` vs `62.50%`, `+6.50 pp`) using **`4.49x` fewer analysis tokens** (`248.1` vs `1,114.1`, `-77.7%`, `p = 0.0001`) and `0.3%` truncation.
+
+### Per-Domain Adaptive Token Allocation (`combined200`, `medium`)
+
+| Domain | `Base (med)` Acc / Tok (Trunc) | `Arm A R2 (med)` Acc / Tok (Trunc) | `Arm B R3 (med)` Acc / Tok (Trunc) | Delta vs `Base (med)` |
+|---|---|---|---|---|
+| **`py_algo`** | `76.67%` / `775.5` (`11.3%`) | `84.00%` / `558.4` (`2.7%`) | **`88.67%`** / **`149.2`** (**`0.0%`**) | **`+12.00 pp`**, **`-80.8%` tok (`5.2x`)** |
+| **`sql_analytics`** | `61.33%` / `936.4` (`8.0%`) | `79.33%` / `849.7` (`3.3%`) | **`84.67%`** / **`289.5`** (**`0.0%`**) | **`+23.34 pp`**, **`-69.1%` tok (`3.2x`)** |
+| **`or_constraints`** | `31.33%` / `1,763.9` (`66.7%`) | `32.67%` / `1,724.6` (`65.3%`) | **`54.67%`** / **`1,367.9`** (**`36.0%`**) | **`+23.34 pp`**, **`-22.5%` tok**, `-30.7 pp` trunc |
+| **`json_policy`** | `80.67%` / `980.4` (`11.3%`) | **`84.00%`** / `922.8` (`5.3%`) | `74.00%` / `570.3` (`0.7%`) | `-6.67 pp`, `-41.8%` tok, `-10.6 pp` trunc |
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+# 1. Self-verify all 640 zero-contamination tasks (640/640 ref pass, 0% overlap, CPU ~5s)
+python3 projects/ft_gpt_oss/build_dataset.py
+
+# 2. Reproduce unified 3-seed evaluation on 1x B200 inside halo:vllm-0.32.0 (~4 min, zero API keys)
+python3 projects/ft_gpt_oss/run_unified_eval.py --model abhinandanbuilds/gpt-oss-20b-harmony-concise-grpo --tag arm_b_r3 --efforts medium,low --seeds 42,43,44 --max-model-len 6144 --out-dir eval_out
+
+# 3. Reproduce full 3-round Iterative Offline GRPO training on 1x B200 (blackwell-1.3.0 + vllm-0.32.0)
+bash projects/ft_gpt_oss/run_iterative_pipeline.sh
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+Needs `1x NVIDIA B200` (`192 GiB`, `4` minutes for unified 3-seed evaluation; `~7–12` minutes per offline GRPO round + `~2–4` minutes per rollout round).
+
+## Platforms used
+
+- **Modal (`modal`):** Orchestrated the entire iterative post-training and evaluation pipeline on a single NVIDIA B200 (`192 GiB`) sharing one persistent Modal Volume (`halo-ft-gpt-oss-vol`) across two official stock Halo images — `modal.Sandbox` running `public.ecr.aws/whitecircle/halo:vllm-0.32.0` (`25k–35k` tok/s across `12,800` training rollouts and `10,560` unified evaluation rollouts) and `modal.Function` running `public.ecr.aws/whitecircle/halo:blackwell-1.3.0` for Halo Offline GRPO with FlashAttention-4 and live frozen attention sinks — completing the full multi-arm research program end-to-end for `~$17` in Modal compute.
+- **Hugging Face Hub:** Hosting merged BF16 checkpoint (`abhinandanbuilds/gpt-oss-20b-harmony-concise-grpo`) and deterministic benchmark dataset (`abhinandanbuilds/ft-gpt-oss-harmony-verify`).
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+- White Circle Halo Offline GRPO and GPT-OSS Cookbook (`agent-docs/models/gpt-oss.md`, `agent-docs/training-methods/grpo/offline.md`) on stock Halo 1.3.0 (`db5cca3f2f529557a50dc9c76d116469dfbbdb32`) and `unsloth/gpt-oss-20b-BF16` with zero Halo core edits.
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+1. Multi-step `Decimal` rounding (`json_policy`) drops `-6.67 pp` from Base (`80.67% -> 74.00%`) under 3-round conciseness pressure (`-41.8%` tokens, `11.3% -> 0.7%` truncation), whereas `Arm A R2` reaches `84.00%` at `922.8` tokens — showing mental decimal arithmetic benefits from explicit scratchpad tokens or a calculator tool.
+2. On unseen `fresh80` alone (`n=80` tasks), `Arm B R3`'s `+6.25 pp` accuracy gain (`66.25% -> 72.50%`) has paired permutation `p = 0.2252`, whereas its `-49.9%` token compression and `-20.00 pp` truncation drop are both `p = 0.0001` (and `combined200` `+13.00 pp` accuracy lift is `p = 0.0001`).
+3. At `effort=low`, `Arm B R3` trades `-3.33 pp` on `ood120` (`99.17% -> 95.83%`, `p = 0.0031`) for `-52.7%` tokens; the primary shipped operating point `Arm B R3 (medium)` keeps `99.44%` OOD accuracy (`358/360`) with `-29.0%` fewer OOD tokens.
+4. Training used iterative offline rounds on a single B200 rather than multi-node async online GRPO.
 
 ## Acknowledgment
 
-<!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
-
-- Rules read and accepted by: <!-- @github-handle, YYYY-MM-DD -->
+- Rules read and accepted by: @awesome-pro, 2026-12-04

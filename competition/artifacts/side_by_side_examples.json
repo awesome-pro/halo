@@ -1,0 +1,176 @@
+[
+  {
+    "id": "fresh_sql_002",
+    "split": "fresh_unseen",
+    "domain": "sql_analytics",
+    "family": "fresh_supply_chain",
+    "base_medium": {
+      "passed": false,
+      "reason": "empty_final_channel",
+      "analysis_tokens": 2045,
+      "truncated": true,
+      "content_preview": "",
+      "thinking_preview": "We need to write a single SQLite query that satisfies all requirements. Let's break down.\n\nWe have carriers table, shipments table, customs_events table.\n\nWe need to evaluate carriers in region='NA', shipments with delivered=1 and transit_hours IS NOT NULL.\n\nFor each shipment, compute customs_hours = SUM(COALESCE(delay_hours, 0.0)) per shipment_id. If no customs events, customs_hours = 0.0. Then c"
+    },
+    "arm_a_r2_medium": {
+      "passed": true,
+      "reason": "ok",
+      "analysis_tokens": 929,
+      "truncated": false,
+      "content_preview": "```sql\nWITH shipment_customs AS (\n    SELECT\n        s.shipment_id,\n        s.carrier_id,\n        s.promised_hours,\n        s.transit_hours,\n        COALESCE(SUM(e.delay_hours), 0.0) AS customs_hours\n    FROM shipments s\n    LEFT JOIN customs_events e\n        ON s.shipment_id = e.shipment_id\n    WHERE s.delivered = 1\n      AND s.transit_hours IS NOT NULL\n    GROUP BY s.shipment_id, s.carrier_id, s.promised_hours, s.transit_hours\n),\ncarrier_stats AS (\n    SELECT\n        sc.carrier_id,\n        COU"
+    },
+    "arm_b_r3_medium": {
+      "passed": true,
+      "reason": "ok",
+      "analysis_tokens": 94,
+      "truncated": false,
+      "content_preview": "```sql\nSELECT\n    c.carrier_id,\n    c.carrier_name,\n    COUNT(s.shipment_id) AS delivered_count,\n    ROUND(100.0 * SUM(CASE WHEN (s.transit_hours - COALESCE(e.customs_hours, 0.0)) <= s.promised_hours + 1.0 THEN 1 ELSE 0 END) / COUNT(s.shipment_id), 2) AS on_time_pct\nFROM\n    carriers c\nJOIN\n    shipments s\n    ON c.carrier_id = s.carrier_id\nLEFT JOIN (\n    SELECT\n        shipment_id,\n        SUM(COALESCE(delay_hours, 0.0)) AS customs_hours\n    FROM\n        customs_events\n    GROUP BY shipment_id",
+      "thinking_preview": "We need to write a single SQL query. Steps: join carriers with shipments filtered region NA, delivered=1, transit_hours not null. For each shipment compute customs_hours sum from customs_events. Use left join. Compute carrier_hours = transit_hours - customs_hours. Determine on_time. Then aggregate per carrier. Then filter delivered_count >=1. Compute on_time_pct. Sort and limit 3. Use round. Ensur"
+    }
+  },
+  {
+    "id": "fresh_json_009",
+    "split": "fresh_unseen",
+    "domain": "json_policy",
+    "family": "fresh_insurance",
+    "base_medium": {
+      "passed": true,
+      "reason": "ok",
+      "analysis_tokens": 954,
+      "truncated": false,
+      "content_preview": "```json\n{\n  \"patient_total\": 3070.0,\n  \"insurer_total\": 7480.0,\n  \"oop_max_reached\": false,\n  \"denied_claims\": []\n}\n```",
+      "thinking_preview": "We need to process claims.\n\nPlan: deductible 500, oop_max 2500, coins 0.2 in network, out network coins 0.4. Deductible applies only to in network. Out-of-network bypasses deductible and does not count towards oop_max.\n\nWe track rem_ded = 500, rem_oop = 2500.\n\nAlso denied_claims list.\n\nProcess each claim:\n\nC1: in_network false, covered true. allowed 1400. out_coins 0.4. p_share = round_half_up(140"
+    },
+    "arm_a_r2_medium": {
+      "passed": false,
+      "reason": "field_mismatch:patient_total",
+      "analysis_tokens": 753,
+      "truncated": false,
+      "content_preview": "```json\n{\n  \"patient_total\": 3010.0,\n  \"insurer_total\": 7480.0,\n  \"oop_max_reached\": false,\n  \"denied_claims\": []\n}\n```"
+    },
+    "arm_b_r3_medium": {
+      "passed": true,
+      "reason": "ok",
+      "analysis_tokens": 651,
+      "truncated": false,
+      "content_preview": "```json\n{\n  \"patient_total\": 3070.0,\n  \"insurer_total\": 7480.0,\n  \"oop_max_reached\": false,\n  \"denied_claims\": []\n}\n```",
+      "thinking_preview": "We need to process claims.\n\nParameters: deductible 500, oop_max 2500, in_coins 0.2, out_coins 0.4. prior_deductible_met=0, prior_oop_met=0.\n\nWe track rem_ded = 500, rem_oop = 2500.\n\nProcess C1: out-of-network, covered true. p_share = round(1400*0.4)=560. Insurer pays 840. No effect on deductible or oop_max. patient_total +=560.\n\nC2: in_network, covered true. allowed 2200. rem_ded 500. d = min(2200"
+    }
+  },
+  {
+    "id": "fresh_py_004",
+    "split": "fresh_unseen",
+    "domain": "py_algo",
+    "family": "fresh_lru_ttl",
+    "base_medium": {
+      "passed": false,
+      "reason": "no_python_extracted",
+      "analysis_tokens": 1671,
+      "truncated": true,
+      "content_preview": "```python\nfrom collections import OrderedDict\n\ndef run_weighted_ttl_cache(ops):\n    store = OrderedDict()          # key -> entry dict\n    cur_weight = 0\n    max_weight = 24\n    max_entries = 6\n    outputs = []\n\n    for op in ops:\n        kind = op[0]\n        now = op[1]\n\n        # Purge expired entries\n        expired_keys = []\n        for key, entry in store.items():\n            expire_at = entry['expire_at']\n            if expire_at is not None and now >= expire_at:\n                expired_ke",
+      "thinking_preview": "We need to implement function run_weighted_ttl_cache(ops). We need to parse ops list, maintain a store with entries: key -> dict(value, weight, expire_at, pinned). Also maintain order for LRU: we need to track MRU and LRU. We can use OrderedDict: keys order from LRU to MRU? In Python 3.7+, dict preserves insertion order; but we need to move to end on access. So use collections.OrderedDict or dict "
+    },
+    "arm_a_r2_medium": {
+      "passed": true,
+      "reason": "ok",
+      "analysis_tokens": 1001,
+      "truncated": false,
+      "content_preview": "```python\ndef run_weighted_ttl_cache(ops):\n    max_weight = 24\n    max_entries = 6\n\n    store = {}          # key -> {value, weight, expire_at, pinned}\n    lru = []            # LRU to MRU order\n    cur_weight = 0\n    outputs = []\n\n    def purge_expired(now):\n        nonlocal cur_weight\n        expired_keys = [k for k, e in store.items()\n                        if e['expire_at'] is not None and now >= e['expire_at']]\n        for k in expired_keys:\n            e = store.pop(k)\n            cur_wei"
+    },
+    "arm_b_r3_medium": {
+      "passed": true,
+      "reason": "ok",
+      "analysis_tokens": 194,
+      "truncated": false,
+      "content_preview": "```python\ndef run_weighted_ttl_cache(ops):\n    max_weight = 24\n    max_entries = 6\n    from collections import OrderedDict\n\n    store = OrderedDict()  # key -> (value, weight, expire_at, pinned)\n    cur_weight = 0\n    outputs = []\n\n    for op in ops:\n        kind = op[0]\n        now = op[1]\n\n        # Purge expired entries\n        expired_keys = [k for k, (_, _, exp, _) in store.items()\n                        if exp is not None and now >= exp]\n        for k in expired_keys:\n            _, w, _,",
+      "thinking_preview": "We need to implement function run_weighted_ttl_cache(ops). We maintain store: dict key->entry with value, weight, expire_at, pinned. Also maintain order for LRU: maybe use OrderedDict or list. We need to purge expired before each op. For get: if present, mark MRU. For put: handle weight, eviction. Return outputs list.\n\nEdge: pinned entries can be evicted only if pinned==False. Eviction stops when "
+    }
+  },
+  {
+    "id": "fresh_or_016",
+    "split": "fresh_unseen",
+    "domain": "or_constraints",
+    "family": "fresh_shift_rostering",
+    "base_medium": {
+      "passed": false,
+      "reason": "empty_final_channel",
+      "analysis_tokens": 2045,
+      "truncated": true,
+      "content_preview": "",
+      "thinking_preview": "We need assign one worker per shift S1..S5. Constraints: worker must be qualified for shift; no consecutive shifts for same worker; each worker max_shifts. We need minimize total cost.\n\nWe have 4 workers. Let's list qualified and costs:\n\nW1: all shifts. Costs: S1 29, S2 29, S3 18, S4 19, S5 18. max 3.\n\nW2: S1 35, S2 32, S3 32, S4 13, S5 16. Qualified: S1,S2,S3,S4. max 3.\n\nW3: S1 34, S2 34, S3 23, "
+    },
+    "arm_a_r2_medium": {
+      "passed": false,
+      "reason": "empty_final_channel",
+      "analysis_tokens": 2045,
+      "truncated": true,
+      "content_preview": ""
+    },
+    "arm_b_r3_medium": {
+      "passed": true,
+      "reason": "ok",
+      "analysis_tokens": 919,
+      "truncated": false,
+      "content_preview": "```json\n{\n  \"min_cost\": 99,\n  \"assignment\": {\n    \"S1\": \"W1\",\n    \"S2\": \"W4\",\n    \"S3\": \"W1\",\n    \"S4\": \"W4\",\n    \"S5\": \"W3\"\n  }\n}\n```",
+      "thinking_preview": "We need assign one worker per shift S1..S5. Constraints: worker qualified, no consecutive shifts same worker, max_shifts. Minimize total cost.\n\nWe need to find assignment.\n\nLet's list workers and costs:\n\nW1: max3, qualified all shifts. costs: S1 29, S2 29, S3 18, S4 19, S5 18.\n\nW2: max3, qualified S1-4. costs: S1 35, S2 32, S3 32, S4 13, S5 16 (but not qualified S5? qualified_shifts list excludes "
+    }
+  },
+  {
+    "id": "dev_or_025",
+    "split": "dev",
+    "domain": "or_constraints",
+    "family": "quota_knapsack",
+    "base_medium": {
+      "passed": false,
+      "reason": "empty_final_channel",
+      "analysis_tokens": 2045,
+      "truncated": true,
+      "content_preview": "",
+      "thinking_preview": "We need to solve a constrained knapsack with categories and mutual exclusions. Let's list items:\n\nI1: A, w8, v15\nI2: B, w3, v12\nI3: C, w3, v17\nI4: A, w3, v5\nI5: B, w2, v18\nI6: C, w8, v27\nI7: A, w5, v20\nI8: B, w8, v8\nI9: C, w6, v24\n\nWeight limit 24. Must pick at least one from each category A,B,C.\n\nMutual exclusives: I4 cannot with I7, and I4 cannot with I5. So I4 cannot pair with I7 or I5. But I5 "
+    },
+    "arm_a_r2_medium": {
+      "passed": false,
+      "reason": "empty_final_channel",
+      "analysis_tokens": 2045,
+      "truncated": true,
+      "content_preview": ""
+    },
+    "arm_b_r3_medium": {
+      "passed": true,
+      "reason": "ok",
+      "analysis_tokens": 1669,
+      "truncated": false,
+      "content_preview": "```json\n{\"max_value\": 106, \"selected\": [\"I6\", \"I9\", \"I7\", \"I5\", \"I3\"]}\n```",
+      "thinking_preview": "We need to solve knapsack with constraints. Items list:\n\nI1 A 8 w 15 v\nI2 B 3 w 12 v\nI3 C 3 w 17 v\nI4 A 3 w 5 v\nI5 B 2 w 18 v\nI6 C 8 w 27 v\nI7 A 5 w 20 v\nI8 B 8 w 8 v\nI9 C 6 w 24 v\n\nWeight limit 24. Must pick at least one from each category A,B,C. Exclusive pairs: I4 cannot with I7, and I4 cannot with I5. So I4 cannot coexist with I7 or I5. Others fine.\n\nWe need maximize value.\n\nLet's consider pos"
+    }
+  },
+  {
+    "id": "ood_trace_020",
+    "split": "ood_retention",
+    "domain": "ood_retention",
+    "family": "ood_code_trace",
+    "base_medium": {
+      "passed": false,
+      "reason": "boxed_mismatch:41!=40",
+      "analysis_tokens": 934,
+      "truncated": false,
+      "content_preview": "\\boxed{41}",
+      "thinking_preview": "We need to simulate. arr list: index i 0..7.\n\nInitialize acc=0, stack=[].\n\nLoop:\n\ni=0, x=-6. Compute (x + i) %5 = (-6+0) %5 = -6 %5. In Python, -6 %5 = 4 (since remainder non-negative). 4 !=0. Next elif x>0? x=-6 not >0. Else: acc += len(stack)-x. len(stack)=0, -x=6, so acc +=0-(-6)=6? Wait len(stack)-x = 0 - (-6) = 6. So acc=6.\n\ni=1, x=4. (4+1)%5 =5%5=0. Condition true. stack empty. So else: acc "
+    },
+    "arm_a_r2_medium": {
+      "passed": true,
+      "reason": "ok",
+      "analysis_tokens": 658,
+      "truncated": false,
+      "content_preview": "\\boxed{40}"
+    },
+    "arm_b_r3_medium": {
+      "passed": true,
+      "reason": "ok",
+      "analysis_tokens": 548,
+      "truncated": false,
+      "content_preview": "\\boxed{40}",
+      "thinking_preview": "We need to simulate. arr indices 0 to 7.\n\nInitialize acc=0, stack=[].\n\ni=0, x=-6. Check (x+i)%5: (-6+0)=-6 %5 =? In Python, -6 %5 = 4 (since remainder non-negative). 4 !=0. Next elif x>0? -6>0 false. else: acc += len(stack)-x. len=0, -x = -(-6)=6? Wait len(stack)-x = 0 - (-6) = 6. So acc=0+6=6.\n\ni=1, x=4. (4+1)=5 %5=0. Condition true. stack empty so acc -= x => acc=6-4=2.\n\ni=2, x=5. (5+2)=7 %5=2 !"
+    }
+  }
+]

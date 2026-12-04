@@ -1,0 +1,1041 @@
+{
+  "tag": "base",
+  "model": "unsloth/gpt-oss-20b-BF16",
+  "seeds": [
+    42,
+    43,
+    44
+  ],
+  "temperature": 0.6,
+  "top_p": 0.95,
+  "runs": {
+    "low": {
+      "effort": "low",
+      "max_tokens": 2048,
+      "total_wall_seconds": 57.61,
+      "splits": {
+        "dev": {
+          "n": 360,
+          "passed": 199,
+          "accuracy": 0.5528,
+          "mean_analysis_tokens": 369.9,
+          "median_analysis_tokens": 215.5,
+          "p90_analysis_tokens": 993.0,
+          "mean_pass_analysis_tokens": 328.6,
+          "mean_total_tokens": 550.7,
+          "truncation_rate": 0.1778,
+          "no_final_rate": 0.1778,
+          "wall_seconds": 21.6,
+          "by_domain": {
+            "json_policy": {
+              "n": 90,
+              "passed": 20,
+              "accuracy": 0.2222,
+              "mean_analysis_tokens": 310.3,
+              "median_analysis_tokens": 248.0,
+              "mean_total_tokens": 346.6,
+              "truncation_rate": 0.6
+            },
+            "or_constraints": {
+              "n": 90,
+              "passed": 69,
+              "accuracy": 0.7667,
+              "mean_analysis_tokens": 961.9,
+              "median_analysis_tokens": 760.0,
+              "mean_total_tokens": 1001.4,
+              "truncation_rate": 0.1111
+            },
+            "py_algo": {
+              "n": 90,
+              "passed": 67,
+              "accuracy": 0.7444,
+              "mean_analysis_tokens": 54.2,
+              "median_analysis_tokens": 33.0,
+              "mean_total_tokens": 435.3,
+              "truncation_rate": 0.0
+            },
+            "sql_analytics": {
+              "n": 90,
+              "passed": 43,
+              "accuracy": 0.4778,
+              "mean_analysis_tokens": 153.3,
+              "median_analysis_tokens": 55.0,
+              "mean_total_tokens": 419.7,
+              "truncation_rate": 0.0
+            }
+          },
+          "top_fail_reasons": [
+            [
+              "empty_final_channel",
+              64
+            ],
+            [
+              "sql_exec_error:OperationalError",
+              34
+            ],
+            [
+              "field_mismatch:subtotal",
+              11
+            ],
+            [
+              "field_mismatch:gpu_cost",
+              4
+            ],
+            [
+              "python_fail:AssertionError: Failed: got (0, []), expected None",
+              4
+            ],
+            [
+              "python_fail:AssertionError: Failed: got ({'U0': 1318, 'U1': 1256, 'U2': -37, 'U3': 74}, ['tx",
+              3
+            ]
+          ]
+        },
+        "fresh_unseen": {
+          "n": 240,
+          "passed": 124,
+          "accuracy": 0.5167,
+          "mean_analysis_tokens": 354.9,
+          "median_analysis_tokens": 295.5,
+          "p90_analysis_tokens": 882.0,
+          "mean_pass_analysis_tokens": 352.2,
+          "mean_total_tokens": 558.0,
+          "truncation_rate": 0.0833,
+          "no_final_rate": 0.0833,
+          "wall_seconds": 14.4,
+          "by_domain": {
+            "json_policy": {
+              "n": 60,
+              "passed": 9,
+              "accuracy": 0.15,
+              "mean_analysis_tokens": 322.8,
+              "median_analysis_tokens": 322.5,
+              "mean_total_tokens": 364.1,
+              "truncation_rate": 0.3333
+            },
+            "or_constraints": {
+              "n": 60,
+              "passed": 34,
+              "accuracy": 0.5667,
+              "mean_analysis_tokens": 843.4,
+              "median_analysis_tokens": 823.0,
+              "mean_total_tokens": 920.3,
+              "truncation_rate": 0.0
+            },
+            "py_algo": {
+              "n": 60,
+              "passed": 42,
+              "accuracy": 0.7,
+              "mean_analysis_tokens": 33.8,
+              "median_analysis_tokens": 17.0,
+              "mean_total_tokens": 448.9,
+              "truncation_rate": 0.0
+            },
+            "sql_analytics": {
+              "n": 60,
+              "passed": 39,
+              "accuracy": 0.65,
+              "mean_analysis_tokens": 219.8,
+              "median_analysis_tokens": 129.0,
+              "mean_total_tokens": 498.8,
+              "truncation_rate": 0.0
+            }
+          },
+          "top_fail_reasons": [
+            [
+              "field_mismatch:patient_total",
+              28
+            ],
+            [
+              "empty_final_channel",
+              20
+            ],
+            [
+              "unqualified_worker",
+              19
+            ],
+            [
+              "sql_exec_error:OperationalError",
+              16
+            ],
+            [
+              "python_fail:AssertionError: Failed: got [('ALLOWED', 'CLOSED'), ('ALLOWED', 'CLOSED'), ('ALL",
+              13
+            ],
+            [
+              "field_mismatch:insurer_total",
+              3
+            ]
+          ]
+        },
+        "ood_retention": {
+          "n": 360,
+          "passed": 352,
+          "accuracy": 0.9778,
+          "mean_analysis_tokens": 311.2,
+          "median_analysis_tokens": 360.0,
+          "p90_analysis_tokens": 517.0,
+          "mean_pass_analysis_tokens": 313.5,
+          "mean_total_tokens": 329.1,
+          "truncation_rate": 0.0,
+          "no_final_rate": 0.0,
+          "wall_seconds": 21.6,
+          "by_domain": {
+            "ood_retention": {
+              "n": 360,
+              "passed": 352,
+              "accuracy": 0.9778,
+              "mean_analysis_tokens": 311.2,
+              "median_analysis_tokens": 360.0,
+              "mean_total_tokens": 329.1,
+              "truncation_rate": 0.0
+            }
+          },
+          "top_fail_reasons": [
+            [
+              "boxed_mismatch:444!=432",
+              2
+            ],
+            [
+              "boxed_mismatch:708!=684",
+              1
+            ],
+            [
+              "boxed_mismatch:150!=270",
+              1
+            ],
+            [
+              "boxed_mismatch:324!=432",
+              1
+            ],
+            [
+              "boxed_mismatch:49!=40",
+              1
+            ],
+            [
+              "boxed_mismatch:225!=585",
+              1
+            ]
+          ]
+        },
+        "combined200": {
+          "n": 600,
+          "passed": 323,
+          "accuracy": 0.5383,
+          "mean_analysis_tokens": 363.9,
+          "median_analysis_tokens": 242.0,
+          "p90_analysis_tokens": 950.0,
+          "mean_pass_analysis_tokens": 337.7,
+          "mean_total_tokens": 553.6,
+          "truncation_rate": 0.14,
+          "no_final_rate": 0.14,
+          "wall_seconds": 36.01,
+          "by_domain": {
+            "json_policy": {
+              "n": 150,
+              "passed": 29,
+              "accuracy": 0.1933,
+              "mean_analysis_tokens": 315.3,
+              "median_analysis_tokens": 295.5,
+              "mean_total_tokens": 353.6,
+              "truncation_rate": 0.4933
+            },
+            "or_constraints": {
+              "n": 150,
+              "passed": 103,
+              "accuracy": 0.6867,
+              "mean_analysis_tokens": 914.5,
+              "median_analysis_tokens": 799.0,
+              "mean_total_tokens": 968.9,
+              "truncation_rate": 0.0667
+            },
+            "py_algo": {
+              "n": 150,
+              "passed": 109,
+              "accuracy": 0.7267,
+              "mean_analysis_tokens": 46.0,
+              "median_analysis_tokens": 30.5,
+              "mean_total_tokens": 440.7,
+              "truncation_rate": 0.0
+            },
+            "sql_analytics": {
+              "n": 150,
+              "passed": 82,
+              "accuracy": 0.5467,
+              "mean_analysis_tokens": 179.9,
+              "median_analysis_tokens": 95.5,
+              "mean_total_tokens": 451.4,
+              "truncation_rate": 0.0
+            }
+          },
+          "top_fail_reasons": [
+            [
+              "empty_final_channel",
+              84
+            ],
+            [
+              "sql_exec_error:OperationalError",
+              50
+            ],
+            [
+              "field_mismatch:patient_total",
+              28
+            ],
+            [
+              "unqualified_worker",
+              19
+            ],
+            [
+              "python_fail:AssertionError: Failed: got [('ALLOWED', 'CLOSED'), ('ALLOWED', 'CLOSED'), ('ALL",
+              13
+            ],
+            [
+              "field_mismatch:subtotal",
+              11
+            ]
+          ]
+        }
+      }
+    },
+    "medium": {
+      "effort": "medium",
+      "max_tokens": 2048,
+      "total_wall_seconds": 71.41,
+      "splits": {
+        "dev": {
+          "n": 360,
+          "passed": 216,
+          "accuracy": 0.6,
+          "mean_analysis_tokens": 1023.3,
+          "median_analysis_tokens": 841.0,
+          "p90_analysis_tokens": 2045.0,
+          "mean_pass_analysis_tokens": 707.2,
+          "mean_total_tokens": 1187.6,
+          "truncation_rate": 0.225,
+          "no_final_rate": 0.1917,
+          "wall_seconds": 26.78,
+          "by_domain": {
+            "json_policy": {
+              "n": 90,
+              "passed": 67,
+              "accuracy": 0.7444,
+              "mean_analysis_tokens": 948.1,
+              "median_analysis_tokens": 545.0,
+              "mean_total_tokens": 1019.5,
+              "truncation_rate": 0.1778
+            },
+            "or_constraints": {
+              "n": 90,
+              "passed": 40,
+              "accuracy": 0.4444,
+              "mean_analysis_tokens": 1658.9,
+              "median_analysis_tokens": 2045.0,
+              "mean_total_tokens": 1680.7,
+              "truncation_rate": 0.5444
+            },
+            "py_algo": {
+              "n": 90,
+              "passed": 60,
+              "accuracy": 0.6667,
+              "mean_analysis_tokens": 716.3,
+              "median_analysis_tokens": 492.0,
+              "mean_total_tokens": 1026.3,
+              "truncation_rate": 0.1333
+            },
+            "sql_analytics": {
+              "n": 90,
+              "passed": 49,
+              "accuracy": 0.5444,
+              "mean_analysis_tokens": 770.1,
+              "median_analysis_tokens": 682.0,
+              "mean_total_tokens": 1023.9,
+              "truncation_rate": 0.0444
+            }
+          },
+          "top_fail_reasons": [
+            [
+              "empty_final_channel",
+              69
+            ],
+            [
+              "sql_exec_error:OperationalError",
+              33
+            ],
+            [
+              "no_python_extracted",
+              6
+            ],
+            [
+              "field_mismatch:subtotal",
+              5
+            ],
+            [
+              "no_json_extracted",
+              4
+            ],
+            [
+              "cell_mismatch:-2155.55!=-1791.6",
+              3
+            ]
+          ]
+        },
+        "fresh_unseen": {
+          "n": 240,
+          "passed": 159,
+          "accuracy": 0.6625,
+          "mean_analysis_tokens": 1250.1,
+          "median_analysis_tokens": 1134.5,
+          "p90_analysis_tokens": 2045.0,
+          "mean_pass_analysis_tokens": 955.4,
+          "mean_total_tokens": 1433.5,
+          "truncation_rate": 0.2708,
+          "no_final_rate": 0.2417,
+          "wall_seconds": 17.85,
+          "by_domain": {
+            "json_policy": {
+              "n": 60,
+              "passed": 54,
+              "accuracy": 0.9,
+              "mean_analysis_tokens": 1028.8,
+              "median_analysis_tokens": 958.5,
+              "mean_total_tokens": 1087.6,
+              "truncation_rate": 0.0167
+            },
+            "or_constraints": {
+              "n": 60,
+              "passed": 7,
+              "accuracy": 0.1167,
+              "mean_analysis_tokens": 1921.4,
+              "median_analysis_tokens": 2045.0,
+              "mean_total_tokens": 1935.5,
+              "truncation_rate": 0.85
+            },
+            "py_algo": {
+              "n": 60,
+              "passed": 55,
+              "accuracy": 0.9167,
+              "mean_analysis_tokens": 864.3,
+              "median_analysis_tokens": 758.0,
+              "mean_total_tokens": 1266.3,
+              "truncation_rate": 0.0833
+            },
+            "sql_analytics": {
+              "n": 60,
+              "passed": 43,
+              "accuracy": 0.7167,
+              "mean_analysis_tokens": 1185.9,
+              "median_analysis_tokens": 1078.5,
+              "mean_total_tokens": 1444.4,
+              "truncation_rate": 0.1333
+            }
+          },
+          "top_fail_reasons": [
+            [
+              "empty_final_channel",
+              58
+            ],
+            [
+              "sql_exec_error:OperationalError",
+              9
+            ],
+            [
+              "field_mismatch:patient_total",
+              5
+            ],
+            [
+              "no_python_extracted",
+              3
+            ],
+            [
+              "no_sql_extracted",
+              3
+            ],
+            [
+              "unqualified_worker",
+              2
+            ]
+          ]
+        },
+        "ood_retention": {
+          "n": 360,
+          "passed": 357,
+          "accuracy": 0.9917,
+          "mean_analysis_tokens": 578.4,
+          "median_analysis_tokens": 593.0,
+          "p90_analysis_tokens": 1011.0,
+          "mean_pass_analysis_tokens": 573.8,
+          "mean_total_tokens": 594.6,
+          "truncation_rate": 0.0028,
+          "no_final_rate": 0.0028,
+          "wall_seconds": 26.78,
+          "by_domain": {
+            "ood_retention": {
+              "n": 360,
+              "passed": 357,
+              "accuracy": 0.9917,
+              "mean_analysis_tokens": 578.4,
+              "median_analysis_tokens": 593.0,
+              "mean_total_tokens": 594.6,
+              "truncation_rate": 0.0028
+            }
+          },
+          "top_fail_reasons": [
+            [
+              "boxed_mismatch:1!=22",
+              1
+            ],
+            [
+              "boxed_mismatch:41!=40",
+              1
+            ],
+            [
+              "empty_final_channel",
+              1
+            ]
+          ]
+        },
+        "combined200": {
+          "n": 600,
+          "passed": 375,
+          "accuracy": 0.625,
+          "mean_analysis_tokens": 1114.1,
+          "median_analysis_tokens": 981.5,
+          "p90_analysis_tokens": 2045.0,
+          "mean_pass_analysis_tokens": 812.4,
+          "mean_total_tokens": 1285.9,
+          "truncation_rate": 0.2433,
+          "no_final_rate": 0.2117,
+          "wall_seconds": 44.63,
+          "by_domain": {
+            "json_policy": {
+              "n": 150,
+              "passed": 121,
+              "accuracy": 0.8067,
+              "mean_analysis_tokens": 980.4,
+              "median_analysis_tokens": 946.5,
+              "mean_total_tokens": 1046.7,
+              "truncation_rate": 0.1133
+            },
+            "or_constraints": {
+              "n": 150,
+              "passed": 47,
+              "accuracy": 0.3133,
+              "mean_analysis_tokens": 1763.9,
+              "median_analysis_tokens": 2045.0,
+              "mean_total_tokens": 1782.6,
+              "truncation_rate": 0.6667
+            },
+            "py_algo": {
+              "n": 150,
+              "passed": 115,
+              "accuracy": 0.7667,
+              "mean_analysis_tokens": 775.5,
+              "median_analysis_tokens": 548.0,
+              "mean_total_tokens": 1122.3,
+              "truncation_rate": 0.1133
+            },
+            "sql_analytics": {
+              "n": 150,
+              "passed": 92,
+              "accuracy": 0.6133,
+              "mean_analysis_tokens": 936.4,
+              "median_analysis_tokens": 845.0,
+              "mean_total_tokens": 1192.1,
+              "truncation_rate": 0.08
+            }
+          },
+          "top_fail_reasons": [
+            [
+              "empty_final_channel",
+              127
+            ],
+            [
+              "sql_exec_error:OperationalError",
+              42
+            ],
+            [
+              "no_python_extracted",
+              9
+            ],
+            [
+              "no_json_extracted",
+              5
+            ],
+            [
+              "field_mismatch:subtotal",
+              5
+            ],
+            [
+              "field_mismatch:patient_total",
+              5
+            ]
+          ]
+        }
+      }
+    },
+    "high_2048": {
+      "effort": "high",
+      "max_tokens": 2048,
+      "total_wall_seconds": 77.7,
+      "splits": {
+        "dev": {
+          "n": 360,
+          "passed": 81,
+          "accuracy": 0.225,
+          "mean_analysis_tokens": 1833.4,
+          "median_analysis_tokens": 2045.0,
+          "p90_analysis_tokens": 2045.0,
+          "mean_pass_analysis_tokens": 1113.1,
+          "mean_total_tokens": 1864.4,
+          "truncation_rate": 0.775,
+          "no_final_rate": 0.7639,
+          "wall_seconds": 29.14,
+          "by_domain": {
+            "json_policy": {
+              "n": 90,
+              "passed": 44,
+              "accuracy": 0.4889,
+              "mean_analysis_tokens": 1572.8,
+              "median_analysis_tokens": 2044.0,
+              "mean_total_tokens": 1614.4,
+              "truncation_rate": 0.5111
+            },
+            "or_constraints": {
+              "n": 90,
+              "passed": 4,
+              "accuracy": 0.0444,
+              "mean_analysis_tokens": 2034,
+              "median_analysis_tokens": 2045.0,
+              "mean_total_tokens": 2038.8,
+              "truncation_rate": 0.9556
+            },
+            "py_algo": {
+              "n": 90,
+              "passed": 15,
+              "accuracy": 0.1667,
+              "mean_analysis_tokens": 1909.4,
+              "median_analysis_tokens": 2045.0,
+              "mean_total_tokens": 1948.7,
+              "truncation_rate": 0.8333
+            },
+            "sql_analytics": {
+              "n": 90,
+              "passed": 18,
+              "accuracy": 0.2,
+              "mean_analysis_tokens": 1817.6,
+              "median_analysis_tokens": 2045.0,
+              "mean_total_tokens": 1855.8,
+              "truncation_rate": 0.8
+            }
+          },
+          "top_fail_reasons": [
+            [
+              "empty_final_channel",
+              275
+            ],
+            [
+              "no_sql_extracted",
+              3
+            ],
+            [
+              "no_python_extracted",
+              1
+            ]
+          ]
+        },
+        "fresh_unseen": {
+          "n": 240,
+          "passed": 1,
+          "accuracy": 0.0042,
+          "mean_analysis_tokens": 2044.0,
+          "median_analysis_tokens": 2045.0,
+          "p90_analysis_tokens": 2045.0,
+          "mean_pass_analysis_tokens": 1839,
+          "mean_total_tokens": 2047.4,
+          "truncation_rate": 0.9958,
+          "no_final_rate": 0.9958,
+          "wall_seconds": 19.42,
+          "by_domain": {
+            "json_policy": {
+              "n": 60,
+              "passed": 1,
+              "accuracy": 0.0167,
+              "mean_analysis_tokens": 2041.4,
+              "median_analysis_tokens": 2045.0,
+              "mean_total_tokens": 2045.5,
+              "truncation_rate": 0.9833
+            },
+            "or_constraints": {
+              "n": 60,
+              "passed": 0,
+              "accuracy": 0.0,
+              "mean_analysis_tokens": 2044.9,
+              "median_analysis_tokens": 2045.0,
+              "mean_total_tokens": 2048,
+              "truncation_rate": 1.0
+            },
+            "py_algo": {
+              "n": 60,
+              "passed": 0,
+              "accuracy": 0.0,
+              "mean_analysis_tokens": 2044.9,
+              "median_analysis_tokens": 2045.0,
+              "mean_total_tokens": 2048,
+              "truncation_rate": 1.0
+            },
+            "sql_analytics": {
+              "n": 60,
+              "passed": 0,
+              "accuracy": 0.0,
+              "mean_analysis_tokens": 2045.0,
+              "median_analysis_tokens": 2045.0,
+              "mean_total_tokens": 2048,
+              "truncation_rate": 1.0
+            }
+          },
+          "top_fail_reasons": [
+            [
+              "empty_final_channel",
+              239
+            ]
+          ]
+        },
+        "ood_retention": {
+          "n": 360,
+          "passed": 260,
+          "accuracy": 0.7222,
+          "mean_analysis_tokens": 1257.6,
+          "median_analysis_tokens": 1483.0,
+          "p90_analysis_tokens": 2045.0,
+          "mean_pass_analysis_tokens": 954.8,
+          "mean_total_tokens": 1270.2,
+          "truncation_rate": 0.2778,
+          "no_final_rate": 0.2778,
+          "wall_seconds": 29.14,
+          "by_domain": {
+            "ood_retention": {
+              "n": 360,
+              "passed": 260,
+              "accuracy": 0.7222,
+              "mean_analysis_tokens": 1257.6,
+              "median_analysis_tokens": 1483.0,
+              "mean_total_tokens": 1270.2,
+              "truncation_rate": 0.2778
+            }
+          },
+          "top_fail_reasons": [
+            [
+              "empty_final_channel",
+              100
+            ]
+          ]
+        },
+        "combined200": {
+          "n": 600,
+          "passed": 82,
+          "accuracy": 0.1367,
+          "mean_analysis_tokens": 1917.7,
+          "median_analysis_tokens": 2045.0,
+          "p90_analysis_tokens": 2045.0,
+          "mean_pass_analysis_tokens": 1122.0,
+          "mean_total_tokens": 1937.6,
+          "truncation_rate": 0.8633,
+          "no_final_rate": 0.8567,
+          "wall_seconds": 48.56,
+          "by_domain": {
+            "json_policy": {
+              "n": 150,
+              "passed": 45,
+              "accuracy": 0.3,
+              "mean_analysis_tokens": 1760.2,
+              "median_analysis_tokens": 2045.0,
+              "mean_total_tokens": 1786.9,
+              "truncation_rate": 0.7
+            },
+            "or_constraints": {
+              "n": 150,
+              "passed": 4,
+              "accuracy": 0.0267,
+              "mean_analysis_tokens": 2038.4,
+              "median_analysis_tokens": 2045.0,
+              "mean_total_tokens": 2042.5,
+              "truncation_rate": 0.9733
+            },
+            "py_algo": {
+              "n": 150,
+              "passed": 15,
+              "accuracy": 0.1,
+              "mean_analysis_tokens": 1963.6,
+              "median_analysis_tokens": 2045.0,
+              "mean_total_tokens": 1988.4,
+              "truncation_rate": 0.9
+            },
+            "sql_analytics": {
+              "n": 150,
+              "passed": 18,
+              "accuracy": 0.12,
+              "mean_analysis_tokens": 1908.5,
+              "median_analysis_tokens": 2045.0,
+              "mean_total_tokens": 1932.7,
+              "truncation_rate": 0.88
+            }
+          },
+          "top_fail_reasons": [
+            [
+              "empty_final_channel",
+              514
+            ],
+            [
+              "no_sql_extracted",
+              3
+            ],
+            [
+              "no_python_extracted",
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "high_4096": {
+      "effort": "high",
+      "max_tokens": 4096,
+      "total_wall_seconds": 153.49,
+      "splits": {
+        "dev": {
+          "n": 360,
+          "passed": 142,
+          "accuracy": 0.3944,
+          "mean_analysis_tokens": 3184.6,
+          "median_analysis_tokens": 4093.0,
+          "p90_analysis_tokens": 4093.0,
+          "mean_pass_analysis_tokens": 1823.9,
+          "mean_total_tokens": 3238.6,
+          "truncation_rate": 0.5944,
+          "no_final_rate": 0.5917,
+          "wall_seconds": 57.56,
+          "by_domain": {
+            "json_policy": {
+              "n": 90,
+              "passed": 53,
+              "accuracy": 0.5889,
+              "mean_analysis_tokens": 2461.6,
+              "median_analysis_tokens": 2217.0,
+              "mean_total_tokens": 2510.8,
+              "truncation_rate": 0.4111
+            },
+            "or_constraints": {
+              "n": 90,
+              "passed": 32,
+              "accuracy": 0.3556,
+              "mean_analysis_tokens": 3673.1,
+              "median_analysis_tokens": 4093.0,
+              "mean_total_tokens": 3690.7,
+              "truncation_rate": 0.6444
+            },
+            "py_algo": {
+              "n": 90,
+              "passed": 24,
+              "accuracy": 0.2667,
+              "mean_analysis_tokens": 3434.3,
+              "median_analysis_tokens": 4093.0,
+              "mean_total_tokens": 3493.7,
+              "truncation_rate": 0.7333
+            },
+            "sql_analytics": {
+              "n": 90,
+              "passed": 33,
+              "accuracy": 0.3667,
+              "mean_analysis_tokens": 3169.4,
+              "median_analysis_tokens": 4092.0,
+              "mean_total_tokens": 3259,
+              "truncation_rate": 0.5889
+            }
+          },
+          "top_fail_reasons": [
+            [
+              "empty_final_channel",
+              213
+            ],
+            [
+              "sql_exec_error:OperationalError",
+              4
+            ],
+            [
+              "no_sql_extracted",
+              1
+            ]
+          ]
+        },
+        "fresh_unseen": {
+          "n": 240,
+          "passed": 37,
+          "accuracy": 0.1542,
+          "mean_analysis_tokens": 3943.8,
+          "median_analysis_tokens": 4093.0,
+          "p90_analysis_tokens": 4093.0,
+          "mean_pass_analysis_tokens": 3200.3,
+          "mean_total_tokens": 3959.0,
+          "truncation_rate": 0.8417,
+          "no_final_rate": 0.825,
+          "wall_seconds": 38.37,
+          "by_domain": {
+            "json_policy": {
+              "n": 60,
+              "passed": 31,
+              "accuracy": 0.5167,
+              "mean_analysis_tokens": 3641.3,
+              "median_analysis_tokens": 3910.0,
+              "mean_total_tokens": 3674.7,
+              "truncation_rate": 0.4833
+            },
+            "or_constraints": {
+              "n": 60,
+              "passed": 6,
+              "accuracy": 0.1,
+              "mean_analysis_tokens": 3992.9,
+              "median_analysis_tokens": 4093.0,
+              "mean_total_tokens": 4003.3,
+              "truncation_rate": 0.9
+            },
+            "py_algo": {
+              "n": 60,
+              "passed": 0,
+              "accuracy": 0.0,
+              "mean_analysis_tokens": 4092.9,
+              "median_analysis_tokens": 4093.0,
+              "mean_total_tokens": 4096,
+              "truncation_rate": 1.0
+            },
+            "sql_analytics": {
+              "n": 60,
+              "passed": 0,
+              "accuracy": 0.0,
+              "mean_analysis_tokens": 4048.2,
+              "median_analysis_tokens": 4093.0,
+              "mean_total_tokens": 4062.1,
+              "truncation_rate": 0.9833
+            }
+          },
+          "top_fail_reasons": [
+            [
+              "empty_final_channel",
+              198
+            ],
+            [
+              "no_json_extracted",
+              3
+            ],
+            [
+              "sql_exec_error:OperationalError",
+              1
+            ],
+            [
+              "no_sql_extracted",
+              1
+            ]
+          ]
+        },
+        "ood_retention": {
+          "n": 360,
+          "passed": 358,
+          "accuracy": 0.9944,
+          "mean_analysis_tokens": 1396.7,
+          "median_analysis_tokens": 1489.0,
+          "p90_analysis_tokens": 2554.0,
+          "mean_pass_analysis_tokens": 1381.6,
+          "mean_total_tokens": 1412.5,
+          "truncation_rate": 0.0056,
+          "no_final_rate": 0.0056,
+          "wall_seconds": 57.56,
+          "by_domain": {
+            "ood_retention": {
+              "n": 360,
+              "passed": 358,
+              "accuracy": 0.9944,
+              "mean_analysis_tokens": 1396.7,
+              "median_analysis_tokens": 1489.0,
+              "mean_total_tokens": 1412.5,
+              "truncation_rate": 0.0056
+            }
+          },
+          "top_fail_reasons": [
+            [
+              "empty_final_channel",
+              2
+            ]
+          ]
+        },
+        "combined200": {
+          "n": 600,
+          "passed": 179,
+          "accuracy": 0.2983,
+          "mean_analysis_tokens": 3488.3,
+          "median_analysis_tokens": 4093.0,
+          "p90_analysis_tokens": 4093.0,
+          "mean_pass_analysis_tokens": 2108.4,
+          "mean_total_tokens": 3526.7,
+          "truncation_rate": 0.6933,
+          "no_final_rate": 0.685,
+          "wall_seconds": 95.93,
+          "by_domain": {
+            "json_policy": {
+              "n": 150,
+              "passed": 84,
+              "accuracy": 0.56,
+              "mean_analysis_tokens": 2933.5,
+              "median_analysis_tokens": 3725.0,
+              "mean_total_tokens": 2976.3,
+              "truncation_rate": 0.44
+            },
+            "or_constraints": {
+              "n": 150,
+              "passed": 38,
+              "accuracy": 0.2533,
+              "mean_analysis_tokens": 3801.0,
+              "median_analysis_tokens": 4093.0,
+              "mean_total_tokens": 3815.7,
+              "truncation_rate": 0.7467
+            },
+            "py_algo": {
+              "n": 150,
+              "passed": 24,
+              "accuracy": 0.16,
+              "mean_analysis_tokens": 3697.7,
+              "median_analysis_tokens": 4093.0,
+              "mean_total_tokens": 3734.6,
+              "truncation_rate": 0.84
+            },
+            "sql_analytics": {
+              "n": 150,
+              "passed": 33,
+              "accuracy": 0.22,
+              "mean_analysis_tokens": 3520.9,
+              "median_analysis_tokens": 4093.0,
+              "mean_total_tokens": 3580.2,
+              "truncation_rate": 0.7467
+            }
+          },
+          "top_fail_reasons": [
+            [
+              "empty_final_channel",
+              411
+            ],
+            [
+              "sql_exec_error:OperationalError",
+              5
+            ],
+            [
+              "no_json_extracted",
+              3
+            ],
+            [
+              "no_sql_extracted",
+              2
+            ]
+          ]
+        }
+      }
+    }
+  }
+}
