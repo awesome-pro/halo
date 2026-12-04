@@ -69,6 +69,18 @@ Artifact: `competition/artifacts/muse-glimmer-30b-sft-lora-1gpu.json` (`head_com
 | `32k × 1` | 4,139.9 | 6,282.3 | **1.518×** | 165.9 → 88.5 | 37.01 → 36.13 s | 0.005% | 0.026% | 0.969 → 0.980 (+1.2%) |
 | **Geomean (11/11)** | **3,986.8** | **6,504.8** | **1.632×** | **up to -77.4 GiB** | **-1.10 to +1.81 s** | **max 0.269%** | **max 0.339%** | **728/728 grads** |
 
+### Extended Verification (4-Tier B200 Ablation, Bit-Exact VLM Reload, 200-Step Parity, & H200 Portability)
+
+- **4-tier B200 per-pillar ablation (isolating `opt-meta`-unique kernels vs shared infrastructure):**
+  - `4096×1`: `tier0_base` `4,094.4 tok/s` (`1.000×`) → **`tier1_meta_ops_vision_clip` (Meta-unique Triton ops + vision offload + sync-free clip) `5,732.9 tok/s` (`1.400×`, `+40.0%` standalone)** → `tier2_plus_fused_head_fast_lora` `6,306.5 tok/s` (`1.540×`, `-9.2 GiB`) → `tier3_full_cudagraph` `6,493.5 tok/s` (`1.586×`, `54.77 GiB`).
+  - `4096×8`: `tier0_base` `4,355.8 tok/s` (`1.000×`, `165.89 GiB`) → **`tier1_meta_ops_vision_clip` `6,241.3 tok/s` (`1.433×`, `+43.3%` standalone)** → `tier2_plus_fused_head_fast_lora` `6,864.4 tok/s` (`1.576×`, `87.80 GiB`) → `tier3_full_cudagraph` `6,815.2 tok/s` (`1.565×`, `54.77 GiB` alloc). Over `70%` of `opt-meta`'s speedup comes exclusively from `opt-meta`-unique kernels.
+- **Sequential text-only → multimodal (`pixel_values`) vision reload on B200:** PASS — offloaded `3.58 GiB` (`56.90 → 53.32 GiB`, all 3 vision modules on CPU), transparently reloaded all 3 modules to CUDA on multimodal input, **`mm_logits_max_abs_diff = 0.0` (bit-identical vs upstream forward)**, `mm_loss_rel_diff = 0.0158%`, `728/728` LoRA grads cosine `0.99966`.
+- **200-step `2048×16` parity on B200:** `step1_diff = 0.013%`, `steps_2_25_mean = 0.126%`, `step200_diff = 0.207%` (`0.31936` vs `0.31870`), VRAM **`165.89 → 54.77 GiB` (`-111.1 GiB` / `-67.0%`)**, `W_t` cosine `0.9551` at step 200 (mid-epoch single-step variance up to `32.8%` on overfitting steps stems from `lora_dropout: 0.05` drawing distinct RNG masks under fused horizontal `W_qkvg`/`W_gate_up` projections).
+- **NVIDIA H200 Hopper (`hopper-1.3.0`, SM 9.0) portability:**
+  - `1024×1`: `1,639.9 → 3,151.2 tok/s/GPU` (**`1.922×` / `+92.2%`**), VRAM `-5.10 GiB`, `step1_loss` Δ `+0.123%`, `loss_mean` Δ `-0.041%`, `728/728` grads.
+  - `4096×1`: `2,424.7 → 3,386.2 tok/s/GPU` (**`1.397×` / `+39.7%`**), VRAM `-12.09 GiB`, `step1_loss` Δ `+0.054%`, `loss_mean` Δ `-0.061%`, `728/728` grads.
+  - `48/48` `AdamWBF16` fused-launch + `7/7` `muse_glimmer` GPU tests PASS on H200 (SM90 multi-tensor `up to 256 per launch`, `flash_attention_3`, vision offload, and CUDA Graph all verified active).
+
 ## How to reproduce
 
 ```bash
