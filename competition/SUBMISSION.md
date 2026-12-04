@@ -52,16 +52,16 @@ python scripts/benchmarks/reference/compare.py run muse-glimmer-30b-sft-lora-1gp
 Artifact: `competition/artifacts/muse-glimmer-30b-sft-lora-1gpu.json` (`head_commit: abca3326f2e1935fd1ceb9bc855e13285cabf60a`, `kit_modified: False`, `points_complete: True`, `verdict.pass: True`):
 
 - **Steady throughput (geomean over 11 unique points):** `3,986.8 → 6,504.8 tok/s/GPU` (**`1.6316×` / `+63.16%`**), 11/11 points outside noise (`1.00%` noise margin).
-- **Peak memory:** up to `-77.4 GiB` (`-46.7%`) lower peak allocated VRAM (`165.9 → 88.5 GiB` across all 32k-token points) and up to `-48.0 GiB` lower reserved VRAM; both strictly lower than base on all 11/11 points.
+- **Peak memory:** up to `-77.4 GiB` (`-46.6%`) lower peak allocated VRAM (`165.9 → 88.5 GiB` across all 32k-token points) and up to `-48.0 GiB` lower reserved VRAM; both strictly lower than base on all 11/11 points.
 
 | Point | Base (tok/s) | Head (tok/s) | Speedup | Alloc GiB (Base → Head) | Launch→S1 (Base → Head) | `step1_loss` Δ | `loss_mean` Δ | Step-1 `grad_norm` (Base → Head) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `1k × 1` | 2,271.3 | 5,726.5 | **2.521×** | 61.0 → 55.9 | 29.47 → 31.22 s | 0.269% | 0.339% | 2.313 → 2.335 (+1.0%) |
+| `1k × 1` | 2,271.3 | 5,726.5 | **2.521×** | 61.0 → 55.9 | 29.47 → 31.22 s | 0.269% | 0.339% | 2.312 → 2.335 (+1.0%) |
 | `1k × 32` | 4,426.6 | 6,986.4 | **1.578×** | 165.9 → 88.5 | 36.45 → 35.38 s | 0.037% | 0.017% | 1.047 → 1.136 (+8.5%) |
 | `2k × 1` | 3,813.4 | 6,168.9 | **1.618×** | 64.4 → 56.9 | 29.57 → 31.38 s | 0.066% | 0.029% | 1.922 → 1.916 (-0.3%) |
 | `2k × 16` | 4,392.5 | 6,905.3 | **1.572×** | 165.9 → 88.5 | 36.35 → 35.44 s | 0.013% | 0.128% | 1.492 → 0.947 (-36.6%) |
 | `4k × 1` | 4,079.9 | 6,493.2 | **1.592×** | 71.2 → 59.0 | 29.89 → 31.48 s | 0.071% | 0.007% | 1.211 → 1.274 (+5.2%) |
-| `4k × 8` | 4,347.1 | 6,797.3 | **1.564×** | 165.9 → 88.5 | 36.55 → 35.63 s | 0.032% | 0.062% | 0.949 → 1.022 (+7.6%) |
+| `4k × 8` | 4,347.1 | 6,797.3 | **1.564×** | 165.9 → 88.5 | 36.55 → 35.63 s | 0.032% | 0.062% | 0.949 → 1.021 (+7.6%) |
 | `8k × 1` | 4,208.5 | 6,546.6 | **1.556×** | 84.7 → 63.3 | 30.89 → 32.03 s | 0.022% | 0.032% | 0.949 → 0.978 (+3.0%) |
 | `8k × 4` | 4,305.1 | 6,690.8 | **1.554×** | 165.9 → 88.5 | 36.76 → 35.79 s | 0.013% | 0.053% | 0.879 → 0.865 (-1.6%) |
 | `16k × 1` | 4,240.5 | 6,519.3 | **1.537×** | 111.8 → 71.8 | 32.83 → 33.30 s | 0.005% | 0.033% | 0.973 → 0.985 (+1.3%) |
@@ -102,8 +102,10 @@ Needs 1× NVIDIA B200 GPU on one node (~1–2 minutes per point; full 12-point `
 
 ## Platforms used
 
-- **1× NVIDIA B200 SXM (180 GiB, SM 10.0):** Development, 7-check `torchrun` GPU parity suite, and full 12-point `--repeats 3` `compare.py run` measurement (~3.3 hours).
-- **Halo `1.3.0`** (`public.ecr.aws/whitecircle/halo:blackwell-1.3.0`): Training framework and reference comparison harness.
+- **Nebius Cloud (`1× NVIDIA B200 SXM 180 GiB`, SM 10.0):** Development, 7-check `torchrun` GPU parity suite, full 12-point `--repeats 3` `compare.py run` measurement (~3.3 hours), 4-tier per-pillar ablation, bit-exact VLM reload, and 200-step parity.
+- **Nebius Cloud (`1× NVIDIA H200 141 GiB`, SM 9.0):** Hopper portability verification (`1024×1`, `4096×1`) plus `48/48` `AdamWBF16` and `7/7` `muse_glimmer` GPU tests.
+- **Hugging Face Hub:** Reference model/dataset pulls (`meta-models/Muse-Glimmer-30B`, `HuggingFaceH4/ultrachat_200k`).
+- **Halo `1.3.0`** (`public.ecr.aws/whitecircle/halo:blackwell-1.3.0` & `:hopper-1.3.0`): Training framework and reference comparison harness.
 
 ## Limits
 
