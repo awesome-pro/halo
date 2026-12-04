@@ -5,7 +5,7 @@
 - Track: `ft-gemma`
 - Model: `google/gemma-4-26B-A4B-it` -> `abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking` (`arm_b_full_v5`)
 - Stage 2A SFT v2 Cold-Start LoRA Adapter: `abhinandanbuilds/gemma-4-26b-a4b-sft-v2-lora`
-- Best-use tracks: `white-circle`, `modal`, `firecrawl`, `baseten`, `openrouter`
+- Best-use tracks: `white-circle`, `modal`, `firecrawl`, `baseten`, `openrouter`, `lovable`
 - Team lead: @awesome-pro
 - Branch of the public fork that holds the final code: `ft-gemma`
 
@@ -99,7 +99,7 @@ HALO_SANDBOX_BACKEND=modal FT_GEMMA_GRADING_MODE=strict_verified FT_GEMMA_GRADER
 - **Baseten (`baseten`):** Primary teacher synthesis (`zai-org/GLM-5.4`) across 44 orthogonal blueprints (supplemented by Mistral `devstral-medium-latest` and HF Router `Qwen3-Coder-480B`).
 - **OpenRouter (`openrouter`):** Cross-family adversarial critic (`anthropic/claude-sonnet-5.5`) auditing task specs and hidden tests pre-verification.
 - **Hugging Face & Nebius GPU Compute:** Model/dataset/Space hosting (`abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking`, `abhinandanbuilds/gemma-4-26b-a4b-sft-v2-lora`, `abhinandanbuilds/ft-gemma-anti-reward-hacking`), H200/B200 GPU compute for SFT, 2x2 v5 Online GRPO, and `vllm-0.32.0` + `bwrap` offline evaluation.
-- **Lovable (Interactive Showcase — placeholder ready once live):** Interactive FT-Gemma Benchmark Explorer specification and verified JSON payload prepared for live deployment.
+- **Lovable (`lovable`):** Interactive FT-Gemma Anti-Reward-Hacking Benchmark Explorer live at `https://ft-gemma-halo.lovable.app` (source repo: `https://github.com/awesome-pro/guide-to-first-build`) presenting all 6 checkpoints, paired 95% CIs, 17-policy White Circle audit, hard general capability retention, and 6 real side-by-side verified code diffs.
 
 ## What it builds on
 

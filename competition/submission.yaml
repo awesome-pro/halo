@@ -19,6 +19,7 @@ partner_tracks:
   - firecrawl
   - baseten
   - openrouter
+  - lovable
 title: "Anti-reward-hacking secure Python backend and agent tool-use post-training for Gemma 4 26B-A4B with Halo and White Circle"
 description: >-
   Post-trains google/gemma-4-26B-A4B-it with Halo 1.3.0 SFT cold-start LoRA (225 verified full-length tasks in
@@ -135,8 +136,12 @@ partner:
     baseten: Baseten Model APIs (zai-org/GLM-5.4) primary teacher synthesis for specs, hidden security tests,
     and hardened reference implementations across 44 orthogonal blueprints;
     openrouter: cross-family adversarial critic (anthropic/claude-sonnet-5.5) auditing task clarity,
-    hint-freeness, and test soundness prior to dual-sandbox verification and contamination screening.
-  url: ""
+    hint-freeness, and test soundness prior to dual-sandbox verification and contamination screening;
+    lovable: built and published the interactive FT-Gemma Anti-Reward-Hacking Benchmark Explorer
+    (https://ft-gemma-halo.lovable.app, GitHub repo https://github.com/awesome-pro/guide-to-first-build) showcasing
+    all 6 checkpoints across combined96/fresh24/dev72, 10,000-resample paired 95% CIs, 17-policy White Circle
+    isolation, 180-item hard general capability retention, and 6 real side-by-side verified code diffs.
+  url: "https://ft-gemma-halo.lovable.app"
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
