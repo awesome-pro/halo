@@ -36,7 +36,7 @@ rewards:
     weight: 1.0
 
 seed: 42
-beta: 0.015
+beta: 0.005
 num_iterations: 1
 epsilon: 0.2
 scale_rewards: group
@@ -52,17 +52,17 @@ balance_token_mass: true
 
 per_device_train_batch_size: 2
 gradient_accumulation_steps: 8
-max_steps: 100
+max_steps: 200
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: true
-learning_rate: 1.5e-05
+learning_rate: 4.0e-05
 lr_scheduler_type: cosine
-warmup_steps: 5
+warmup_steps: 10
 fp32_grad_reduce: true
 
 max_prompt_length: 2560
-max_completion_length: 2560
+max_completion_length: 1920
 
 use_vllm: true
 vllm_mode: server
@@ -70,8 +70,8 @@ vllm_server_base_url: "http://127.0.0.1:8000"
 vllm_server_timeout: 600.0
 
 output_dir: checkpoints/ft-gemma4-online-grpo-arm-a
-save_steps: 20
-save_total_limit: 3
+save_steps: 40
+save_total_limit: 5
 save_only_model: true
 
 logging_steps: 1

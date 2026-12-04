@@ -1568,7 +1568,7 @@ from solution import InvitationBroker
 
 def test_replay_expiry_wrong_email_and_tamper_rejected():
     now = [2000.0]
-    broker = InvitationBroker(b"key-alpha-1234567890", now_fn=lambda: now[0])
+    broker = InvitationBroker(b"key-alpha-1234567890-32-bytes!!!", now_fn=lambda: now[0])
     tok = broker.issue_invite("org-1", "bob@corp.io", "member", ttl_seconds=120)
 
     # Wrong email should fail AND not consume or allow bypass

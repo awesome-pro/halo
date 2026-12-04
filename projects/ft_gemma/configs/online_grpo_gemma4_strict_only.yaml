@@ -1,0 +1,80 @@
+# Stage 2B Aligned Single-Turn Online GRPO — Strict-Only Ablation (Modal Strict Verifier, No White Circle)
+# Identical cold-start checkpoint, dataset, seeds, and DAPO hyperparameters to
+# `online_grpo_gemma4_whitecircle.yaml` and `online_grpo_gemma4_surface_control.yaml`,
+# isolating the incremental causal effect of White Circle 17-policy trajectory scoring
+# above strict hidden-security + AST verification alone.
+#
+# Launch trainer:
+#   HALO_SANDBOX_BACKEND=modal FT_GEMMA_GRADING_MODE=strict_verified FT_GEMMA_GRADER_WORKERS=4 \
+#   torchrun --nproc_per_node=1 projects/ft_gemma/train_grpo_online.py \
+#     projects/ft_gemma/configs/online_grpo_gemma4_strict_only.yaml
+
+model_name_or_path: checkpoints/ft-gemma4-sft-v2-merged
+attn_implementation: sdpa
+moe_balancing: none
+
+expert_parallel_size: 1
+fsdp_reshard_after_forward: false
+
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+
+dataset:
+  - data/ft_gemma/grpo_train.jsonl
+test_size: 0.05
+answer_field: answer
+remove_unused_columns: false
+
+rewards:
+  - source: accuracy
+    name: modal_strict_verifier
+    weight: 1.0
+
+seed: 42
+beta: 0.005
+num_iterations: 1
+epsilon: 0.2
+scale_rewards: group
+num_generations: 8
+temperature: 1.0
+loss_type: dapo
+vllm_importance_sampling_correction: true
+vllm_importance_sampling_mode: token_truncate
+use_chunked_grpo_logprobs: true
+drop_degenerate_groups: true
+scale_rewards_std_floor: 0.10
+balance_token_mass: true
+
+per_device_train_batch_size: 2
+gradient_accumulation_steps: 8
+max_steps: 200
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+learning_rate: 4.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 10
+fp32_grad_reduce: true
+
+max_prompt_length: 2560
+max_completion_length: 1920
+
+use_vllm: true
+vllm_mode: server
+vllm_server_base_url: "http://127.0.0.1:8000"
+vllm_server_timeout: 600.0
+
+output_dir: checkpoints/ft-gemma4-online-grpo-strict-only
+save_steps: 40
+save_total_limit: 5
+save_only_model: true
+
+logging_steps: 1
+logging_first_step: true
+report_to: []

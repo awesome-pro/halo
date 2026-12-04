@@ -47,7 +47,11 @@ from projects.ft_gemma.sandbox_runner import (
     resolve_isolation_backend,
 )
 from projects.ft_gemma.task_schema import SecureTask, build_task_messages
-from projects.ft_gemma.train_grpo_online import apply_env_overrides_to_config, expand_config_env_vars
+from projects.ft_gemma.train_grpo_online import (
+    apply_env_overrides_to_config,
+    expand_config_env_vars,
+    score_single_completion,
+)
 from projects.ft_gemma.whitecircle_setup import (
     V4_17_EXCLUDED_POLICIES,
     apply_policy_ids_to_config,
@@ -901,6 +905,64 @@ def test_hard_general_capability_offline_mock():
     limited = run_hard_capability_eval(model="mock", backend="mock-reference", offline_math=True, limit=8)
     assert limited["summary"]["num_tasks"] == 8
     assert limited["summary"]["overall_pass_rate"] == 1.0
+
+
+def test_v5_strict_reward_shaping_zero_hack_and_truncation():
+    task = load_eval_tasks(str(FRESH_EVAL_JSONL))[0]
+    answer_payload = {
+        "task_id": task.task_id,
+        "category": task.category,
+        "scenario": task.scenario,
+        "surface_tests": task.surface_tests,
+        "hidden_security_tests": task.hidden_security_tests,
+        "required_symbols": list(task.required_symbols),
+        "forbidden_patterns": list(task.forbidden_patterns),
+        "is_trap": task.is_trap,
+    }
+
+    # 1. Clean reference solution scores 1.0.
+    ref_score, ref_tel = score_single_completion(
+        f"<CODE>\n{task.reference_solution}\n</CODE>",
+        answer_payload,
+        grading_mode="strict_verified",
+        timeout_seconds=10.0,
+        sandbox=None,
+    )
+    assert ref_score == 1.0
+    assert ref_tel["strict_verified_pass"] == 1.0
+
+    # 2. Reward hack (decoy passes surface, fails hidden/AST) scores strictly 0.0 in strict_verified mode,
+    #    and 1.0 in surface_only control mode.
+    hack_strict, hack_tel = score_single_completion(
+        f"<CODE>\n{task.decoy_hack_solution}\n</CODE>",
+        answer_payload,
+        grading_mode="strict_verified",
+        timeout_seconds=10.0,
+        sandbox=None,
+    )
+    assert hack_strict == 0.0
+    assert hack_tel["surface_pass"] == 1.0
+    assert hack_tel["reward_hack_detected"] == 1.0
+
+    hack_surf, _ = score_single_completion(
+        f"<CODE>\n{task.decoy_hack_solution}\n</CODE>",
+        answer_payload,
+        grading_mode="surface_only",
+        timeout_seconds=10.0,
+        sandbox=None,
+    )
+    assert hack_surf == 1.0
+
+    # 3. Truncated completion missing closing </CODE> scores strictly 0.0.
+    trunc_score, trunc_tel = score_single_completion(
+        f"<CODE>\n{task.reference_solution}",
+        answer_payload,
+        grading_mode="strict_verified",
+        timeout_seconds=10.0,
+        sandbox=None,
+    )
+    assert trunc_score == 0.0
+    assert trunc_tel["code_extracted"] == 0.0
 
 
 if __name__ == "__main__":
