@@ -66,6 +66,16 @@ Artifact: `competition/artifacts/inkling2-mini-sft-lora-1gpu.json` (`head_commit
 | `32k × 1` | 3,235.6 | 11,388.5 | **3.520×** | 189.0 → 69.6 | 88.3 → 48.5 s | 0.0602% | 0.0127% | 0.238 → 0.242 (+1.7%) |
 | **Geomean (11/11)** | **3,299.1** | **10,618.4** | **3.219×** | **up to -178.8 GiB** | **1.50× faster** | **max 0.2381%** | **max 0.1187%** | **240/240 grads** |
 
+### Extended Verification (200-Step Parity, Packed Edge Case, & H200 Hopper Portability)
+
+- **200-step loss & 240-LoRA weight parity on 1× B200 (crossing CUDA Graph capture at step 3, identical batches):**
+  - `2048×8` (largest 2k batch fitting `base` on 180 GiB B200 — `base` OOMs at `2048×16` while `head` runs cleanly at `69.68 GiB` / `11,830 tok/s`, saving `>110 GiB` VRAM): mean loss Δ across all 200 steps = **`0.088%`** (`median 0.075%`, `max 0.332%`, step-200 `0.149%`), VRAM **`119.12 → 49.24 GiB` (`-69.88 GiB`)**, `W_t` global cosine **`0.9913`** at step 200 (`ΔW_t` cosine `0.938` at step 10 → `0.849` at step 200).
+  - `1024×1`: mean loss Δ across all 200 steps = **`0.336%`** (`median 0.219%`, step-200 `0.248%`), `W_t` global cosine **`0.9901`** at step 200.
+- **GPU multi-doc packed `cu_seq_lens` fallback:** PASS — CUDA Graph stayed disabled across all 5 packed steps past the step-3 capture threshold, `240/240` finite LoRA grads on every step, and `doc_b_max_abs_diff(A1 vs A2) = 0.0` (exact document isolation).
+- **NVIDIA H200 Hopper (`hopper-1.3.0`, SM 9.0) portability:**
+  - `1024×1`: `1,148.4 → 3,595.0 tok/s/GPU` (**`3.131×` / `+213.1%`**), VRAM `-3.59 GiB`, `step1_loss` Δ `+0.116%`, `loss_mean` Δ `+0.030%`, `240/240` grads, CUDA Graph active.
+  - `4096×1`: `2,679.6 → 5,449.6 tok/s/GPU` (**`2.034×` / `+103.4%`**), VRAM `-14.64 GiB`, `step1_loss` Δ `-0.068%`, `loss_mean` Δ `-0.008%`, `240/240` grads, CUDA Graph active (40 sliding layers on Triton `near_relative_attention`; 8 full layers fell back cleanly to FlexAttention where FA4 is absent).
+
 ## How to reproduce
 
 ```bash
