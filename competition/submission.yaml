@@ -132,7 +132,7 @@ partner:
     training through steps 36-53 before hitting workspace Modal spend quota, after which all four v5 arms were
     restarted cleanly from step 0 under OS-level bwrap isolation for matched apples-to-apples comparison;
     firecrawl: live scraping of 20 authoritative OWASP, Python stdlib, FastAPI, and SQLAlchemy security documents
-    (36,928 words, 20 credits) with SHA-256 provenance metadata for Stage 1 grounding;
+    (16,337 words, 20 credits) with SHA-256 provenance metadata for Stage 1 grounding;
     baseten: Baseten Model APIs (zai-org/GLM-5.4) primary teacher synthesis for specs, hidden security tests,
     and hardened reference implementations across 44 orthogonal blueprints;
     openrouter: cross-family adversarial critic (anthropic/claude-sonnet-5.5) auditing task clarity,

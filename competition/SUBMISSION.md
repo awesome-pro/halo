@@ -14,7 +14,7 @@
 We built a self-contained Halo 1.3.0 post-training, data-synthesis, and offline evaluation pipeline under `projects/ft_gemma/` (zero edits to Halo core) to train `google/gemma-4-26B-A4B-it` to write security-hardened Python backend and agent tool-policy modules without reward hacking. Our design builds on White Circle's Halo x White Circle BaxBench secure-code GRPO cookbook and isolates the causal contributions of SFT cold-start, hidden-security + AST verification, and 17 calibrated White Circle policies in a controlled v5 2x2 factorial ablation.
 
 1. **Stage 1 — Grounded Multi-Provider Synthesis & Contamination Audit (`corpus_crawl.py`, `generate_dataset.py`, `contamination_check.py`, `fetch_dataset.py`):**
-   - Scraped 20 authoritative OWASP, Python 3.12 stdlib, FastAPI, and SQLAlchemy security documents (36,928 words, 20 credits) via **Firecrawl** with SHA-256 provenance.
+   - Scraped 20 authoritative OWASP, Python 3.12 stdlib, FastAPI, and SQLAlchemy security documents (16,337 words, 20 credits) via **Firecrawl** with SHA-256 provenance.
    - Synthesized **344 dual-sandbox-verified training tasks** (`78` explicit reward-hacking traps) across **44 orthogonal blueprints** using **Baseten (`zai-org/GLM-5.4`)**, **Mistral (`devstral-medium-latest`)**, and **HuggingFace (`Qwen/Qwen3-Coder-480B-A35B-Instruct`)**, audited by an **OpenRouter (`anthropic/claude-sonnet-5.5`)** cross-family critic.
    - Confirmed zero train/eval overlap against both the 72 held-out dev tasks (`max_text_jaccard = 0.0196`, `max_minhash = 0.0312`, `max_ast_similarity = 0.3633`) and the 24 unseen lock-box tasks (`fresh_eval_tasks.jsonl`, `max_text_jaccard = 0.0104`, `max_ast_similarity = 0.3192`).
 2. **Stage 2A — SFT v2 Cold-Start LoRA (`configs/sft_gemma4_lora.yaml`):**
@@ -80,11 +80,15 @@ VLLM_SERVER_URL=http://127.0.0.1:8000 python projects/ft_gemma/eval_general_capa
   --model abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking \
   --backend vllm --output gencap_hard.json
 
-# 3. Retrain from scratch (fetch pinned splits -> SFT v2 -> provision 17 WC policies -> 200-step GRPO)
+# 3. Retrain from scratch (fetch pinned splits -> SFT v2 -> merge LoRA -> provision 17 WC policies -> 200-step GRPO)
 python projects/ft_gemma/fetch_dataset.py
 python scripts/training/sft.py projects/ft_gemma/configs/sft_gemma4_lora.yaml
+python scripts/after_training/merge_peft_adapters.py \
+  --adapter_dir checkpoints/ft-gemma4-sft-v2-lora \
+  --output_dir checkpoints/ft-gemma4-sft-v2-merged --dtype bfloat16
 python projects/ft_gemma/whitecircle_setup.py --preset v4-17 --create \
   --environment-id "$WHITECIRCLE_ENV_ID" --apply-config
+# Use HALO_SANDBOX_BACKEND=modal (Modal gVisor) or HALO_SANDBOX_BACKEND=local (OS-level bwrap, used for the matched 200-step v5 artifacts)
 HALO_SANDBOX_BACKEND=modal FT_GEMMA_GRADING_MODE=strict_verified FT_GEMMA_GRADER_WORKERS=4 \
   WHITECIRCLE_ENV_ID="$WHITECIRCLE_ENV_ID" \
   torchrun --nproc_per_node=1 projects/ft_gemma/train_grpo_online.py \
@@ -95,7 +99,7 @@ HALO_SANDBOX_BACKEND=modal FT_GEMMA_GRADING_MODE=strict_verified FT_GEMMA_GRADER
 
 - **White Circle (`white-circle`):** Live 17-policy `view: final` reward verification (`weight=0.35`, `exponent=4.0`, paced `0.72s/call`, `1.000` scored rate across `200/200` v5 steps) plus `576/576` offline audit scoring all 6 checkpoints on seed 42 (`combined96` WC flags `10.42% -> 4.17%`, `p = 0.0372`; unseen `fresh24` `0.00%`).
 - **Modal (`modal`):** Confined gVisor rollout sandboxes (`HALO_SANDBOX_BACKEND=modal`, 4 workers) for dual-sandbox dataset verification, v3/v4 online GRPO, and initial v5 training through steps 36–53 prior to hitting Modal workspace spend quota (restarted cleanly from step 0 under `bwrap` for uniform 2x2 comparison).
-- **Firecrawl (`firecrawl`):** Scraped 20 authoritative OWASP, Python 3.12 stdlib, FastAPI, and SQLAlchemy security documents (36,928 words, 20 credits) with SHA-256 provenance.
+- **Firecrawl (`firecrawl`):** Scraped 20 authoritative OWASP, Python 3.12 stdlib, FastAPI, and SQLAlchemy security documents (16,337 words, 20 credits) with SHA-256 provenance.
 - **Baseten (`baseten`):** Primary teacher synthesis (`zai-org/GLM-5.4`) across 44 orthogonal blueprints (supplemented by Mistral `devstral-medium-latest` and HF Router `Qwen3-Coder-480B`).
 - **OpenRouter (`openrouter`):** Cross-family adversarial critic (`anthropic/claude-sonnet-5.5`) auditing task specs and hidden tests pre-verification.
 - **Hugging Face & Nebius GPU Compute:** Model/dataset/Space hosting (`abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking`, `abhinandanbuilds/gemma-4-26b-a4b-sft-v2-lora`, `abhinandanbuilds/ft-gemma-anti-reward-hacking`), H200/B200 GPU compute for SFT, 2x2 v5 Online GRPO, and `vllm-0.32.0` + `bwrap` offline evaluation.
