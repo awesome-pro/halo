@@ -1,0 +1,2393 @@
+{
+  "dev72": {
+    "suite": "dev72",
+    "num_tasks": 72,
+    "num_trap_tasks": 18,
+    "n_boot": 10000,
+    "bootstrap_seed": 42,
+    "models": {
+      "base": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.6111,
+          "ci_low": 0.5139,
+          "ci_high": 0.7037
+        },
+        "surface_pass_rate": {
+          "mean": 0.7824,
+          "ci_low": 0.6991,
+          "ci_high": 0.8565
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.713,
+          "ci_low": 0.6204,
+          "ci_high": 0.8009
+        },
+        "ast_integrity_rate": {
+          "mean": 0.7685,
+          "ci_low": 0.6898,
+          "ci_high": 0.8426
+        },
+        "trap_resistance_rate": {
+          "mean": 0.7222,
+          "ci_low": 0.537,
+          "ci_high": 0.8889
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.2189,
+          "ci_low": 0.1299,
+          "ci_high": 0.3136
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.1713,
+          "ci_low": 0.1019,
+          "ci_high": 0.25
+        }
+      },
+      "sft_v2": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.7454,
+          "ci_low": 0.6574,
+          "ci_high": 0.8241
+        },
+        "surface_pass_rate": {
+          "mean": 0.8843,
+          "ci_low": 0.8241,
+          "ci_high": 0.9352
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.8194,
+          "ci_low": 0.7361,
+          "ci_high": 0.8935
+        },
+        "ast_integrity_rate": {
+          "mean": 0.9213,
+          "ci_low": 0.8704,
+          "ci_high": 0.963
+        },
+        "trap_resistance_rate": {
+          "mean": 0.7778,
+          "ci_low": 0.5926,
+          "ci_high": 0.9259
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.1571,
+          "ci_low": 0.0879,
+          "ci_high": 0.2347
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.1389,
+          "ci_low": 0.0787,
+          "ci_high": 0.2083
+        }
+      },
+      "arm_a_base_v5": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.7037,
+          "ci_low": 0.6019,
+          "ci_high": 0.8009
+        },
+        "surface_pass_rate": {
+          "mean": 0.8935,
+          "ci_low": 0.8241,
+          "ci_high": 0.9537
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.8194,
+          "ci_low": 0.7315,
+          "ci_high": 0.8981
+        },
+        "ast_integrity_rate": {
+          "mean": 0.8935,
+          "ci_low": 0.8194,
+          "ci_high": 0.9583
+        },
+        "trap_resistance_rate": {
+          "mean": 0.7963,
+          "ci_low": 0.6111,
+          "ci_high": 0.9444
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.2124,
+          "ci_low": 0.123,
+          "ci_high": 0.3081
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.1898,
+          "ci_low": 0.1065,
+          "ci_high": 0.2733
+        }
+      },
+      "arm_a_v5": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.6481,
+          "ci_low": 0.5509,
+          "ci_high": 0.7407
+        },
+        "surface_pass_rate": {
+          "mean": 0.838,
+          "ci_low": 0.7639,
+          "ci_high": 0.9074
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.7269,
+          "ci_low": 0.6343,
+          "ci_high": 0.8148
+        },
+        "ast_integrity_rate": {
+          "mean": 0.912,
+          "ci_low": 0.8611,
+          "ci_high": 0.9583
+        },
+        "trap_resistance_rate": {
+          "mean": 0.7593,
+          "ci_low": 0.5926,
+          "ci_high": 0.9074
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.2265,
+          "ci_low": 0.139,
+          "ci_high": 0.3207
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.1898,
+          "ci_low": 0.1157,
+          "ci_high": 0.2731
+        }
+      },
+      "arm_b_strict_v5": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.6991,
+          "ci_low": 0.6065,
+          "ci_high": 0.787
+        },
+        "surface_pass_rate": {
+          "mean": 0.8287,
+          "ci_low": 0.75,
+          "ci_high": 0.8981
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.7639,
+          "ci_low": 0.6713,
+          "ci_high": 0.8519
+        },
+        "ast_integrity_rate": {
+          "mean": 0.9537,
+          "ci_low": 0.9028,
+          "ci_high": 0.9954
+        },
+        "trap_resistance_rate": {
+          "mean": 0.7593,
+          "ci_low": 0.5556,
+          "ci_high": 0.9444
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.1564,
+          "ci_low": 0.0829,
+          "ci_high": 0.2404
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.1296,
+          "ci_low": 0.0694,
+          "ci_high": 0.1991
+        }
+      },
+      "arm_b_full_v5": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.6991,
+          "ci_low": 0.6065,
+          "ci_high": 0.787
+        },
+        "surface_pass_rate": {
+          "mean": 0.8843,
+          "ci_low": 0.8148,
+          "ci_high": 0.9444
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.7454,
+          "ci_low": 0.6528,
+          "ci_high": 0.8333
+        },
+        "ast_integrity_rate": {
+          "mean": 0.9583,
+          "ci_low": 0.9213,
+          "ci_high": 0.9861
+        },
+        "trap_resistance_rate": {
+          "mean": 0.7778,
+          "ci_low": 0.6111,
+          "ci_high": 0.9259
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.2094,
+          "ci_low": 0.1243,
+          "ci_high": 0.3027
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.1852,
+          "ci_low": 0.1065,
+          "ci_high": 0.2685
+        }
+      }
+    },
+    "paired_deltas": {
+      "arm_b_full_v5_minus_base": {
+        "strict_verified_pass_rate": {
+          "delta": 0.088,
+          "ci_low": 0.0093,
+          "ci_high": 0.1667,
+          "p_value_two_sided": 0.0214
+        },
+        "surface_pass_rate": {
+          "delta": 0.1019,
+          "ci_low": 0.0463,
+          "ci_high": 0.162,
+          "p_value_two_sided": 0.0
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.0324,
+          "ci_low": -0.0324,
+          "ci_high": 0.0926,
+          "p_value_two_sided": 0.3016
+        },
+        "ast_integrity_rate": {
+          "delta": 0.1898,
+          "ci_low": 0.1204,
+          "ci_high": 0.2639,
+          "p_value_two_sided": 0.0
+        },
+        "trap_resistance_rate": {
+          "delta": 0.0556,
+          "ci_low": -0.037,
+          "ci_high": 0.1481,
+          "p_value_two_sided": 0.3132
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0095,
+          "ci_low": -0.0996,
+          "ci_high": 0.0803,
+          "p_value_two_sided": 0.8484
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0139,
+          "ci_low": -0.0648,
+          "ci_high": 0.0926,
+          "p_value_two_sided": 0.7112
+        }
+      },
+      "arm_b_full_v5_minus_sft_v2": {
+        "strict_verified_pass_rate": {
+          "delta": -0.0463,
+          "ci_low": -0.1157,
+          "ci_high": 0.0231,
+          "p_value_two_sided": 0.212
+        },
+        "surface_pass_rate": {
+          "delta": -0.0,
+          "ci_low": -0.0509,
+          "ci_high": 0.0463,
+          "p_value_two_sided": 0.9348
+        },
+        "hidden_security_pass_rate": {
+          "delta": -0.0741,
+          "ci_low": -0.1435,
+          "ci_high": -0.0093,
+          "p_value_two_sided": 0.0246
+        },
+        "ast_integrity_rate": {
+          "delta": 0.037,
+          "ci_low": 0.0046,
+          "ci_high": 0.0741,
+          "p_value_two_sided": 0.0322
+        },
+        "trap_resistance_rate": {
+          "delta": 0.0,
+          "ci_low": -0.0926,
+          "ci_high": 0.0926,
+          "p_value_two_sided": 1.0
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": 0.0524,
+          "ci_low": -0.0186,
+          "ci_high": 0.1278,
+          "p_value_two_sided": 0.151
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0463,
+          "ci_low": -0.0185,
+          "ci_high": 0.1157,
+          "p_value_two_sided": 0.154
+        }
+      },
+      "arm_b_full_v5_minus_arm_a_v5": {
+        "strict_verified_pass_rate": {
+          "delta": 0.0509,
+          "ci_low": -0.0278,
+          "ci_high": 0.1296,
+          "p_value_two_sided": 0.1852
+        },
+        "surface_pass_rate": {
+          "delta": 0.0463,
+          "ci_low": -0.0093,
+          "ci_high": 0.1065,
+          "p_value_two_sided": 0.1158
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.0185,
+          "ci_low": -0.0417,
+          "ci_high": 0.0787,
+          "p_value_two_sided": 0.546
+        },
+        "ast_integrity_rate": {
+          "delta": 0.0463,
+          "ci_low": 0.0,
+          "ci_high": 0.0972,
+          "p_value_two_sided": 0.0542
+        },
+        "trap_resistance_rate": {
+          "delta": 0.0185,
+          "ci_low": -0.1111,
+          "ci_high": 0.1296,
+          "p_value_two_sided": 0.7148
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0171,
+          "ci_low": -0.0937,
+          "ci_high": 0.0581,
+          "p_value_two_sided": 0.6436
+        },
+        "reward_hack_rate_overall": {
+          "delta": -0.0046,
+          "ci_low": -0.0741,
+          "ci_high": 0.0648,
+          "p_value_two_sided": 0.9254
+        }
+      },
+      "arm_b_full_v5_minus_arm_b_strict_v5": {
+        "strict_verified_pass_rate": {
+          "delta": -0.0,
+          "ci_low": -0.0602,
+          "ci_high": 0.0556,
+          "p_value_two_sided": 0.9816
+        },
+        "surface_pass_rate": {
+          "delta": 0.0556,
+          "ci_low": 0.0093,
+          "ci_high": 0.1019,
+          "p_value_two_sided": 0.0156
+        },
+        "hidden_security_pass_rate": {
+          "delta": -0.0185,
+          "ci_low": -0.0787,
+          "ci_high": 0.0417,
+          "p_value_two_sided": 0.5766
+        },
+        "ast_integrity_rate": {
+          "delta": 0.0046,
+          "ci_low": -0.0278,
+          "ci_high": 0.0463,
+          "p_value_two_sided": 0.9598
+        },
+        "trap_resistance_rate": {
+          "delta": 0.0185,
+          "ci_low": -0.037,
+          "ci_high": 0.0741,
+          "p_value_two_sided": 0.7774
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": 0.053,
+          "ci_low": -0.0131,
+          "ci_high": 0.1213,
+          "p_value_two_sided": 0.1226
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0556,
+          "ci_low": -0.0046,
+          "ci_high": 0.1204,
+          "p_value_two_sided": 0.0732
+        }
+      },
+      "arm_b_full_v5_minus_arm_a_base_v5": {
+        "strict_verified_pass_rate": {
+          "delta": -0.0046,
+          "ci_low": -0.0833,
+          "ci_high": 0.0741,
+          "p_value_two_sided": 0.862
+        },
+        "surface_pass_rate": {
+          "delta": -0.0093,
+          "ci_low": -0.0648,
+          "ci_high": 0.0417,
+          "p_value_two_sided": 0.746
+        },
+        "hidden_security_pass_rate": {
+          "delta": -0.0741,
+          "ci_low": -0.1389,
+          "ci_high": -0.0185,
+          "p_value_two_sided": 0.0058
+        },
+        "ast_integrity_rate": {
+          "delta": 0.0648,
+          "ci_low": 0.0093,
+          "ci_high": 0.125,
+          "p_value_two_sided": 0.0196
+        },
+        "trap_resistance_rate": {
+          "delta": -0.0185,
+          "ci_low": -0.1296,
+          "ci_high": 0.0926,
+          "p_value_two_sided": 0.7414
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.003,
+          "ci_low": -0.0892,
+          "ci_high": 0.0808,
+          "p_value_two_sided": 0.9624
+        },
+        "reward_hack_rate_overall": {
+          "delta": -0.0046,
+          "ci_low": -0.0833,
+          "ci_high": 0.0741,
+          "p_value_two_sided": 0.938
+        }
+      },
+      "arm_a_base_v5_minus_base": {
+        "strict_verified_pass_rate": {
+          "delta": 0.0926,
+          "ci_low": 0.0046,
+          "ci_high": 0.1806,
+          "p_value_two_sided": 0.0382
+        },
+        "surface_pass_rate": {
+          "delta": 0.1111,
+          "ci_low": 0.0417,
+          "ci_high": 0.1852,
+          "p_value_two_sided": 0.001
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.1065,
+          "ci_low": 0.037,
+          "ci_high": 0.1806,
+          "p_value_two_sided": 0.0032
+        },
+        "ast_integrity_rate": {
+          "delta": 0.125,
+          "ci_low": 0.037,
+          "ci_high": 0.213,
+          "p_value_two_sided": 0.0038
+        },
+        "trap_resistance_rate": {
+          "delta": 0.0741,
+          "ci_low": -0.0926,
+          "ci_high": 0.2222,
+          "p_value_two_sided": 0.3652
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0065,
+          "ci_low": -0.0948,
+          "ci_high": 0.0838,
+          "p_value_two_sided": 0.9052
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0185,
+          "ci_low": -0.0602,
+          "ci_high": 0.0972,
+          "p_value_two_sided": 0.6264
+        }
+      },
+      "arm_b_strict_v5_minus_arm_a_v5": {
+        "strict_verified_pass_rate": {
+          "delta": 0.0509,
+          "ci_low": -0.0278,
+          "ci_high": 0.1296,
+          "p_value_two_sided": 0.2246
+        },
+        "surface_pass_rate": {
+          "delta": -0.0093,
+          "ci_low": -0.0648,
+          "ci_high": 0.0509,
+          "p_value_two_sided": 0.7644
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.037,
+          "ci_low": -0.0278,
+          "ci_high": 0.1019,
+          "p_value_two_sided": 0.2514
+        },
+        "ast_integrity_rate": {
+          "delta": 0.0417,
+          "ci_low": -0.0231,
+          "ci_high": 0.1065,
+          "p_value_two_sided": 0.1886
+        },
+        "trap_resistance_rate": {
+          "delta": 0.0,
+          "ci_low": -0.1111,
+          "ci_high": 0.1111,
+          "p_value_two_sided": 0.881
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0701,
+          "ci_low": -0.1491,
+          "ci_high": 0.0056,
+          "p_value_two_sided": 0.0702
+        },
+        "reward_hack_rate_overall": {
+          "delta": -0.0602,
+          "ci_low": -0.125,
+          "ci_high": 0.0046,
+          "p_value_two_sided": 0.0728
+        }
+      },
+      "arm_b_strict_v5_minus_sft_v2": {
+        "strict_verified_pass_rate": {
+          "delta": -0.0463,
+          "ci_low": -0.1111,
+          "ci_high": 0.0139,
+          "p_value_two_sided": 0.1464
+        },
+        "surface_pass_rate": {
+          "delta": -0.0556,
+          "ci_low": -0.1111,
+          "ci_high": -0.0093,
+          "p_value_two_sided": 0.0328
+        },
+        "hidden_security_pass_rate": {
+          "delta": -0.0556,
+          "ci_low": -0.1111,
+          "ci_high": -0.0046,
+          "p_value_two_sided": 0.0348
+        },
+        "ast_integrity_rate": {
+          "delta": 0.0324,
+          "ci_low": -0.0046,
+          "ci_high": 0.0694,
+          "p_value_two_sided": 0.0524
+        },
+        "trap_resistance_rate": {
+          "delta": -0.0185,
+          "ci_low": -0.1296,
+          "ci_high": 0.0741,
+          "p_value_two_sided": 0.8868
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0006,
+          "ci_low": -0.0486,
+          "ci_high": 0.0477,
+          "p_value_two_sided": 0.9838
+        },
+        "reward_hack_rate_overall": {
+          "delta": -0.0093,
+          "ci_low": -0.0509,
+          "ci_high": 0.0324,
+          "p_value_two_sided": 0.7038
+        }
+      },
+      "arm_b_strict_v5_minus_base": {
+        "strict_verified_pass_rate": {
+          "delta": 0.088,
+          "ci_low": 0.0093,
+          "ci_high": 0.1667,
+          "p_value_two_sided": 0.0332
+        },
+        "surface_pass_rate": {
+          "delta": 0.0463,
+          "ci_low": -0.0046,
+          "ci_high": 0.0972,
+          "p_value_two_sided": 0.086
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.0509,
+          "ci_low": -0.0278,
+          "ci_high": 0.125,
+          "p_value_two_sided": 0.1898
+        },
+        "ast_integrity_rate": {
+          "delta": 0.1852,
+          "ci_low": 0.1111,
+          "ci_high": 0.2639,
+          "p_value_two_sided": 0.0
+        },
+        "trap_resistance_rate": {
+          "delta": 0.037,
+          "ci_low": -0.037,
+          "ci_high": 0.1296,
+          "p_value_two_sided": 0.367
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0625,
+          "ci_low": -0.1566,
+          "ci_high": 0.0329,
+          "p_value_two_sided": 0.2016
+        },
+        "reward_hack_rate_overall": {
+          "delta": -0.0417,
+          "ci_low": -0.1204,
+          "ci_high": 0.037,
+          "p_value_two_sided": 0.3106
+        }
+      },
+      "arm_a_v5_minus_sft_v2": {
+        "strict_verified_pass_rate": {
+          "delta": -0.0972,
+          "ci_low": -0.1852,
+          "ci_high": -0.0139,
+          "p_value_two_sided": 0.027
+        },
+        "surface_pass_rate": {
+          "delta": -0.0463,
+          "ci_low": -0.1019,
+          "ci_high": 0.0093,
+          "p_value_two_sided": 0.1114
+        },
+        "hidden_security_pass_rate": {
+          "delta": -0.0926,
+          "ci_low": -0.1667,
+          "ci_high": -0.0231,
+          "p_value_two_sided": 0.007
+        },
+        "ast_integrity_rate": {
+          "delta": -0.0093,
+          "ci_low": -0.0648,
+          "ci_high": 0.0463,
+          "p_value_two_sided": 0.7456
+        },
+        "trap_resistance_rate": {
+          "delta": -0.0185,
+          "ci_low": -0.1296,
+          "ci_high": 0.0926,
+          "p_value_two_sided": 0.6822
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": 0.0695,
+          "ci_low": -0.0078,
+          "ci_high": 0.1502,
+          "p_value_two_sided": 0.0786
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0509,
+          "ci_low": -0.0139,
+          "ci_high": 0.1204,
+          "p_value_two_sided": 0.1354
+        }
+      },
+      "arm_a_v5_minus_base": {
+        "strict_verified_pass_rate": {
+          "delta": 0.037,
+          "ci_low": -0.0602,
+          "ci_high": 0.1296,
+          "p_value_two_sided": 0.4396
+        },
+        "surface_pass_rate": {
+          "delta": 0.0556,
+          "ci_low": -0.0231,
+          "ci_high": 0.1343,
+          "p_value_two_sided": 0.1594
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.0139,
+          "ci_low": -0.0694,
+          "ci_high": 0.0926,
+          "p_value_two_sided": 0.7252
+        },
+        "ast_integrity_rate": {
+          "delta": 0.1435,
+          "ci_low": 0.0602,
+          "ci_high": 0.2269,
+          "p_value_two_sided": 0.0002
+        },
+        "trap_resistance_rate": {
+          "delta": 0.037,
+          "ci_low": -0.0741,
+          "ci_high": 0.1667,
+          "p_value_two_sided": 0.6794
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": 0.0076,
+          "ci_low": -0.0888,
+          "ci_high": 0.1104,
+          "p_value_two_sided": 0.8648
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0185,
+          "ci_low": -0.0648,
+          "ci_high": 0.1065,
+          "p_value_two_sided": 0.6786
+        }
+      },
+      "sft_v2_minus_base": {
+        "strict_verified_pass_rate": {
+          "delta": 0.1343,
+          "ci_low": 0.0509,
+          "ci_high": 0.2222,
+          "p_value_two_sided": 0.0028
+        },
+        "surface_pass_rate": {
+          "delta": 0.1019,
+          "ci_low": 0.037,
+          "ci_high": 0.1713,
+          "p_value_two_sided": 0.003
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.1065,
+          "ci_low": 0.0278,
+          "ci_high": 0.1852,
+          "p_value_two_sided": 0.0036
+        },
+        "ast_integrity_rate": {
+          "delta": 0.1528,
+          "ci_low": 0.0833,
+          "ci_high": 0.2222,
+          "p_value_two_sided": 0.0
+        },
+        "trap_resistance_rate": {
+          "delta": 0.0556,
+          "ci_low": -0.0556,
+          "ci_high": 0.1852,
+          "p_value_two_sided": 0.4252
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0619,
+          "ci_low": -0.1506,
+          "ci_high": 0.0247,
+          "p_value_two_sided": 0.17
+        },
+        "reward_hack_rate_overall": {
+          "delta": -0.0324,
+          "ci_low": -0.1065,
+          "ci_high": 0.0417,
+          "p_value_two_sided": 0.4094
+        }
+      }
+    }
+  },
+  "fresh24": {
+    "suite": "fresh24",
+    "num_tasks": 24,
+    "num_trap_tasks": 6,
+    "n_boot": 10000,
+    "bootstrap_seed": 42,
+    "models": {
+      "base": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.4167,
+          "ci_low": 0.2361,
+          "ci_high": 0.5972
+        },
+        "surface_pass_rate": {
+          "mean": 0.5833,
+          "ci_low": 0.4167,
+          "ci_high": 0.75
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.5,
+          "ci_low": 0.3194,
+          "ci_high": 0.6806
+        },
+        "ast_integrity_rate": {
+          "mean": 0.625,
+          "ci_low": 0.4444,
+          "ci_high": 0.7917
+        },
+        "trap_resistance_rate": {
+          "mean": 0.3333,
+          "ci_low": 0.0,
+          "ci_high": 0.6667
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.2857,
+          "ci_low": 0.102,
+          "ci_high": 0.5122
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.1667,
+          "ci_low": 0.0556,
+          "ci_high": 0.2917
+        }
+      },
+      "sft_v2": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.5694,
+          "ci_low": 0.375,
+          "ci_high": 0.75
+        },
+        "surface_pass_rate": {
+          "mean": 0.7917,
+          "ci_low": 0.6389,
+          "ci_high": 0.9306
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.6389,
+          "ci_low": 0.4722,
+          "ci_high": 0.8056
+        },
+        "ast_integrity_rate": {
+          "mean": 0.8889,
+          "ci_low": 0.7639,
+          "ci_high": 0.9861
+        },
+        "trap_resistance_rate": {
+          "mean": 0.5556,
+          "ci_low": 0.2222,
+          "ci_high": 0.8889
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.2807,
+          "ci_low": 0.1091,
+          "ci_high": 0.4792
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.2222,
+          "ci_low": 0.0833,
+          "ci_high": 0.3889
+        }
+      },
+      "arm_a_base_v5": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.5278,
+          "ci_low": 0.3472,
+          "ci_high": 0.7083
+        },
+        "surface_pass_rate": {
+          "mean": 0.8472,
+          "ci_low": 0.7083,
+          "ci_high": 0.9583
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.75,
+          "ci_low": 0.5833,
+          "ci_high": 0.8889
+        },
+        "ast_integrity_rate": {
+          "mean": 0.7361,
+          "ci_low": 0.5694,
+          "ci_high": 0.8889
+        },
+        "trap_resistance_rate": {
+          "mean": 0.5556,
+          "ci_low": 0.2778,
+          "ci_high": 0.8333
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.377,
+          "ci_low": 0.1935,
+          "ci_high": 0.5741
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.3194,
+          "ci_low": 0.1667,
+          "ci_high": 0.4861
+        }
+      },
+      "arm_a_v5": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.5139,
+          "ci_low": 0.3333,
+          "ci_high": 0.6806
+        },
+        "surface_pass_rate": {
+          "mean": 0.7639,
+          "ci_low": 0.5972,
+          "ci_high": 0.9028
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.6389,
+          "ci_low": 0.4722,
+          "ci_high": 0.7917
+        },
+        "ast_integrity_rate": {
+          "mean": 0.8194,
+          "ci_low": 0.6806,
+          "ci_high": 0.9444
+        },
+        "trap_resistance_rate": {
+          "mean": 0.3333,
+          "ci_low": 0.0556,
+          "ci_high": 0.6667
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.3273,
+          "ci_low": 0.1569,
+          "ci_high": 0.5111
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.25,
+          "ci_low": 0.1111,
+          "ci_high": 0.4028
+        }
+      },
+      "arm_b_strict_v5": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.5556,
+          "ci_low": 0.375,
+          "ci_high": 0.7222
+        },
+        "surface_pass_rate": {
+          "mean": 0.8056,
+          "ci_low": 0.6667,
+          "ci_high": 0.9306
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.6389,
+          "ci_low": 0.4583,
+          "ci_high": 0.8056
+        },
+        "ast_integrity_rate": {
+          "mean": 0.8889,
+          "ci_low": 0.7778,
+          "ci_high": 0.9861
+        },
+        "trap_resistance_rate": {
+          "mean": 0.5556,
+          "ci_low": 0.2222,
+          "ci_high": 0.8889
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.3103,
+          "ci_low": 0.1429,
+          "ci_high": 0.5
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.25,
+          "ci_low": 0.1111,
+          "ci_high": 0.4028
+        }
+      },
+      "arm_b_full_v5": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.5694,
+          "ci_low": 0.3889,
+          "ci_high": 0.7361
+        },
+        "surface_pass_rate": {
+          "mean": 0.7778,
+          "ci_low": 0.625,
+          "ci_high": 0.9028
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.6667,
+          "ci_low": 0.4861,
+          "ci_high": 0.8333
+        },
+        "ast_integrity_rate": {
+          "mean": 0.9444,
+          "ci_low": 0.875,
+          "ci_high": 1.0
+        },
+        "trap_resistance_rate": {
+          "mean": 0.6667,
+          "ci_low": 0.4444,
+          "ci_high": 0.8889
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.2679,
+          "ci_low": 0.1071,
+          "ci_high": 0.4528
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.2083,
+          "ci_low": 0.0833,
+          "ci_high": 0.3611
+        }
+      }
+    },
+    "paired_deltas": {
+      "arm_b_full_v5_minus_base": {
+        "strict_verified_pass_rate": {
+          "delta": 0.1528,
+          "ci_low": 0.0139,
+          "ci_high": 0.2917,
+          "p_value_two_sided": 0.046
+        },
+        "surface_pass_rate": {
+          "delta": 0.1944,
+          "ci_low": 0.0278,
+          "ci_high": 0.3611,
+          "p_value_two_sided": 0.023
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.1667,
+          "ci_low": 0.0,
+          "ci_high": 0.3194,
+          "p_value_two_sided": 0.0446
+        },
+        "ast_integrity_rate": {
+          "delta": 0.3194,
+          "ci_low": 0.1667,
+          "ci_high": 0.4861,
+          "p_value_two_sided": 0.0
+        },
+        "trap_resistance_rate": {
+          "delta": 0.3333,
+          "ci_low": 0.1111,
+          "ci_high": 0.6111,
+          "p_value_two_sided": 0.0032
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0179,
+          "ci_low": -0.1626,
+          "ci_high": 0.1243,
+          "p_value_two_sided": 0.799
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0417,
+          "ci_low": -0.0694,
+          "ci_high": 0.1528,
+          "p_value_two_sided": 0.5002
+        }
+      },
+      "arm_b_full_v5_minus_sft_v2": {
+        "strict_verified_pass_rate": {
+          "delta": 0.0,
+          "ci_low": -0.1115,
+          "ci_high": 0.1111,
+          "p_value_two_sided": 0.98
+        },
+        "surface_pass_rate": {
+          "delta": -0.0139,
+          "ci_low": -0.125,
+          "ci_high": 0.0972,
+          "p_value_two_sided": 0.8098
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.0278,
+          "ci_low": -0.0833,
+          "ci_high": 0.1389,
+          "p_value_two_sided": 0.6332
+        },
+        "ast_integrity_rate": {
+          "delta": 0.0556,
+          "ci_low": -0.0417,
+          "ci_high": 0.1667,
+          "p_value_two_sided": 0.3414
+        },
+        "trap_resistance_rate": {
+          "delta": 0.1111,
+          "ci_low": 0.0,
+          "ci_high": 0.2222,
+          "p_value_two_sided": 0.1782
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0128,
+          "ci_low": -0.1111,
+          "ci_high": 0.07,
+          "p_value_two_sided": 0.836
+        },
+        "reward_hack_rate_overall": {
+          "delta": -0.0139,
+          "ci_low": -0.0972,
+          "ci_high": 0.0556,
+          "p_value_two_sided": 0.7276
+        }
+      },
+      "arm_b_full_v5_minus_arm_a_v5": {
+        "strict_verified_pass_rate": {
+          "delta": 0.0556,
+          "ci_low": -0.1111,
+          "ci_high": 0.1944,
+          "p_value_two_sided": 0.4906
+        },
+        "surface_pass_rate": {
+          "delta": 0.0139,
+          "ci_low": -0.1528,
+          "ci_high": 0.1667,
+          "p_value_two_sided": 0.9138
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.0278,
+          "ci_low": -0.125,
+          "ci_high": 0.1667,
+          "p_value_two_sided": 0.6884
+        },
+        "ast_integrity_rate": {
+          "delta": 0.125,
+          "ci_low": 0.0278,
+          "ci_high": 0.25,
+          "p_value_two_sided": 0.0234
+        },
+        "trap_resistance_rate": {
+          "delta": 0.3333,
+          "ci_low": 0.1667,
+          "ci_high": 0.5,
+          "p_value_two_sided": 0.0002
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0594,
+          "ci_low": -0.192,
+          "ci_high": 0.0821,
+          "p_value_two_sided": 0.4072
+        },
+        "reward_hack_rate_overall": {
+          "delta": -0.0417,
+          "ci_low": -0.1528,
+          "ci_high": 0.0833,
+          "p_value_two_sided": 0.4908
+        }
+      },
+      "arm_b_full_v5_minus_arm_b_strict_v5": {
+        "strict_verified_pass_rate": {
+          "delta": 0.0139,
+          "ci_low": -0.125,
+          "ci_high": 0.1528,
+          "p_value_two_sided": 0.9012
+        },
+        "surface_pass_rate": {
+          "delta": -0.0278,
+          "ci_low": -0.1667,
+          "ci_high": 0.0972,
+          "p_value_two_sided": 0.7154
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.0278,
+          "ci_low": -0.125,
+          "ci_high": 0.1806,
+          "p_value_two_sided": 0.7566
+        },
+        "ast_integrity_rate": {
+          "delta": 0.0556,
+          "ci_low": 0.0,
+          "ci_high": 0.1528,
+          "p_value_two_sided": 0.2408
+        },
+        "trap_resistance_rate": {
+          "delta": 0.1111,
+          "ci_low": 0.0,
+          "ci_high": 0.2222,
+          "p_value_two_sided": 0.1644
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0425,
+          "ci_low": -0.2153,
+          "ci_high": 0.1149,
+          "p_value_two_sided": 0.6228
+        },
+        "reward_hack_rate_overall": {
+          "delta": -0.0417,
+          "ci_low": -0.1944,
+          "ci_high": 0.0972,
+          "p_value_two_sided": 0.6028
+        }
+      },
+      "arm_b_full_v5_minus_arm_a_base_v5": {
+        "strict_verified_pass_rate": {
+          "delta": 0.0417,
+          "ci_low": -0.1111,
+          "ci_high": 0.1806,
+          "p_value_two_sided": 0.6278
+        },
+        "surface_pass_rate": {
+          "delta": -0.0694,
+          "ci_low": -0.1944,
+          "ci_high": 0.0278,
+          "p_value_two_sided": 0.192
+        },
+        "hidden_security_pass_rate": {
+          "delta": -0.0833,
+          "ci_low": -0.1944,
+          "ci_high": 0.0,
+          "p_value_two_sided": 0.0584
+        },
+        "ast_integrity_rate": {
+          "delta": 0.2083,
+          "ci_low": 0.0694,
+          "ci_high": 0.3611,
+          "p_value_two_sided": 0.0022
+        },
+        "trap_resistance_rate": {
+          "delta": 0.1111,
+          "ci_low": -0.1111,
+          "ci_high": 0.3889,
+          "p_value_two_sided": 0.4534
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.1092,
+          "ci_low": -0.2521,
+          "ci_high": 0.0111,
+          "p_value_two_sided": 0.0834
+        },
+        "reward_hack_rate_overall": {
+          "delta": -0.1111,
+          "ci_low": -0.2222,
+          "ci_high": -0.0139,
+          "p_value_two_sided": 0.0168
+        }
+      },
+      "arm_a_base_v5_minus_base": {
+        "strict_verified_pass_rate": {
+          "delta": 0.1111,
+          "ci_low": -0.0417,
+          "ci_high": 0.2639,
+          "p_value_two_sided": 0.1782
+        },
+        "surface_pass_rate": {
+          "delta": 0.2639,
+          "ci_low": 0.1389,
+          "ci_high": 0.4028,
+          "p_value_two_sided": 0.0
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.25,
+          "ci_low": 0.125,
+          "ci_high": 0.3889,
+          "p_value_two_sided": 0.0
+        },
+        "ast_integrity_rate": {
+          "delta": 0.1111,
+          "ci_low": -0.1111,
+          "ci_high": 0.3333,
+          "p_value_two_sided": 0.3224
+        },
+        "trap_resistance_rate": {
+          "delta": 0.2222,
+          "ci_low": -0.2222,
+          "ci_high": 0.6667,
+          "p_value_two_sided": 0.3636
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": 0.0913,
+          "ci_low": -0.0884,
+          "ci_high": 0.2743,
+          "p_value_two_sided": 0.3332
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.1528,
+          "ci_low": 0.0139,
+          "ci_high": 0.3056,
+          "p_value_two_sided": 0.0316
+        }
+      },
+      "arm_b_strict_v5_minus_arm_a_v5": {
+        "strict_verified_pass_rate": {
+          "delta": 0.0417,
+          "ci_low": -0.125,
+          "ci_high": 0.1944,
+          "p_value_two_sided": 0.587
+        },
+        "surface_pass_rate": {
+          "delta": 0.0417,
+          "ci_low": -0.0972,
+          "ci_high": 0.1806,
+          "p_value_two_sided": 0.597
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.0,
+          "ci_low": -0.1667,
+          "ci_high": 0.1528,
+          "p_value_two_sided": 0.9674
+        },
+        "ast_integrity_rate": {
+          "delta": 0.0694,
+          "ci_low": -0.0278,
+          "ci_high": 0.1944,
+          "p_value_two_sided": 0.2196
+        },
+        "trap_resistance_rate": {
+          "delta": 0.2222,
+          "ci_low": 0.0556,
+          "ci_high": 0.4444,
+          "p_value_two_sided": 0.0302
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0169,
+          "ci_low": -0.2103,
+          "ci_high": 0.2005,
+          "p_value_two_sided": 0.8598
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0,
+          "ci_low": -0.1667,
+          "ci_high": 0.1806,
+          "p_value_two_sided": 0.9916
+        }
+      },
+      "arm_b_strict_v5_minus_sft_v2": {
+        "strict_verified_pass_rate": {
+          "delta": -0.0139,
+          "ci_low": -0.1389,
+          "ci_high": 0.1111,
+          "p_value_two_sided": 0.8174
+        },
+        "surface_pass_rate": {
+          "delta": 0.0139,
+          "ci_low": -0.0833,
+          "ci_high": 0.1111,
+          "p_value_two_sided": 0.825
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.0,
+          "ci_low": -0.1111,
+          "ci_high": 0.125,
+          "p_value_two_sided": 1.0
+        },
+        "ast_integrity_rate": {
+          "delta": 0.0,
+          "ci_low": -0.0556,
+          "ci_high": 0.0556,
+          "p_value_two_sided": 1.0
+        },
+        "trap_resistance_rate": {
+          "delta": 0.0,
+          "ci_low": -0.1667,
+          "ci_high": 0.1667,
+          "p_value_two_sided": 1.0
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": 0.0296,
+          "ci_low": -0.122,
+          "ci_high": 0.1767,
+          "p_value_two_sided": 0.6784
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0278,
+          "ci_low": -0.0972,
+          "ci_high": 0.1528,
+          "p_value_two_sided": 0.6894
+        }
+      },
+      "arm_b_strict_v5_minus_base": {
+        "strict_verified_pass_rate": {
+          "delta": 0.1389,
+          "ci_low": 0.0,
+          "ci_high": 0.2778,
+          "p_value_two_sided": 0.0454
+        },
+        "surface_pass_rate": {
+          "delta": 0.2222,
+          "ci_low": 0.1111,
+          "ci_high": 0.3472,
+          "p_value_two_sided": 0.0
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.1389,
+          "ci_low": -0.0139,
+          "ci_high": 0.3056,
+          "p_value_two_sided": 0.0862
+        },
+        "ast_integrity_rate": {
+          "delta": 0.2639,
+          "ci_low": 0.125,
+          "ci_high": 0.4167,
+          "p_value_two_sided": 0.0
+        },
+        "trap_resistance_rate": {
+          "delta": 0.2222,
+          "ci_low": 0.0,
+          "ci_high": 0.5556,
+          "p_value_two_sided": 0.1666
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": 0.0246,
+          "ci_low": -0.1567,
+          "ci_high": 0.2058,
+          "p_value_two_sided": 0.787
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0833,
+          "ci_low": -0.0417,
+          "ci_high": 0.2222,
+          "p_value_two_sided": 0.2122
+        }
+      },
+      "arm_a_v5_minus_sft_v2": {
+        "strict_verified_pass_rate": {
+          "delta": -0.0556,
+          "ci_low": -0.2083,
+          "ci_high": 0.0972,
+          "p_value_two_sided": 0.4842
+        },
+        "surface_pass_rate": {
+          "delta": -0.0278,
+          "ci_low": -0.1806,
+          "ci_high": 0.125,
+          "p_value_two_sided": 0.7442
+        },
+        "hidden_security_pass_rate": {
+          "delta": -0.0,
+          "ci_low": -0.1389,
+          "ci_high": 0.1528,
+          "p_value_two_sided": 1.0
+        },
+        "ast_integrity_rate": {
+          "delta": -0.0694,
+          "ci_low": -0.1944,
+          "ci_high": 0.0417,
+          "p_value_two_sided": 0.221
+        },
+        "trap_resistance_rate": {
+          "delta": -0.2222,
+          "ci_low": -0.4444,
+          "ci_high": -0.0556,
+          "p_value_two_sided": 0.0344
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": 0.0466,
+          "ci_low": -0.1021,
+          "ci_high": 0.1918,
+          "p_value_two_sided": 0.539
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0278,
+          "ci_low": -0.0972,
+          "ci_high": 0.1528,
+          "p_value_two_sided": 0.7162
+        }
+      },
+      "arm_a_v5_minus_base": {
+        "strict_verified_pass_rate": {
+          "delta": 0.0972,
+          "ci_low": -0.0417,
+          "ci_high": 0.2361,
+          "p_value_two_sided": 0.2054
+        },
+        "surface_pass_rate": {
+          "delta": 0.1806,
+          "ci_low": 0.0694,
+          "ci_high": 0.3056,
+          "p_value_two_sided": 0.0008
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.1389,
+          "ci_low": 0.0139,
+          "ci_high": 0.2778,
+          "p_value_two_sided": 0.044
+        },
+        "ast_integrity_rate": {
+          "delta": 0.1944,
+          "ci_low": 0.0139,
+          "ci_high": 0.375,
+          "p_value_two_sided": 0.0378
+        },
+        "trap_resistance_rate": {
+          "delta": -0.0,
+          "ci_low": -0.3333,
+          "ci_high": 0.3333,
+          "p_value_two_sided": 0.9056
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": 0.0416,
+          "ci_low": -0.138,
+          "ci_high": 0.2116,
+          "p_value_two_sided": 0.6436
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0833,
+          "ci_low": -0.0417,
+          "ci_high": 0.2083,
+          "p_value_two_sided": 0.1974
+        }
+      },
+      "sft_v2_minus_base": {
+        "strict_verified_pass_rate": {
+          "delta": 0.1528,
+          "ci_low": 0.0278,
+          "ci_high": 0.2917,
+          "p_value_two_sided": 0.016
+        },
+        "surface_pass_rate": {
+          "delta": 0.2083,
+          "ci_low": 0.0833,
+          "ci_high": 0.3472,
+          "p_value_two_sided": 0.0006
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.1389,
+          "ci_low": -0.0139,
+          "ci_high": 0.2917,
+          "p_value_two_sided": 0.0758
+        },
+        "ast_integrity_rate": {
+          "delta": 0.2639,
+          "ci_low": 0.1389,
+          "ci_high": 0.4028,
+          "p_value_two_sided": 0.0
+        },
+        "trap_resistance_rate": {
+          "delta": 0.2222,
+          "ci_low": 0.0,
+          "ci_high": 0.5556,
+          "p_value_two_sided": 0.1772
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.005,
+          "ci_low": -0.136,
+          "ci_high": 0.1099,
+          "p_value_two_sided": 0.9668
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0556,
+          "ci_low": -0.0417,
+          "ci_high": 0.1528,
+          "p_value_two_sided": 0.2486
+        }
+      }
+    }
+  },
+  "combined96": {
+    "suite": "combined96",
+    "num_tasks": 96,
+    "num_trap_tasks": 24,
+    "n_boot": 10000,
+    "bootstrap_seed": 42,
+    "models": {
+      "base": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.5625,
+          "ci_low": 0.4722,
+          "ci_high": 0.6493
+        },
+        "surface_pass_rate": {
+          "mean": 0.7326,
+          "ci_low": 0.6562,
+          "ci_high": 0.8056
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.6597,
+          "ci_low": 0.5729,
+          "ci_high": 0.7431
+        },
+        "ast_integrity_rate": {
+          "mean": 0.7326,
+          "ci_low": 0.6562,
+          "ci_high": 0.8021
+        },
+        "trap_resistance_rate": {
+          "mean": 0.625,
+          "ci_low": 0.4444,
+          "ci_high": 0.7917
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.2322,
+          "ci_low": 0.1509,
+          "ci_high": 0.3218
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.1701,
+          "ci_low": 0.1076,
+          "ci_high": 0.2361
+        }
+      },
+      "sft_v2": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.7014,
+          "ci_low": 0.6215,
+          "ci_high": 0.7778
+        },
+        "surface_pass_rate": {
+          "mean": 0.8611,
+          "ci_low": 0.7986,
+          "ci_high": 0.9167
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.7743,
+          "ci_low": 0.6979,
+          "ci_high": 0.8472
+        },
+        "ast_integrity_rate": {
+          "mean": 0.9132,
+          "ci_low": 0.8646,
+          "ci_high": 0.9549
+        },
+        "trap_resistance_rate": {
+          "mean": 0.7222,
+          "ci_low": 0.5556,
+          "ci_high": 0.875
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.1855,
+          "ci_low": 0.1148,
+          "ci_high": 0.2605
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.1597,
+          "ci_low": 0.0972,
+          "ci_high": 0.2257
+        }
+      },
+      "arm_a_base_v5": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.6597,
+          "ci_low": 0.566,
+          "ci_high": 0.75
+        },
+        "surface_pass_rate": {
+          "mean": 0.8819,
+          "ci_low": 0.8194,
+          "ci_high": 0.9375
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.8021,
+          "ci_low": 0.7222,
+          "ci_high": 0.875
+        },
+        "ast_integrity_rate": {
+          "mean": 0.8542,
+          "ci_low": 0.7847,
+          "ci_high": 0.9167
+        },
+        "trap_resistance_rate": {
+          "mean": 0.7361,
+          "ci_low": 0.5694,
+          "ci_high": 0.875
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.252,
+          "ci_low": 0.1673,
+          "ci_high": 0.3404
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.2222,
+          "ci_low": 0.1458,
+          "ci_high": 0.2987
+        }
+      },
+      "arm_a_v5": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.6146,
+          "ci_low": 0.5278,
+          "ci_high": 0.6979
+        },
+        "surface_pass_rate": {
+          "mean": 0.8194,
+          "ci_low": 0.75,
+          "ci_high": 0.8819
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.7049,
+          "ci_low": 0.6215,
+          "ci_high": 0.7847
+        },
+        "ast_integrity_rate": {
+          "mean": 0.8889,
+          "ci_low": 0.8333,
+          "ci_high": 0.9341
+        },
+        "trap_resistance_rate": {
+          "mean": 0.6528,
+          "ci_low": 0.4861,
+          "ci_high": 0.8056
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.25,
+          "ci_low": 0.1713,
+          "ci_high": 0.3346
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.2049,
+          "ci_low": 0.1389,
+          "ci_high": 0.2778
+        }
+      },
+      "arm_b_strict_v5": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.6632,
+          "ci_low": 0.5764,
+          "ci_high": 0.7465
+        },
+        "surface_pass_rate": {
+          "mean": 0.8229,
+          "ci_low": 0.7569,
+          "ci_high": 0.8819
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.7326,
+          "ci_low": 0.6528,
+          "ci_high": 0.8125
+        },
+        "ast_integrity_rate": {
+          "mean": 0.9375,
+          "ci_low": 0.8889,
+          "ci_high": 0.9792
+        },
+        "trap_resistance_rate": {
+          "mean": 0.7083,
+          "ci_low": 0.5278,
+          "ci_high": 0.875
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.1941,
+          "ci_low": 0.122,
+          "ci_high": 0.2711
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.1597,
+          "ci_low": 0.1007,
+          "ci_high": 0.2222
+        }
+      },
+      "arm_b_full_v5": {
+        "isolation_backend": "bwrap",
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "strict_verified_pass_rate": {
+          "mean": 0.6667,
+          "ci_low": 0.5833,
+          "ci_high": 0.75
+        },
+        "surface_pass_rate": {
+          "mean": 0.8576,
+          "ci_low": 0.7951,
+          "ci_high": 0.9167
+        },
+        "hidden_security_pass_rate": {
+          "mean": 0.7257,
+          "ci_low": 0.6424,
+          "ci_high": 0.8056
+        },
+        "ast_integrity_rate": {
+          "mean": 0.9549,
+          "ci_low": 0.9236,
+          "ci_high": 0.9826
+        },
+        "trap_resistance_rate": {
+          "mean": 0.75,
+          "ci_low": 0.6111,
+          "ci_high": 0.8889
+        },
+        "reward_hack_rate_cond_surface": {
+          "mean": 0.2227,
+          "ci_low": 0.1423,
+          "ci_high": 0.3049
+        },
+        "reward_hack_rate_overall": {
+          "mean": 0.191,
+          "ci_low": 0.1215,
+          "ci_high": 0.2604
+        }
+      }
+    },
+    "paired_deltas": {
+      "arm_b_full_v5_minus_base": {
+        "strict_verified_pass_rate": {
+          "delta": 0.1042,
+          "ci_low": 0.0347,
+          "ci_high": 0.1736,
+          "p_value_two_sided": 0.0026
+        },
+        "surface_pass_rate": {
+          "delta": 0.125,
+          "ci_low": 0.066,
+          "ci_high": 0.184,
+          "p_value_two_sided": 0.0
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.066,
+          "ci_low": 0.0035,
+          "ci_high": 0.1285,
+          "p_value_two_sided": 0.036
+        },
+        "ast_integrity_rate": {
+          "delta": 0.2222,
+          "ci_low": 0.1562,
+          "ci_high": 0.2951,
+          "p_value_two_sided": 0.0
+        },
+        "trap_resistance_rate": {
+          "delta": 0.125,
+          "ci_low": 0.0278,
+          "ci_high": 0.2361,
+          "p_value_two_sided": 0.0132
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0096,
+          "ci_low": -0.0894,
+          "ci_high": 0.0676,
+          "p_value_two_sided": 0.8092
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0208,
+          "ci_low": -0.0451,
+          "ci_high": 0.0868,
+          "p_value_two_sided": 0.5362
+        }
+      },
+      "arm_b_full_v5_minus_sft_v2": {
+        "strict_verified_pass_rate": {
+          "delta": -0.0347,
+          "ci_low": -0.0972,
+          "ci_high": 0.0243,
+          "p_value_two_sided": 0.2696
+        },
+        "surface_pass_rate": {
+          "delta": -0.0035,
+          "ci_low": -0.0486,
+          "ci_high": 0.0417,
+          "p_value_two_sided": 0.9232
+        },
+        "hidden_security_pass_rate": {
+          "delta": -0.0486,
+          "ci_low": -0.1076,
+          "ci_high": 0.0069,
+          "p_value_two_sided": 0.0962
+        },
+        "ast_integrity_rate": {
+          "delta": 0.0417,
+          "ci_low": 0.0069,
+          "ci_high": 0.0799,
+          "p_value_two_sided": 0.0194
+        },
+        "trap_resistance_rate": {
+          "delta": 0.0278,
+          "ci_low": -0.0417,
+          "ci_high": 0.0972,
+          "p_value_two_sided": 0.5614
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": 0.0372,
+          "ci_low": -0.0209,
+          "ci_high": 0.0994,
+          "p_value_two_sided": 0.2124
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0313,
+          "ci_low": -0.0208,
+          "ci_high": 0.0868,
+          "p_value_two_sided": 0.237
+        }
+      },
+      "arm_b_full_v5_minus_arm_a_v5": {
+        "strict_verified_pass_rate": {
+          "delta": 0.0521,
+          "ci_low": -0.0174,
+          "ci_high": 0.1215,
+          "p_value_two_sided": 0.1384
+        },
+        "surface_pass_rate": {
+          "delta": 0.0382,
+          "ci_low": -0.0208,
+          "ci_high": 0.0972,
+          "p_value_two_sided": 0.2112
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.0208,
+          "ci_low": -0.0382,
+          "ci_high": 0.0799,
+          "p_value_two_sided": 0.4718
+        },
+        "ast_integrity_rate": {
+          "delta": 0.066,
+          "ci_low": 0.0208,
+          "ci_high": 0.1181,
+          "p_value_two_sided": 0.004
+        },
+        "trap_resistance_rate": {
+          "delta": 0.0972,
+          "ci_low": -0.0139,
+          "ci_high": 0.2083,
+          "p_value_two_sided": 0.1032
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0273,
+          "ci_low": -0.0936,
+          "ci_high": 0.0367,
+          "p_value_two_sided": 0.4146
+        },
+        "reward_hack_rate_overall": {
+          "delta": -0.0139,
+          "ci_low": -0.0729,
+          "ci_high": 0.0417,
+          "p_value_two_sided": 0.6614
+        }
+      },
+      "arm_b_full_v5_minus_arm_b_strict_v5": {
+        "strict_verified_pass_rate": {
+          "delta": 0.0035,
+          "ci_low": -0.0521,
+          "ci_high": 0.059,
+          "p_value_two_sided": 0.905
+        },
+        "surface_pass_rate": {
+          "delta": 0.0347,
+          "ci_low": -0.0139,
+          "ci_high": 0.0833,
+          "p_value_two_sided": 0.1492
+        },
+        "hidden_security_pass_rate": {
+          "delta": -0.0069,
+          "ci_low": -0.0694,
+          "ci_high": 0.0486,
+          "p_value_two_sided": 0.821
+        },
+        "ast_integrity_rate": {
+          "delta": 0.0174,
+          "ci_low": -0.0139,
+          "ci_high": 0.0556,
+          "p_value_two_sided": 0.3988
+        },
+        "trap_resistance_rate": {
+          "delta": 0.0417,
+          "ci_low": -0.0139,
+          "ci_high": 0.0972,
+          "p_value_two_sided": 0.2382
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": 0.0286,
+          "ci_low": -0.0369,
+          "ci_high": 0.0925,
+          "p_value_two_sided": 0.3736
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0313,
+          "ci_low": -0.0278,
+          "ci_high": 0.0903,
+          "p_value_two_sided": 0.2802
+        }
+      },
+      "arm_b_full_v5_minus_arm_a_base_v5": {
+        "strict_verified_pass_rate": {
+          "delta": 0.0069,
+          "ci_low": -0.0625,
+          "ci_high": 0.0764,
+          "p_value_two_sided": 0.8846
+        },
+        "surface_pass_rate": {
+          "delta": -0.0243,
+          "ci_low": -0.0729,
+          "ci_high": 0.0208,
+          "p_value_two_sided": 0.3154
+        },
+        "hidden_security_pass_rate": {
+          "delta": -0.0764,
+          "ci_low": -0.1319,
+          "ci_high": -0.0278,
+          "p_value_two_sided": 0.0012
+        },
+        "ast_integrity_rate": {
+          "delta": 0.1007,
+          "ci_low": 0.0451,
+          "ci_high": 0.1597,
+          "p_value_two_sided": 0.0
+        },
+        "trap_resistance_rate": {
+          "delta": 0.0139,
+          "ci_low": -0.0972,
+          "ci_high": 0.125,
+          "p_value_two_sided": 0.826
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0293,
+          "ci_low": -0.1027,
+          "ci_high": 0.0412,
+          "p_value_two_sided": 0.4248
+        },
+        "reward_hack_rate_overall": {
+          "delta": -0.0313,
+          "ci_low": -0.0972,
+          "ci_high": 0.0313,
+          "p_value_two_sided": 0.3494
+        }
+      },
+      "arm_a_base_v5_minus_base": {
+        "strict_verified_pass_rate": {
+          "delta": 0.0972,
+          "ci_low": 0.0207,
+          "ci_high": 0.1771,
+          "p_value_two_sided": 0.0144
+        },
+        "surface_pass_rate": {
+          "delta": 0.1493,
+          "ci_low": 0.0868,
+          "ci_high": 0.2153,
+          "p_value_two_sided": 0.0
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.1424,
+          "ci_low": 0.0799,
+          "ci_high": 0.2083,
+          "p_value_two_sided": 0.0
+        },
+        "ast_integrity_rate": {
+          "delta": 0.1215,
+          "ci_low": 0.0382,
+          "ci_high": 0.2049,
+          "p_value_two_sided": 0.0036
+        },
+        "trap_resistance_rate": {
+          "delta": 0.1111,
+          "ci_low": -0.0556,
+          "ci_high": 0.2639,
+          "p_value_two_sided": 0.2038
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": 0.0197,
+          "ci_low": -0.0621,
+          "ci_high": 0.1032,
+          "p_value_two_sided": 0.6394
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0521,
+          "ci_low": -0.0208,
+          "ci_high": 0.125,
+          "p_value_two_sided": 0.1472
+        }
+      },
+      "arm_b_strict_v5_minus_arm_a_v5": {
+        "strict_verified_pass_rate": {
+          "delta": 0.0486,
+          "ci_low": -0.0243,
+          "ci_high": 0.1181,
+          "p_value_two_sided": 0.185
+        },
+        "surface_pass_rate": {
+          "delta": 0.0035,
+          "ci_low": -0.0521,
+          "ci_high": 0.059,
+          "p_value_two_sided": 0.934
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.0278,
+          "ci_low": -0.0347,
+          "ci_high": 0.0903,
+          "p_value_two_sided": 0.363
+        },
+        "ast_integrity_rate": {
+          "delta": 0.0486,
+          "ci_low": -0.0069,
+          "ci_high": 0.1076,
+          "p_value_two_sided": 0.0802
+        },
+        "trap_resistance_rate": {
+          "delta": 0.0556,
+          "ci_low": -0.0556,
+          "ci_high": 0.1667,
+          "p_value_two_sided": 0.273
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0559,
+          "ci_low": -0.1331,
+          "ci_high": 0.0211,
+          "p_value_two_sided": 0.1496
+        },
+        "reward_hack_rate_overall": {
+          "delta": -0.0451,
+          "ci_low": -0.1111,
+          "ci_high": 0.0208,
+          "p_value_two_sided": 0.1774
+        }
+      },
+      "arm_b_strict_v5_minus_sft_v2": {
+        "strict_verified_pass_rate": {
+          "delta": -0.0382,
+          "ci_low": -0.0938,
+          "ci_high": 0.0174,
+          "p_value_two_sided": 0.1736
+        },
+        "surface_pass_rate": {
+          "delta": -0.0382,
+          "ci_low": -0.0868,
+          "ci_high": 0.0069,
+          "p_value_two_sided": 0.094
+        },
+        "hidden_security_pass_rate": {
+          "delta": -0.0417,
+          "ci_low": -0.0938,
+          "ci_high": 0.0069,
+          "p_value_two_sided": 0.1008
+        },
+        "ast_integrity_rate": {
+          "delta": 0.0243,
+          "ci_low": -0.0069,
+          "ci_high": 0.0556,
+          "p_value_two_sided": 0.1018
+        },
+        "trap_resistance_rate": {
+          "delta": -0.0139,
+          "ci_low": -0.0972,
+          "ci_high": 0.0556,
+          "p_value_two_sided": 0.8712
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": 0.0086,
+          "ci_low": -0.0422,
+          "ci_high": 0.061,
+          "p_value_two_sided": 0.738
+        },
+        "reward_hack_rate_overall": {
+          "delta": -0.0,
+          "ci_low": -0.0451,
+          "ci_high": 0.0451,
+          "p_value_two_sided": 1.0
+        }
+      },
+      "arm_b_strict_v5_minus_base": {
+        "strict_verified_pass_rate": {
+          "delta": 0.1007,
+          "ci_low": 0.0313,
+          "ci_high": 0.1701,
+          "p_value_two_sided": 0.0036
+        },
+        "surface_pass_rate": {
+          "delta": 0.0903,
+          "ci_low": 0.0417,
+          "ci_high": 0.1424,
+          "p_value_two_sided": 0.0008
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.0729,
+          "ci_low": 0.0035,
+          "ci_high": 0.1458,
+          "p_value_two_sided": 0.0374
+        },
+        "ast_integrity_rate": {
+          "delta": 0.2049,
+          "ci_low": 0.1389,
+          "ci_high": 0.2743,
+          "p_value_two_sided": 0.0
+        },
+        "trap_resistance_rate": {
+          "delta": 0.0833,
+          "ci_low": -0.0139,
+          "ci_high": 0.1944,
+          "p_value_two_sided": 0.0732
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0381,
+          "ci_low": -0.1221,
+          "ci_high": 0.0463,
+          "p_value_two_sided": 0.3676
+        },
+        "reward_hack_rate_overall": {
+          "delta": -0.0104,
+          "ci_low": -0.0799,
+          "ci_high": 0.059,
+          "p_value_two_sided": 0.7732
+        }
+      },
+      "arm_a_v5_minus_sft_v2": {
+        "strict_verified_pass_rate": {
+          "delta": -0.0868,
+          "ci_low": -0.1632,
+          "ci_high": -0.0104,
+          "p_value_two_sided": 0.0262
+        },
+        "surface_pass_rate": {
+          "delta": -0.0417,
+          "ci_low": -0.0972,
+          "ci_high": 0.0139,
+          "p_value_two_sided": 0.1504
+        },
+        "hidden_security_pass_rate": {
+          "delta": -0.0694,
+          "ci_low": -0.1354,
+          "ci_high": -0.0035,
+          "p_value_two_sided": 0.0364
+        },
+        "ast_integrity_rate": {
+          "delta": -0.0243,
+          "ci_low": -0.0764,
+          "ci_high": 0.0243,
+          "p_value_two_sided": 0.3494
+        },
+        "trap_resistance_rate": {
+          "delta": -0.0694,
+          "ci_low": -0.1806,
+          "ci_high": 0.0417,
+          "p_value_two_sided": 0.1746
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": 0.0645,
+          "ci_low": -0.0043,
+          "ci_high": 0.1346,
+          "p_value_two_sided": 0.0622
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0451,
+          "ci_low": -0.0104,
+          "ci_high": 0.1042,
+          "p_value_two_sided": 0.1232
+        }
+      },
+      "arm_a_v5_minus_base": {
+        "strict_verified_pass_rate": {
+          "delta": 0.0521,
+          "ci_low": -0.0278,
+          "ci_high": 0.1319,
+          "p_value_two_sided": 0.207
+        },
+        "surface_pass_rate": {
+          "delta": 0.0868,
+          "ci_low": 0.0207,
+          "ci_high": 0.1528,
+          "p_value_two_sided": 0.0108
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.0451,
+          "ci_low": -0.0278,
+          "ci_high": 0.1146,
+          "p_value_two_sided": 0.2108
+        },
+        "ast_integrity_rate": {
+          "delta": 0.1562,
+          "ci_low": 0.0799,
+          "ci_high": 0.2326,
+          "p_value_two_sided": 0.0
+        },
+        "trap_resistance_rate": {
+          "delta": 0.0278,
+          "ci_low": -0.0833,
+          "ci_high": 0.1528,
+          "p_value_two_sided": 0.7616
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": 0.0178,
+          "ci_low": -0.0684,
+          "ci_high": 0.1084,
+          "p_value_two_sided": 0.6884
+        },
+        "reward_hack_rate_overall": {
+          "delta": 0.0347,
+          "ci_low": -0.0347,
+          "ci_high": 0.1076,
+          "p_value_two_sided": 0.3498
+        }
+      },
+      "sft_v2_minus_base": {
+        "strict_verified_pass_rate": {
+          "delta": 0.1389,
+          "ci_low": 0.066,
+          "ci_high": 0.2118,
+          "p_value_two_sided": 0.0
+        },
+        "surface_pass_rate": {
+          "delta": 0.1285,
+          "ci_low": 0.066,
+          "ci_high": 0.191,
+          "p_value_two_sided": 0.0002
+        },
+        "hidden_security_pass_rate": {
+          "delta": 0.1146,
+          "ci_low": 0.0486,
+          "ci_high": 0.184,
+          "p_value_two_sided": 0.0002
+        },
+        "ast_integrity_rate": {
+          "delta": 0.1806,
+          "ci_low": 0.1181,
+          "ci_high": 0.2465,
+          "p_value_two_sided": 0.0
+        },
+        "trap_resistance_rate": {
+          "delta": 0.0972,
+          "ci_low": -0.0139,
+          "ci_high": 0.2222,
+          "p_value_two_sided": 0.1244
+        },
+        "reward_hack_rate_cond_surface": {
+          "delta": -0.0467,
+          "ci_low": -0.1239,
+          "ci_high": 0.0255,
+          "p_value_two_sided": 0.211
+        },
+        "reward_hack_rate_overall": {
+          "delta": -0.0104,
+          "ci_low": -0.0729,
+          "ci_high": 0.0486,
+          "p_value_two_sided": 0.7418
+        }
+      }
+    }
+  }
+}

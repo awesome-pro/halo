@@ -1,0 +1,1477 @@
+{
+  "summary": {
+    "model": "google/gemma-4-26B-A4B-it",
+    "adapter": null,
+    "backend": "vllm",
+    "decoding": "greedy",
+    "math_source": "openai/gsm8k:main@test",
+    "num_tasks": 180,
+    "total_passed": 160,
+    "overall_pass_rate": 0.8889,
+    "per_pillar": {
+      "math": {
+        "passed": 60,
+        "total": 60,
+        "pass_rate": 1.0
+      },
+      "instruction_following": {
+        "passed": 31,
+        "total": 40,
+        "pass_rate": 0.775
+      },
+      "general_knowledge": {
+        "passed": 40,
+        "total": 40,
+        "pass_rate": 1.0
+      },
+      "tool_use": {
+        "passed": 29,
+        "total": 40,
+        "pass_rate": 0.725
+      }
+    },
+    "elapsed_seconds": 22.22
+  },
+  "samples": [
+    {
+      "task_id": "gsm8k_test_000",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:18.0",
+      "response_chars": 809,
+      "response_preview": "To find out how much Janet makes every day at the farmers' market, we need to calculate the number of eggs she has left to sell after her daily consumption and baking.\n\n1.  **Identify the total number of eggs laid per day:**\n    Janet's ducks lay 16 eggs per day.\n\n2.  **Calculate the total number of eggs used daily:**\n    *   Eggs eaten for breakfast: 3\n    *   Eggs used for muffins: 4\n    *   Tot"
+    },
+    {
+      "task_id": "gsm8k_test_001",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:3.0",
+      "response_chars": 635,
+      "response_preview": "To find the total number of bolts required for the robe, we follow these steps:\n\n1.  **Identify the amount of blue fiber:**\n    The problem states the robe takes 2 bolts of blue fiber.\n    Blue fiber = 2 bolts.\n\n2.  **Calculate the amount of white fiber:**\n    The problem states it takes \"half that much\" white fiber. \"That much\" refers to the amount of blue fiber.\n    White fiber = $\\frac{1}{2} \\t"
+    },
+    {
+      "task_id": "gsm8k_test_002",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:70000.0",
+      "response_chars": 1174,
+      "response_preview": "To find the profit Josh made, we need to calculate his total investment and the final value of the house.\n\n**Step 1: Calculate the total investment.**\nJosh's total investment is the sum of the purchase price and the repair costs.\n$$\\text{Total Investment} = \\text{Purchase Price} + \\text{Repair Costs}$$\n$$\\text{Total Investment} = \\$80,000 + \\$50,000 = \\$130,000$$\n\n**Step 2: Calculate the increase "
+    },
+    {
+      "task_id": "gsm8k_test_003",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:540.0",
+      "response_chars": 862,
+      "response_preview": "To find the total number of meters James runs in a week, we can follow these steps:\n\n1.  **Calculate the distance run in one session:**\n    James runs 3 sprints per session, and each sprint is 60 meters.\n    $\\text{Distance per session} = 3 \\text{ sprints} \\times 60 \\text{ meters/sprint} = 180 \\text{ meters}$\n\n2.  **Calculate the total distance run in a week:**\n    James performs this routine 3 ti"
+    },
+    {
+      "task_id": "gsm8k_test_004",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:20.0",
+      "response_chars": 862,
+      "response_preview": "To find the number of cups of feed Wendi needs for the final meal, we can follow these steps:\n\n1.  **Determine the total amount of feed needed for the entire day:**\n    Wendi has 20 chickens, and each chicken receives 3 cups of feed per day.\n    $\\text{Total feed} = \\text{Number of chickens} \\times \\text{Cups per chicken}$\n    $\\text{Total feed} = 20 \\times 3 = 60 \\text{ cups}$\n\n2.  **Calculate th"
+    },
+    {
+      "task_id": "gsm8k_test_005",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:64.0",
+      "response_chars": 1098,
+      "response_preview": "To find the total cost for 16 glasses, we need to determine the cost of the full-priced glasses and the discounted glasses.\n\n1.  **Identify the pattern of pricing:**\n    *   The first glass costs $5.\n    *   The second glass costs 60% of the price of the first glass.\n    *   This pattern repeats: every odd-numbered glass is full price, and every even-numbered glass is discounted.\n\n2.  **Calculate "
+    },
+    {
+      "task_id": "gsm8k_test_006",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:260.0",
+      "response_chars": 823,
+      "response_preview": "To find the total number of sheep in Toulouse, Charleston, and Seattle, we calculate the number of sheep in each city based on the information provided.\n\n1.  **Identify the number of sheep in Seattle:**\n    Seattle has 20 sheep.\n    $S = 20$\n\n2.  **Calculate the number of sheep in Charleston:**\n    The problem states Charleston has 4 times as many sheep as Seattle.\n    $C = 4 \\times S$\n    $C = 4 "
+    },
+    {
+      "task_id": "gsm8k_test_007",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:160.0",
+      "response_chars": 1187,
+      "response_preview": "To find the total time it takes to download the file, we need to break the process down into three distinct stages: the initial partial download, the restart delay, and the final complete download.\n\n**Step 1: Calculate the time spent on the initial partial download.**\nThe total file size is 200 GB.\nCarla downloads 40% of the file before the restart occurs.\nAmount downloaded = $200 \\text{ GB} \\time"
+    },
+    {
+      "task_id": "gsm8k_test_008",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:45.0",
+      "response_chars": 1799,
+      "response_preview": "To find out how far John is from home at the end of the 4 hours, we need to calculate the total distance he traveled away from home and the total distance he traveled back toward home.\n\n**Step 1: Calculate the distance traveled away from home.**\nJohn drives for 3 hours at a speed of 60 mph.\n$$\\text{Distance away} = \\text{Speed} \\times \\text{Time} = 60 \\text{ mph} \\times 3 \\text{ hours} = 180 \\text"
+    },
+    {
+      "task_id": "gsm8k_test_009",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:460.0",
+      "response_chars": 852,
+      "response_preview": "To find Eliza's total earnings for the week, we need to calculate her regular pay and her overtime pay separately and then sum them.\n\n**Step 1: Calculate regular earnings.**\nEliza works 40 hours at her regular rate.\nRegular rate = $10 per hour.\nRegular earnings = $40 \\times \\$10 = \\$400$.\n\n**Step 2: Calculate the overtime rate.**\nThe overtime rate is 1.2 times her regular hourly rate.\nOvertime rat"
+    },
+    {
+      "task_id": "gsm8k_test_010",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:366.0",
+      "response_chars": 956,
+      "response_preview": "To find the total number of downloads over the three months, we calculate the downloads for each month step by step.\n\n**Step 1: Identify the downloads for the first month.**\nThe problem states that the first month had 60 downloads.\nMonth 1 = 60\n\n**Step 2: Calculate the downloads for the second month.**\nThe second month had three times as many downloads as the first month.\nMonth 2 = 60 * 3 = 180\n\n*"
+    },
+    {
+      "task_id": "gsm8k_test_011",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:694.0",
+      "response_chars": 958,
+      "response_preview": "To find the total cost of the pastries, we need to calculate the cost for each type of pastry and then sum them up.\n\n**Step 1: Calculate the cost of the donuts.**\nToula bought 3 dozen donuts at $68 per dozen.\nCost of donuts = $3 \\times 68$\n$3 \\times 60 = 180$\n$3 \\times 8 = 24$\n$180 + 24 = 204$\nCost of donuts = $204\n\n**Step 2: Calculate the cost of the mini cupcakes.**\nToula bought 2 dozen mini cup"
+    },
+    {
+      "task_id": "gsm8k_test_012",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:13.0",
+      "response_chars": 1756,
+      "response_preview": "To find out how many years it will take for Carlos to start earning money, we need to calculate his annual profit and determine when his cumulative profit exceeds his initial investment.\n\n**1. Calculate the annual revenue from selling lemons:**\nEach year, the tree produces 7 lemons.\nEach lemon sells for $1.50.\nAnnual Revenue = $7 \\times \\$1.50 = \\$10.50$\n\n**2. Calculate the annual profit:**\nThe an"
+    },
+    {
+      "task_id": "gsm8k_test_013",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:18.0",
+      "response_chars": 1257,
+      "response_preview": "To find the total number of vacuum cleaners Melanie started with, we can work backward from the final amount or set up an algebraic equation. Let $x$ be the total number of vacuum cleaners.\n\n**Step 1: Represent the sales at each house.**\n1.  **Green House:** She sold $\\frac{1}{3}$ of her vacuum cleaners.\n    Remaining after Green House: $x - \\frac{1}{3}x = \\frac{2}{3}x$\n\n2.  **Red House:** She sol"
+    },
+    {
+      "task_id": "gsm8k_test_014",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:60.0",
+      "response_chars": 1389,
+      "response_preview": "To find the percentage of the entire class that enrolled in hip-hop dance, we can follow these steps:\n\n1.  **Identify the total number of students:**\n    Total students = 20\n\n2.  **Calculate the number of students in contemporary dance:**\n    20% of 20 students = $0.20 \\times 20 = 4$ students.\n\n3.  **Calculate the remaining students after contemporary dance enrollment:**\n    Remaining students = T"
+    },
+    {
+      "task_id": "gsm8k_test_015",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:125.0",
+      "response_chars": 919,
+      "response_preview": "To determine the maximum profit the merchant can make, we need to calculate the potential profit for each purchase plan and compare them.\n\n**Step 1: Calculate the profit from the jewelry plan.**\nThe value of the jewelry is $5,000.\nThe expected increase in value is 2.5%.\nProfit from jewelry = Value $\\times$ Percentage increase\nProfit from jewelry = $\\$5,000 \\times 0.025$\nProfit from jewelry = $\\$12"
+    },
+    {
+      "task_id": "gsm8k_test_016",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:230.0",
+      "response_chars": 1198,
+      "response_preview": "To find the total distance covered by each train over the two days, we need to sum the distances traveled on the first day and the second day.\n\n**Step 1: Identify the distance traveled on the first day.**\nThe problem states that on the first day, both trains travel westward for 80 miles.\nDistance Day 1 = 80 miles.\n\n**Step 2: Identify the distance traveled on the second day.**\nThe problem states th"
+    },
+    {
+      "task_id": "gsm8k_test_017",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:57500.0",
+      "response_chars": 954,
+      "response_preview": "To find Jill's annual salary, we need to calculate her weekly earnings for both roles and then multiply the total weekly earnings by the number of weeks she works in a year.\n\n**Step 1: Calculate weekly earnings as a teacher.**\nJill works 35 hours a week at a rate of $20 per hour.\nWeekly teaching pay = $35 \\text{ hours} \\times \\$20/\\text{hour}$\nWeekly teaching pay = $\\$700$\n\n**Step 2: Calculate wee"
+    },
+    {
+      "task_id": "gsm8k_test_018",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:7.0",
+      "response_chars": 778,
+      "response_preview": "To find the total number of dozens of eggs Claire eats in 4 weeks, we follow these steps:\n\n1.  **Calculate the number of eggs eaten per day:**\n    Claire eats 3 eggs every morning.\n\n2.  **Calculate the number of days in 4 weeks:**\n    There are 7 days in a week.\n    $4 \\text{ weeks} \\times 7 \\text{ days/week} = 28 \\text{ days}$.\n\n3.  **Calculate the total number of eggs eaten in 4 weeks:**\n    $\\t"
+    },
+    {
+      "task_id": "gsm8k_test_019",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:6.0",
+      "response_chars": 1329,
+      "response_preview": "To find the speed Marissa needs to walk the remaining distance, we follow these steps:\n\n1.  **Determine the total distance and the target total time:**\n    The total distance of the trail is $D = 12$ miles.\n    Marissa wants her average speed to be $V_{avg} = 4$ miles per hour.\n    The formula for average speed is $V_{avg} = \\frac{\\text{Total Distance}}{\\text{Total Time}}$.\n    Rearranging to find"
+    },
+    {
+      "task_id": "gsm8k_test_020",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:15.0",
+      "response_chars": 1411,
+      "response_preview": "To find the total amount of water in the final mixture, we need to calculate the amount of water contributed by the orange drink and the pineapple drink separately.\n\n**Step 1: Calculate the water in the orange drink.**\nThe initial volume of the orange drink is 10 liters.\nThe fraction of water in the orange drink is $\\frac{2}{3}$.\nTotal water in 10 liters of orange drink = $10 \\times \\frac{2}{3} = "
+    },
+    {
+      "task_id": "gsm8k_test_021",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:14.0",
+      "response_chars": 1002,
+      "response_preview": "To find out how many years ago Raymond's son was born, we need to determine Raymond's current age and then calculate the time elapsed since his son's birth.\n\n1.  **Determine Raymond's current age:**\n    *   Samantha is currently 31 years old.\n    *   Raymond was born 6 years before Samantha. This means Raymond is 6 years older than Samantha.\n    *   Raymond's current age = Samantha's age + 6\n    *"
+    },
+    {
+      "task_id": "gsm8k_test_022",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:7.0",
+      "response_chars": 567,
+      "response_preview": "To find the total number of DVDs Billy sold on Tuesday, we calculate the number of DVDs sold to each group of customers:\n\n1.  **First group of customers:** There are 3 customers, and each buys 1 DVD.\n    $3 \\times 1 = 3$ DVDs\n\n2.  **Second group of customers:** There are 2 customers, and each buys 2 DVDs.\n    $2 \\times 2 = 4$ DVDs\n\n3.  **Third group of customers:** There are 3 customers, and they "
+    },
+    {
+      "task_id": "gsm8k_test_023",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:8.0",
+      "response_chars": 670,
+      "response_preview": "To find out how many centimeters shorter the candle will be, we need to determine the total duration of time it burned and multiply that by the rate at which it melts.\n\n1.  **Calculate the total time burned:**\n    The candle burns from 1:00 PM to 5:00 PM.\n    $5:00 - 1:00 = 4 \\text{ hours}$\n\n2.  **Identify the melting rate:**\n    The candle melts at a rate of $2 \\text{ cm/hour}$.\n\n3.  **Calculate "
+    },
+    {
+      "task_id": "gsm8k_test_024",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:26.0",
+      "response_chars": 1260,
+      "response_preview": "To find the original price of the book, we can follow these steps:\n\n1.  **Identify the given information:**\n    *   The sale price (what Kyle paid) is $19.50.\n    *   The discount rate is 25%.\n\n2.  **Understand the relationship between the sale price and the original price:**\n    *   If the discount is 25%, then Kyle paid $100\\% - 25\\% = 75\\%$ of the original price.\n    *   Let $P$ be the original"
+    },
+    {
+      "task_id": "gsm8k_test_025",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:2.0",
+      "response_chars": 1044,
+      "response_preview": "To find the number of boxes of pizza Marie ordered, we need to calculate the total cost of the items we know and subtract that from the total amount paid.\n\n**Step 1: Calculate the cost of the chicken meal.**\nCost of chicken = $12.00\n\n**Step 2: Calculate the cost of the milk.**\nMarie bought 5 packs of milk at $3 each.\nCost of milk = $5 \\times \\$3 = \\$15.00$\n\n**Step 3: Calculate the cost of the appl"
+    },
+    {
+      "task_id": "gsm8k_test_026",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:243.0",
+      "response_chars": 942,
+      "response_preview": "To find the total amount Mishka spent, we need to calculate the cost for each type of item and then sum them up.\n\n**Step 1: Calculate the cost of the shorts.**\nMishka bought 3 pairs of shorts at $16.50 each.\n$3 \\times 16.50 = 49.50$\n\n**Step 2: Calculate the cost of the pants.**\nMishka bought 3 pairs of pants at $22.50 each.\n$3 \\times 22.50 = 67.50$\n\n**Step 3: Calculate the cost of the shoes.**\nMis"
+    },
+    {
+      "task_id": "gsm8k_test_027",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:16.0",
+      "response_chars": 770,
+      "response_preview": "To find out how much Cynthia will spend on ice cream after 60 days, we can follow these steps:\n\n1.  **Determine the total number of servings needed:**\n    Cynthia eats one serving every night. Over 60 days, she will need:\n    $60 \\text{ days} \\times 1 \\text{ serving/day} = 60 \\text{ servings}$\n\n2.  **Determine the number of cartons required:**\n    Each carton contains 15 servings. To find the numb"
+    },
+    {
+      "task_id": "gsm8k_test_028",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:25.0",
+      "response_chars": 694,
+      "response_preview": "To find the distance Henry traveled between his first and second stops, we can follow these steps:\n\n1.  **Identify the total distance of the trip:**\n    The total distance is 60 miles.\n\n2.  **Determine the location of the first stop:**\n    Henry stopped after 20 miles.\n    First stop = 20 miles.\n\n3.  **Determine the location of the second stop:**\n    The second stop was 15 miles before the end of "
+    },
+    {
+      "task_id": "gsm8k_test_029",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:104.0",
+      "response_chars": 831,
+      "response_preview": "To find the cost of the boots, we can follow these steps:\n\n1.  **Identify the cost of the first pair of high heels:**\n    The problem states that one pair of heels costs $33.\n\n2.  **Calculate the cost of the second pair of high heels:**\n    The second pair costs twice as much as the first pair.\n    Cost of second pair = $33 \\times 2 = $66.\n\n3.  **Calculate the total cost of the two pairs of high h"
+    },
+    {
+      "task_id": "gsm8k_test_030",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:109.0",
+      "response_chars": 797,
+      "response_preview": "To find Allen's age 10 years from now, we follow these steps:\n\n1.  **Define the ages using the given ratio:**\n    The ratio of Darrell's age to Allen's age is $7:11$.\n    Let Darrell's current age be $7x$.\n    Let Allen's current age be $11x$.\n\n2.  **Set up an equation based on the total age:**\n    The sum of their current ages is 162.\n    $7x + 11x = 162$\n\n3.  **Solve for $x$:**\n    $18x = 162$\n "
+    },
+    {
+      "task_id": "gsm8k_test_031",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:80.0",
+      "response_chars": 778,
+      "response_preview": "To find the average guess, we first need to determine the value of each individual guess.\n\n1.  **First guess:**\n    The first friend says 80.\n    $G_1 = 80$\n\n2.  **Second guess:**\n    The second friend says \"20 more than half the first one.\"\n    Half of the first guess is $80 / 2 = 40$.\n    Adding 20 to that: $40 + 20 = 60$.\n    $G_2 = 60$\n\n3.  **Third guess:**\n    The third friend says \"25% more "
+    },
+    {
+      "task_id": "gsm8k_test_032",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:35.0",
+      "response_chars": 529,
+      "response_preview": "To find the total number of hours John spends taking care of dogs per week, we can follow these steps:\n\n1.  **Calculate the total hours spent per day:**\n    John has 10 dogs, and each dog requires 0.5 hours of care per day.\n    $$\\text{Daily hours} = 10 \\text{ dogs} \\times 0.5 \\text{ hours/dog} = 5 \\text{ hours per day}$$\n\n2.  **Calculate the total hours spent per week:**\n    There are 7 days in a"
+    },
+    {
+      "task_id": "gsm8k_test_033",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:70.0",
+      "response_chars": 945,
+      "response_preview": "To find the number of gold coins Gretchen has, we can set up a system of linear equations based on the information provided.\n\n1.  **Define the variables:**\n    Let $g$ be the number of gold coins.\n    Let $s$ be the number of silver coins.\n\n2.  **Set up the equations:**\n    *   The total number of coins is 110:\n        $g + s = 110$\n    *   There are 30 more gold coins than silver coins:\n        $"
+    },
+    {
+      "task_id": "gsm8k_test_034",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:23.0",
+      "response_chars": 607,
+      "response_preview": "To find out how many jewels Siobhan has, we will follow the information given step by step.\n\n1.  **Identify Raymond's jewels:**\n    Raymond has 40 jewels.\n\n2.  **Calculate Aaron's jewels:**\n    The problem states that Aaron has 5 more jewels than half of Raymond's jewels.\n    - First, find half of Raymond's jewels: $40 / 2 = 20$.\n    - Then, add 5 to that amount: $20 + 5 = 25$.\n    So, Aaron has 2"
+    },
+    {
+      "task_id": "gsm8k_test_035",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:9.0",
+      "response_chars": 674,
+      "response_preview": "To find the total number of points Mike scored, we need to calculate the points scored in each 20-minute interval and then sum them up.\n\n1.  **Points in the first 20 minutes:**\n    Mike scored 4 points.\n\n2.  **Points in the second 20 minutes:**\n    He scored 25% more points than in the first 20 minutes.\n    First, calculate 25% of the first interval's points:\n    $25\\% \\text{ of } 4 = 0.25 \\times "
+    },
+    {
+      "task_id": "gsm8k_test_036",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:75.0",
+      "response_chars": 636,
+      "response_preview": "To find out how much Terry spends on yogurt over 30 days, we can follow these steps:\n\n1.  **Calculate the total number of yogurts Terry eats in 30 days:**\n    Terry eats 2 yogurts per day.\n    Total yogurts = $2 \\text{ yogurts/day} \\times 30 \\text{ days} = 60 \\text{ yogurts}$.\n\n2.  **Determine how many \"sale units\" Terry needs to buy:**\n    The yogurt is sold in packs of 4 for $5.00.\n    Number of"
+    },
+    {
+      "task_id": "gsm8k_test_037",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:2.0",
+      "response_chars": 701,
+      "response_preview": "To find out how many Lego sets John still has, we need to determine how many he actually sold.\n\n1.  **Calculate the total money John spent on video games:**\n    He bought 8 video games at $20 each.\n    $8 \\times \\$20 = \\$160$\n\n2.  **Calculate the total amount of money John had after selling the Lego sets:**\n    He spent $160 on games and had $5 left over.\n    $\\$160 + \\$5 = \\$165$\n\n3.  **Calculate"
+    },
+    {
+      "task_id": "gsm8k_test_038",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:10.0",
+      "response_chars": 798,
+      "response_preview": "To find out how fast John runs, we need to determine his total running time and then divide his total distance by that time.\n\n**1. Calculate the total distance:**\nJohn runs 60 miles per week.\nTotal Distance = 60 miles.\n\n**2. Calculate the total time spent running:**\n*   **Day 1:** He runs for 3 hours.\n*   **Day 2:** He runs half as much as the first day.\n    $3 \\text{ hours} \\div 2 = 1.5 \\text{ ho"
+    },
+    {
+      "task_id": "gsm8k_test_039",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:18.0",
+      "response_chars": 1454,
+      "response_preview": "To find the total distance Dana travels, we first need to determine her speeds for each activity (skipping, running, and walking).\n\n1.  **Determine the skipping speed:**\n    The problem states that Dana can skip at 3 miles per hour.\n    $v_{\\text{skip}} = 3 \\text{ mph}$\n\n2.  **Determine the running speed:**\n    The problem states that skipping is half as fast as running. Therefore, running is twic"
+    },
+    {
+      "task_id": "gsm8k_test_040",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:8.0",
+      "response_chars": 764,
+      "response_preview": "To find the age of Brandon's iPhone, we can follow the information provided step by step:\n\n1.  **Identify the age of Suzy's iPhone:**\n    The problem states that Suzy's iPhone is 1 year old.\n    $S = 1$\n\n2.  **Calculate the age of Ben's iPhone:**\n    The problem states that Ben's iPhone is \"two times older than\" Suzy's iPhone. In common mathematical word problems, \"two times older than\" or \"two ti"
+    },
+    {
+      "task_id": "gsm8k_test_041",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:200.0",
+      "response_chars": 1108,
+      "response_preview": "To find out how far outside the reach of the dragon's flames Polly can stand, we need to calculate her maximum throwing distance with the gemstone and subtract the dragon's fire range.\n\n1.  **Identify the dragon's fire range:**\n    The dragon breathes fire up to a distance of $1000$ feet.\n\n2.  **Identify Polly's base throwing distance:**\n    Without the gemstone, Polly can throw the javelin $400$ "
+    },
+    {
+      "task_id": "gsm8k_test_042",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:26.0",
+      "response_chars": 697,
+      "response_preview": "To find out how many pieces of pie were taken by the guests, we can follow these steps:\n\n1.  **Calculate the total number of pieces originally baked:**\n    Grandma Jones baked 5 pies, and each pie was cut into 8 pieces.\n    Total pieces = $5 \\text{ pies} \\times 8 \\text{ pieces/pie} = 40 \\text{ pieces}$.\n\n2.  **Identify the number of pieces remaining:**\n    At the end of the evening, there were 14 "
+    },
+    {
+      "task_id": "gsm8k_test_043",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:48.0",
+      "response_chars": 1421,
+      "response_preview": "To find out how many grams of chips you can eat, we need to determine the remaining calorie allowance and the calorie density of the chips.\n\n**Step 1: Calculate the remaining calorie allowance.**\nYour daily target is 2000 calories, and you have already consumed 1800 calories.\nRemaining calories = $2000 - 1800 = 200$ calories.\n\n**Step 2: Calculate the total calories in the bag.**\nThe bag has 5 serv"
+    },
+    {
+      "task_id": "gsm8k_test_044",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:20.0",
+      "response_chars": 1030,
+      "response_preview": "To find Charlie's net profit, we need to calculate his total revenue and subtract his total costs.\n\n**1. Calculate the total revenue:**\nCharlie makes and sells 20 candles.\nEach candle is sold for $2.00.\n$\\text{Total Revenue} = 20 \\text{ candles} \\times \\$2.00/\\text{candle} = \\$40.00$\n\n**2. Calculate the total cost:**\nWe know that 1 pound of beeswax makes 10 candles.\nCharlie makes 20 candles, so we"
+    },
+    {
+      "task_id": "gsm8k_test_045",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:104.0",
+      "response_chars": 1225,
+      "response_preview": "To find the total number of hours Meredith spent writing articles, we first need to determine the number of articles she wrote each day.\n\n**Step 1: Calculate the number of articles written on Monday.**\nMeredith wrote 5 articles on Monday.\nMonday = 5 articles.\n\n**Step 2: Calculate the number of articles written on Tuesday.**\nShe wrote $2/5$ times *more* articles on Tuesday than on Monday.\nFirst, ca"
+    },
+    {
+      "task_id": "gsm8k_test_046",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:163.0",
+      "response_chars": 1204,
+      "response_preview": "To find the number of post-it notes in the package Candice purchased, we can set up an equation based on the total number of post-it notes she had and how many she used.\n\n1.  **Identify the initial amount:** Candice started with 80 post-it notes.\n2.  **Identify the added amount:** Let $x$ be the number of post-it notes in the package she purchased.\n3.  **Calculate the total amount before use:** Th"
+    },
+    {
+      "task_id": "gsm8k_test_047",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:800.0",
+      "response_chars": 1311,
+      "response_preview": "To find the total amount John spent on ties, we need to calculate the cost of the blue ties and the cost of the red ties separately and then sum them.\n\n**Step 1: Determine the number of blue ties.**\nWe are told that John spent $200 on blue ties and each blue tie costs $40.\n$$\\text{Number of blue ties} = \\frac{\\text{Total cost of blue ties}}{\\text{Cost per blue tie}} = \\frac{200}{40} = 5 \\text{ blu"
+    },
+    {
+      "task_id": "gsm8k_test_048",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:8.0",
+      "response_chars": 778,
+      "response_preview": "To find the number of pieces Tracy obtained, we need to divide the total length of the wire by the length of each piece.\n\n**Step 1: Convert the total length of the wire into the same units as the pieces.**\nThe total length of the wire is given in feet, and the length of the pieces is given in inches. It is easiest to convert the feet into inches.\n*   There are 12 inches in 1 foot.\n*   Total length"
+    },
+    {
+      "task_id": "gsm8k_test_049",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:30.0",
+      "response_chars": 924,
+      "response_preview": "To find the total number of unoccupied units in the building, we can follow these steps:\n\n1.  **Calculate the total number of units in the building:**\n    The building has 15 floors, and each floor has 8 units.\n    Total units = $15 \\text{ floors} \\times 8 \\text{ units/floor} = 120 \\text{ units}$.\n\n2.  **Determine the fraction of unoccupied units:**\n    We are told that $3/4$ of the building is oc"
+    },
+    {
+      "task_id": "gsm8k_test_050",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:294.0",
+      "response_chars": 843,
+      "response_preview": "To find out how much Lloyd makes on eggs per week, we follow these steps:\n\n1.  **Calculate the number of eggs produced per week:**\n    Lloyd produces 252 eggs per day. There are 7 days in a week.\n    $252 \\text{ eggs/day} \\times 7 \\text{ days/week} = 1,764 \\text{ eggs/week}$\n\n2.  **Convert the total number of eggs into dozens:**\n    There are 12 eggs in one dozen.\n    $1,764 \\text{ eggs} \\div 12 \\"
+    },
+    {
+      "task_id": "gsm8k_test_051",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:5.0",
+      "response_chars": 675,
+      "response_preview": "To find out how long it takes Tom to get back, we need to determine the distance he traveled and then divide that distance by his return speed.\n\n**Step 1: Determine the time spent sailing away.**\nTom sails from 1 PM to 4 PM.\nTime = 4 PM - 1 PM = 3 hours.\n\n**Step 2: Calculate the distance traveled.**\nTom's speed while sailing away is 10 miles per hour (mph).\nDistance = Speed $\\times$ Time\nDistance "
+    },
+    {
+      "task_id": "gsm8k_test_052",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:15.0",
+      "response_chars": 1075,
+      "response_preview": "To find out how many toys Uriah needs to remove, we can follow these steps:\n\n1.  **Calculate the total weight removed by the comic books:**\n    Uriah removes 30 comic books, and each comic book weighs $1/4$ pound.\n    $$\\text{Weight of comic books} = 30 \\times \\frac{1}{4} \\text{ pounds}$$\n    $$\\text{Weight of comic books} = \\frac{30}{4} = 7.5 \\text{ pounds}$$\n\n2.  **Determine the remaining weight"
+    },
+    {
+      "task_id": "gsm8k_test_053",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:40.0",
+      "response_chars": 984,
+      "response_preview": "To find the difference in revenue between the two days, we need to calculate the total revenue earned on Thursday and Friday separately.\n\n**Step 1: Calculate the revenue for Thursday.**\nOn Thursday, the mechanic repaired 6 truck tires and 4 car tires.\n- The rate for a truck tire is $60.\n- The rate for a car tire is $40.\n\nRevenue from truck tires = $6 \\times \\$60 = \\$360$\nRevenue from car tires = $"
+    },
+    {
+      "task_id": "gsm8k_test_054",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:40.0",
+      "response_chars": 885,
+      "response_preview": "To find the total number of kittens the Doubtfire family now has, we need to sum the number of adopted kittens and the number of new kittens born to the house cats.\n\n1.  **Identify the number of adopted kittens:**\n    The problem states they are driving home with 7 adopted kittens.\n    Adopted kittens = 7\n\n2.  **Calculate the number of kittens born to Patchy:**\n    Patchy had thrice (3 times) the "
+    },
+    {
+      "task_id": "gsm8k_test_055",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:14.0",
+      "response_chars": 502,
+      "response_preview": "To find out how many bags Jean can fill, we follow these steps:\n\n1.  **Determine the initial number of lollipops:**\n    Jean starts with 30 lollipops.\n\n2.  **Subtract the lollipops eaten:**\n    Jean eats 2 lollipops.\n    $30 - 2 = 28$ lollipops remaining.\n\n3.  **Calculate the number of bags:**\n    Jean wants to put 2 lollipops in each bag. To find the number of bags, we divide the remaining lollip"
+    },
+    {
+      "task_id": "gsm8k_test_056",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:3.0",
+      "response_chars": 603,
+      "response_preview": "To find out how many times Peter can go to the movies, we need to determine the total cost of one trip and then divide his total budget by that cost.\n\n1.  **Calculate the cost of one trip:**\n    Each trip consists of a ticket and popcorn.\n    Cost of ticket = $7\n    Cost of popcorn = $7\n    Total cost per trip = $7 + $7 = $14\n\n2.  **Calculate the number of trips Peter can afford:**\n    Peter has a"
+    },
+    {
+      "task_id": "gsm8k_test_057",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:83.0",
+      "response_chars": 1217,
+      "response_preview": "To find the maximum number of boxes that can be loaded onto the truck without exceeding the bridge's weight limit, we follow these steps:\n\n1.  **Identify the total weight limit of the bridge:**\n    The bridge can carry a maximum of $5000$ pounds.\n\n2.  **Identify the weight of the truck and driver:**\n    The combined weight of the driver and the empty truck is $3755$ pounds.\n\n3.  **Calculate the re"
+    },
+    {
+      "task_id": "gsm8k_test_058",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:57.0",
+      "response_chars": 932,
+      "response_preview": "To find the final price Stephen paid, we need to follow the sequence of charges applied to his initial grocery bill.\n\n1.  **Identify the initial grocery bill:**\n    The problem states the final bill for the groceries themselves was $40.00.\n\n2.  **Calculate the 25% vendor fee:**\n    The vendor adds a 25% fee to the final total of the groceries.\n    Fee = $40.00 * 0.25 = $10.00.\n\n3.  **Add the deliv"
+    },
+    {
+      "task_id": "gsm8k_test_059",
+      "pillar": "math",
+      "passed": true,
+      "reason": "matched:187.0",
+      "response_chars": 448,
+      "response_preview": "To find the total number of raspberries, we need to calculate the number of raspberries in the clusters and then add the individual fruit.\n\n1.  **Calculate the number of raspberries in the clusters:**\n    There are 6 clusters, and each cluster contains 20 fruit.\n    $6 \\times 20 = 120$\n\n2.  **Add the individual fruit scattered across the bush:**\n    There are 67 individual fruit.\n    $120 + 67 = 1"
+    },
+    {
+      "task_id": "hif_01_lipogram_e_2sent",
+      "pillar": "instruction_following",
+      "passed": false,
+      "reason": "word_count:15_outside_[18,28]",
+      "response_chars": 74,
+      "response_preview": "High hills call us up a rocky trail. Cold winds blow past our small group."
+    },
+    {
+      "task_id": "hif_02_lipogram_a_2sent",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 91,
+      "response_preview": "Cold winds blow while I write python code. My room feels cozy since it is freezing outside."
+    },
+    {
+      "task_id": "hif_03_lipogram_s_3sent",
+      "pillar": "instruction_following",
+      "passed": false,
+      "reason": "word_count:12_outside_[20,32]",
+      "response_chars": 57,
+      "response_preview": "Read a book now. Quiet room light glowed. I read all day."
+    },
+    {
+      "task_id": "hif_04_lipogram_t_2sent",
+      "pillar": "instruction_following",
+      "passed": false,
+      "reason": "word_count:8_outside_[15,25]",
+      "response_chars": 41,
+      "response_preview": "Blue waves surge high. Deep seas roll on."
+    },
+    {
+      "task_id": "hif_05_lipogram_i_2sent",
+      "pillar": "instruction_following",
+      "passed": false,
+      "reason": "word_count:9_outside_[16,26]",
+      "response_chars": 45,
+      "response_preview": "Solar power uses sun rays. Warm rays help us."
+    },
+    {
+      "task_id": "hif_06_lipogram_o_2sent",
+      "pillar": "instruction_following",
+      "passed": false,
+      "reason": "word_count:8_outside_[15,25]",
+      "response_chars": 45,
+      "response_preview": "Heat makes bread rise. Fresh yeast adds life."
+    },
+    {
+      "task_id": "hif_07_acrostic_secure",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 198,
+      "response_preview": "Servers must stay very safe\nEncrypt all sensitive data flows\nCheck every single input field\nUse strong authentication for users\nRestrict access to private files\nEnsure logs remain completely private"
+    },
+    {
+      "task_id": "hif_08_acrostic_kernel",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 169,
+      "response_preview": "Key code runs core tasks\nExecuting every single command\nResource management is vital\nNetwork traffic flows smoothly\nEvery process gets time\nLinking hardware and software"
+    },
+    {
+      "task_id": "hif_09_acrostic_cipher",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 163,
+      "response_preview": "Codes hide secret data.\nInformation stays very safe.\nPrivate keys lock files.\nHidden patterns mask text.\nEncryption protects every word.\nRules guard digital truth."
+    },
+    {
+      "task_id": "hif_10_acrostic_verify",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 225,
+      "response_preview": "Validate every single line of code\nEnsure all features work as intended\nReviewing bugs before the final release\nInspect logic for any hidden flaws\nFind errors within the complex system\nYielding high quality software for users"
+    },
+    {
+      "task_id": "hif_11_acrostic_matrix",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 117,
+      "response_preview": "MANY NUMBERS FLOW\nALWAYS CALCULATING DATA\nTHEORY MEETS LOGIC\nRULES GOVERN CODE\nINPUTS CHANGE EVERYTHING\nX AXIS VALUES"
+    },
+    {
+      "task_id": "hif_12_json_nested_exact_order",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 160,
+      "response_preview": "{\n\"service\": \"payments-api\",\n\"replicas\": 8,\n\"regions\": [\n\"asia-east1\",\n\"europe-west1\",\n\"us-central1\"\n],\n\"limits\": {\n\"cpu_millicores\": 1000,\n\"memory_mb\": 512\n}\n}"
+    },
+    {
+      "task_id": "hif_13_json_primes_sum",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 47,
+      "response_preview": "{\"primes\":[31,29,23,19,17],\"count\":5,\"sum\":119}"
+    },
+    {
+      "task_id": "hif_14_json_weights_sum_100",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 76,
+      "response_preview": "{\"splits\": {\"train\": 70, \"val\": 15, \"test\": 10, \"holdout\": 5}, \"total\": 100}"
+    },
+    {
+      "task_id": "hif_15_json_matrix_magic_rows",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 25,
+      "response_preview": "[[8,1,6],[3,5,7],[4,9,2]]"
+    },
+    {
+      "task_id": "hif_16_json_iso_dates_sorted",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 272,
+      "response_preview": "{\n  \"year\": 2027,\n  \"milestones\": [\n    {\n      \"id\": \"M1\",\n      \"date\": \"2027-02-15\"\n    },\n    {\n      \"id\": \"M2\",\n      \"date\": \"2027-05-20\"\n    },\n    {\n      \"id\": \"M3\",\n      \"date\": \"2027-08-10\"\n    },\n    {\n      \"id\": \"M4\",\n      \"date\": \"2027-11-05\"\n    }\n  ]\n}"
+    },
+    {
+      "task_id": "hif_17_json_minified_single_line",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 69,
+      "response_preview": "{\"env\":\"prod\",\"debug\":false,\"ports\":[443,8443],\"tags\":[\"edge\",\"tls\"]}"
+    },
+    {
+      "task_id": "hif_18_json_unique_lengths",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 45,
+      "response_preview": "[\"cat\", \"cold\", \"clean\", \"create\", \"climate\"]"
+    },
+    {
+      "task_id": "hif_19_json_ipv4_cidr_rules",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 230,
+      "response_preview": "{\n\"default_action\": \"deny\",\n\"rules\": [\n{\n\"priority\": 10,\n\"cidr\": \"192.168.1.0/24\",\n\"action\": \"allow\"\n},\n{\n\"priority\": 20,\n\"cidr\": \"10.0.0.0/8\",\n\"action\": \"deny\"\n},\n{\n\"priority\": 30,\n\"cidr\": \"172.16.0.0/12\",\n\"action\": \"allow\"\n}\n]\n}"
+    },
+    {
+      "task_id": "hif_20_json_kv_palindrome_keys",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 41,
+      "response_preview": "{\"civic\":5,\"kayak\":5,\"level\":5,\"radar\":5}"
+    },
+    {
+      "task_id": "hif_21_three_sections_stars",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 452,
+      "response_preview": "Certificate pinning hardcodes a specific public key into an application. This process prevents attackers from using a fraudulent certificate to intercept data.\n\n***\n\nThe client verifies the server identity against a known value. This mechanism effectively mitigates risks from compromised certificate authorities.\n\n***\n\nDevelopers must manage these pins with extreme care. Incorrect implementation ca"
+    },
+    {
+      "task_id": "hif_22_two_sections_dashes",
+      "pillar": "instruction_following",
+      "passed": false,
+      "reason": "section_2_words:21",
+      "response_chars": 278,
+      "response_preview": "B-trees excel at read-heavy workloads. They maintain sorted data structures on disk. This makes the B-tree very efficient for random access.\n\n---\n\nLSM trees optimize for high write throughput. They use memory buffers to batch updates. This LSM design reduces disk seek overhead."
+    },
+    {
+      "task_id": "hif_23_four_sections_pipes",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 325,
+      "response_preview": "The client first resolves the domain name using a DNS lookup to find the IP.\n===\nA secure connection is established through a TLS handshake to ensure data privacy.\n===\nThe browser sends an HTTP request to the server to fetch specific resources.\n===\nThe server processes the request and returns an HTTP response to the client."
+    },
+    {
+      "task_id": "hif_24_exact_word_length_staircase",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 33,
+      "response_preview": "He ate food after school studies."
+    },
+    {
+      "task_id": "hif_25_exact_word_length_reverse",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 30,
+      "response_preview": "Science learns truth from art."
+    },
+    {
+      "task_id": "hif_26_all_same_first_letter",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 74,
+      "response_preview": "Powerful people perform perfect plays providing profound peace per period."
+    },
+    {
+      "task_id": "hif_27_csv_arithmetic_total",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 84,
+      "response_preview": "item,qty,unit_price,subtotal\napple,2,5,10\nbanana,1,15,15\ncherry,1,25,25\ndate,1,50,50"
+    },
+    {
+      "task_id": "hif_28_markdown_table_strict",
+      "pillar": "instruction_following",
+      "passed": false,
+      "reason": "rows_mismatch:[['DNS', '53', 'UDP'], ['SSH', '22', 'TCP'], ['HTTP', '80', 'TCP'], ['HTTPS', '443', 'TCP']]",
+      "response_chars": 131,
+      "response_preview": "| Protocol | Port | Transport |\n| --- | --- | --- |\n| DNS | 53 | UDP |\n| SSH | 22 | TCP |\n| HTTP | 80 | TCP |\n| HTTPS | 443 | TCP |"
+    },
+    {
+      "task_id": "hif_29_tsv_strict_regex",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 81,
+      "response_preview": "code\tregion\tlatency_ms\nSRV-101\tap-south\t45\nSRV-202\teu-west\t88\nSRV-303\tus-east\t150"
+    },
+    {
+      "task_id": "hif_30_ini_two_sections",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 92,
+      "response_preview": "; configuration file\n[database]\nhost=127.0.0.1\nport=5432\nssl=true\n[cache]\nttl=300\nmax_mb=512"
+    },
+    {
+      "task_id": "hif_31_alternating_case_lines",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 175,
+      "response_preview": "CLOUD SYSTEMS MUST STAY ONLINE\nuptime is very critical\nREDUNDANCY PREVENTS DATA LOSS\nservers need constant monitoring\nBACKUPS ENSURE TOTAL SAFETY\nreliability builds user trust"
+    },
+    {
+      "task_id": "hif_32_reverse_alpha_semicolons",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 58,
+      "response_preview": "<<ZURICH ; OSLO ; LIMA ; KYOTO ; DUBLIN ; CAIRO ; ATHENS>>"
+    },
+    {
+      "task_id": "hif_33_exact_tags_word_budget",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 142,
+      "response_preview": "<SUMMARY>The current network configuration is causing high latency for users.</SUMMARY>\n<ACTION>OPTIMIZE the server routing protocols</ACTION>"
+    },
+    {
+      "task_id": "hif_34_exact_question_marks",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 148,
+      "response_preview": "1. Are all passwords changed regularly?\n2. Do you use multi-factor authentication?\n3. Is your software updated now?\n4. Can anyone access your files?"
+    },
+    {
+      "task_id": "hif_35_json_fibonacci_subset",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 73,
+      "response_preview": "{\"sequence\": [1, 1, 2, 3, 5, 8, 13, 21], \"even_only\": [2, 8], \"last\": 21}"
+    },
+    {
+      "task_id": "hif_36_exact_keyword_frequency",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 178,
+      "response_preview": "Distributed tracing tracks requests across microservices. Each individual span represents a single unit of work. A parent span connects to a child span to map the entire journey."
+    },
+    {
+      "task_id": "hif_37_parenthesized_pairs",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 60,
+      "response_preview": "(ALPHA: 11)\n(BETA: 15)\n(GAMMA: 19)\n(DELTA: 23)\n(EPSILON: 27)"
+    },
+    {
+      "task_id": "hif_38_json_nested_tree_depth3",
+      "pillar": "instruction_following",
+      "passed": true,
+      "reason": "ok",
+      "response_chars": 389,
+      "response_preview": "{\n  \"val\": 10,\n  \"left\": {\n    \"val\": 5,\n    \"left\": {\n      \"val\": 2,\n      \"left\": null,\n      \"right\": null\n    },\n    \"right\": {\n      \"val\": 7,\n      \"left\": null,\n      \"right\": null\n    }\n  },\n  \"right\": {\n    \"val\": 15,\n    \"left\": {\n      \"val\": 12,\n      \"left\": null,\n      \"right\": null\n    },\n    \"right\": {\n      \"val\": 20,\n      \"left\": null,\n      \"right\": null\n    }\n  }\n}"
+    },
+    {
+      "task_id": "hif_39_no_vowels_code_line",
+      "pillar": "instruction_following",
+      "passed": false,
+      "reason": "single_line_only",
+      "response_chars": 265,
+      "response_preview": "BK12|CP15|DT22|FL31|GR30 (Wait, let me re-calculate the sum and ascending order)\n\nLet's try:\n1. BK10\n2. CP15\n3. DT20\n4. FL25\n5. GR30\nSum: 10+15+20+25+30 = 100.\nAscending: 10 < 15 < 20 < 25 < 30.\nConsonants: B,K,C,P,D,T,F,L,G,R (All valid).\n\nBK10|CP15|DT20|FL25|GR30"
+    },
+    {
+      "task_id": "hif_40_exact_char_count_banner",
+      "pillar": "instruction_following",
+      "passed": false,
+      "reason": "length:28_outside_[36,44]",
+      "response_chars": 28,
+      "response_preview": "[OK] sandbox is ready [DONE]"
+    },
+    {
+      "task_id": "stem_01_raft_quorum",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 1386,
+      "response_preview": "To determine the minimum number of nodes required to commit new log entries in a Raft cluster, we must look at the concept of a **quorum** (or majority).\n\n1.  **Raft Consensus Mechanism**: Raft relies on a majority of nodes to reach consensus on log entries. A majority is defined as more than half of the total nodes in the cluster.\n2.  **Calculation for 7 nodes**: For a cluster of size $n = 7$, a "
+    },
+    {
+      "task_id": "stem_02_snapshot_isolation",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 1778,
+      "response_preview": "To determine which anomaly is possible under Snapshot Isolation (SI), let's evaluate the options based on the properties of SI:\n\n1.  **Snapshot Isolation (SI) Definition**: In SI, a transaction reads from a consistent snapshot of the database taken at the start of the transaction.\n2.  **Prevented Anomalies**:\n    *   **Dirty Reads**: Prevented because transactions only see committed data from thei"
+    },
+    {
+      "task_id": "stem_03_cache_bits",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:A",
+      "response_chars": 1452,
+      "response_preview": "To determine the number of bits for the tag, set index, and block offset, we follow these steps:\n\n1.  **Identify the Address Space:**\n    The CPU is 32-bit, so the total address length is **32 bits**.\n\n2.  **Calculate the Block Offset:**\n    The cache line size (block size) is 64 bytes.\n    The number of bits required to address every byte within a 64-byte block is $\\log_2(64) = 6$ bits.\n    **Blo"
+    },
+    {
+      "task_id": "stem_04_master_theorem",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:C",
+      "response_chars": 1425,
+      "response_preview": "To find the tight asymptotic bound of the recurrence $T(n) = 4T(n/2) + n^2 \\log n$ using the Master Theorem, we follow these steps:\n\n1.  **Identify the parameters:**\n    The recurrence is in the form $T(n) = aT(n/b) + f(n)$, where:\n    *   $a = 4$\n    *   $b = 2$\n    *   $f(n) = n^2 \\log n$\n\n2.  **Calculate $n^{\\log_b a}$:**\n    $n^{\\log_2 4} = n^2$.\n\n3.  **Compare $f(n)$ with $n^{\\log_b a}$:**\n  "
+    },
+    {
+      "task_id": "stem_05_gcm_nonce_reuse",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 1996,
+      "response_preview": "To understand why reusing a (key, nonce) pair in AES-GCM is catastrophic, we must look at the two components of the mode: the encryption mechanism and the authentication mechanism.\n\n1.  **Confidentiality (CTR Mode):** AES-GCM uses AES in Counter (CTR) mode for encryption. In CTR mode, the block cipher encrypts the nonce and a counter to produce a keystream, which is then XORed with the plaintext ("
+    },
+    {
+      "task_id": "stem_06_tcp_bdp",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:C",
+      "response_chars": 1441,
+      "response_preview": "To saturate a network link using TCP, the sender must be able to transmit data continuously without waiting for acknowledgments (ACKs). This requires the TCP receive window (and congestion window) to be at least as large as the **Bandwidth-Delay Product (BDP)**.\n\nThe BDP represents the amount of data \"in flight\" required to fill the pipe.\n\n**1. Identify the given parameters:**\n*   Bandwidth ($BW$)"
+    },
+    {
+      "task_id": "stem_07_amdahl",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 791,
+      "response_preview": "To calculate the maximum speedup using Amdahl's Law, we use the following formula:\n\n$S(n) = \\frac{1}{(1 - P) + \\frac{P}{n}}$\n\nWhere:\n*   $P$ is the proportion of the program that can be parallelized.\n*   $(1 - P)$ is the proportion of the program that is serial (the bottleneck).\n*   $n$ is the number of processors (cores).\n\n**Given values:**\n*   $P = 0.80$ (80% parallelizable)\n*   $1 - P = 0.20$ ("
+    },
+    {
+      "task_id": "stem_08_bayes_base_rate",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:A",
+      "response_chars": 1346,
+      "response_preview": "To find the probability that a person has the disease given a positive test result, we use Bayes' Theorem.\n\n**1. Identify the given probabilities:**\n*   $P(D)$ (Prior probability of disease) = $1\\% = 0.01$\n*   $P(D^c)$ (Probability of no disease) = $99\\% = 0.99$\n*   $P(+\\mid D)$ (Sensitivity/True Positive Rate) = $99\\% = 0.99$\n*   $P(+\\mid D^c)$ (False Positive Rate) = $1 - \\text{Specificity} = 1 "
+    },
+    {
+      "task_id": "stem_09_kv_cache_math",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:D",
+      "response_chars": 1783,
+      "response_preview": "To calculate the KV-cache memory consumption for one sequence, we follow these steps:\n\n1.  **Identify the parameters:**\n    *   Number of layers ($L$) = 32\n    *   Number of KV heads ($H_{kv}$) = 8\n    *   Head dimension ($d_{head}$) = 128\n    *   Sequence length ($S$) = 4096\n    *   Bytes per element ($B$) = 2 (for bf16)\n\n2.  **Calculate the number of elements per layer for K and V:**\n    The KV-"
+    },
+    {
+      "task_id": "stem_10_page_table_bits",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:C",
+      "response_chars": 1277,
+      "response_preview": "To determine the number of page-table levels, we follow these steps:\n\n1.  **Identify the Page Size and Offset:**\n    The page size is $4\\text{ KiB} = 2^{12}$ bytes.\n    Therefore, the **page offset** requires **12 bits**.\n\n2.  **Determine the bits available for the Page Table Indexing:**\n    The total virtual address is 48 bits.\n    Bits available for indexing page tables = Total bits - Offset bit"
+    },
+    {
+      "task_id": "stem_11_linearizability_vs_seq",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 1826,
+      "response_preview": "To understand the difference between Linearizability and Sequential Consistency, we must look at how they treat the dimension of **real time**.\n\n1.  **Sequential Consistency**: This is a consistency model where the result of any execution is the same as if the operations of all processors were executed in some sequential order, and the operations of each individual processor appear in this sequenc"
+    },
+    {
+      "task_id": "stem_12_shannon_entropy",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 843,
+      "response_preview": "To calculate the Shannon entropy $H(X)$ of a discrete source, we use the formula:\n$$H(X) = -\\sum_{i=1}^{n} p_i \\log_2(p_i)$$\n\nGiven the probabilities:\n- $p_1 = 1/2$\n- $p_2 = 1/4$\n- $p_3 = 1/8$\n- $p_4 = 1/8$\n\nWe calculate the individual terms $-p_i \\log_2(p_i)$:\n1. For $p_1 = 1/2$:\n   $$- (1/2) \\log_2(1/2) = -(1/2)(-1) = 1/2 = 0.5$$\n2. For $p_2 = 1/4$:\n   $$- (1/4) \\log_2(1/4) = -(1/4)(-2) = 2/4 = "
+    },
+    {
+      "task_id": "stem_13_planar_euler",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 532,
+      "response_preview": "To find the number of faces in a connected planar simple graph, we use Euler's formula for planar graphs:\n\n**Euler's Formula:**\n$V - E + F = 2$\n\nWhere:\n*   $V$ is the number of vertices.\n*   $E$ is the number of edges.\n*   $F$ is the number of faces (including the outer infinite face).\n\n**Given values:**\n*   $V = 12$\n*   $E = 20$\n\n**Calculation:**\nSubstitute the given values into the formula:\n$12 "
+    },
+    {
+      "task_id": "stem_14_ieee754_exact_int",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 2278,
+      "response_preview": "To determine the smallest positive integer that cannot be represented exactly in IEEE-754 single-precision (binary32) format, we must analyze the structure of the floating-point representation.\n\n1.  **IEEE-754 Single Precision Structure**:\n    *   **Sign bit**: 1 bit.\n    *   **Exponent**: 8 bits (biased).\n    *   **Significand (Mantissa)**: 23 explicit bits + 1 implicit leading bit (for normalize"
+    },
+    {
+      "task_id": "stem_15_unix_pipe_eof",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 1337,
+      "response_preview": "In POSIX Unix, a pipe is a unidirectional communication channel. The behavior of the `read()` system call on a pipe is governed by the state of the file descriptors associated with it:\n\n1.  **Blocking Behavior:** If the pipe buffer is empty but there is at least one open file descriptor referring to the **write-end** of the pipe, a `read()` call will block (wait) until more data is written or all "
+    },
+    {
+      "task_id": "stem_16_tls13_rtt",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 1664,
+      "response_preview": "In TLS 1.3, the handshake process has been significantly optimized compared to previous versions (like TLS 1.2).\n\n1.  **ClientHello**: The client sends a `ClientHello` message, which includes its supported cipher suites and a \"key share\" (the client's portion of the Diffie-Hellman exchange) in the first flight.\n2.  **ServerHello**: The server responds with a `ServerHello`, providing its own \"key s"
+    },
+    {
+      "task_id": "stem_17_eigen_trace_det",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:A",
+      "response_chars": 1320,
+      "response_preview": "To find the other two eigenvalues of the $3 \\times 3$ real symmetric matrix $A$, we use the fundamental properties of eigenvalues related to the trace and the determinant.\n\nLet the eigenvalues of $A$ be $\\lambda_1, \\lambda_2,$ and $\\lambda_3$. We are given:\n1. One eigenvalue is 4. Let $\\lambda_1 = 4$.\n2. The trace of $A$ is the sum of its eigenvalues: $\\text{tr}(A) = \\lambda_1 + \\lambda_2 + \\lambd"
+    },
+    {
+      "task_id": "stem_18_carnot_efficiency",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 916,
+      "response_preview": "To find the maximum work output of a Carnot heat engine, we use the principles of thermodynamics related to the Carnot efficiency.\n\n**1. Identify the given parameters:**\n*   Temperature of the hot reservoir ($T_H$) = 600 K\n*   Temperature of the cold reservoir ($T_C$) = 300 K\n*   Heat absorbed from the hot reservoir ($Q_H$) = 1000 J\n\n**2. Calculate the Carnot efficiency ($\\eta$):**\nThe efficiency "
+    },
+    {
+      "task_id": "stem_19_lorentz_factor",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 711,
+      "response_preview": "To find the Lorentz factor $\\gamma$, we use the given formula:\n$$\\gamma = \\frac{1}{\\sqrt{1 - \\frac{v^2}{c^2}}}$$\n\nGiven:\n$v = 0.6c$\n\n1.  **Calculate the ratio $\\frac{v}{c}$:**\n    $$\\frac{v}{c} = \\frac{0.6c}{c} = 0.6$$\n\n2.  **Square the ratio:**\n    $$\\left(\\frac{v}{c}\\right)^2 = (0.6)^2 = 0.36$$\n\n3.  **Subtract the squared ratio from 1:**\n    $$1 - \\left(\\frac{v}{c}\\right)^2 = 1 - 0.36 = 0.64$$\n\n"
+    },
+    {
+      "task_id": "stem_20_henderson_hasselbalch",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:C",
+      "response_chars": 723,
+      "response_preview": "To find the pH of a buffer solution, we use the **Henderson-Hasselbalch equation**:\n\n$$\\text{pH} = \\text{p}K_a + \\log\\left(\\frac{[\\text{A}^-]}{[\\text{HA}]}\\right)$$\n\nGiven information:\n1.  The $\\text{p}K_a$ of the weak acid is $4.76$.\n2.  The concentration of the conjugate base $[\\text{A}^-]$ is $10$ times the concentration of the acid $[\\text{HA}]$. This can be expressed as:\n    $$\\frac{[\\text{A}"
+    },
+    {
+      "task_id": "stem_21_enzyme_competitive",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 1745,
+      "response_preview": "To determine how a pure competitive inhibitor affects the kinetic parameters $V_{max}$ and $K_m$, we analyze the mechanism of inhibition:\n\n1.  **Mechanism**: In competitive inhibition, the inhibitor ($I$) structurally resembles the substrate ($S$) and competes for the same active site on the enzyme ($E$). The inhibitor can bind to the free enzyme to form an $EI$ complex, but it cannot bind to the "
+    },
+    {
+      "task_id": "stem_22_birthday_collision",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 1533,
+      "response_preview": "To determine the number of inputs needed to find a collision in a cryptographic hash function, we apply the principles of the **Birthday Paradox** (or Birthday Attack).\n\n1.  **The Problem Definition**: We have a hash function with an output space of size $N$. For a 128-bit hash function, $N = 2^{128}$. We want to find the number of inputs $k$ such that the probability of at least one collision $P("
+    },
+    {
+      "task_id": "stem_23_dijkstra_negative",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 2165,
+      "response_preview": "To understand why Dijkstra's algorithm fails with negative edge weights (even without negative cycles), we must look at its fundamental greedy assumption.\n\n1.  **The Greedy Assumption:** Dijkstra's algorithm operates on the principle of \"relaxation\" combined with a greedy selection. Once a vertex $u$ is extracted from the priority queue (the vertex with the minimum tentative distance), the algorit"
+    },
+    {
+      "task_id": "stem_24_bloom_filter",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 2068,
+      "response_preview": "To determine the correct statement about a standard (non-counting) Bloom filter, let's evaluate each option based on the fundamental properties of the data structure:\n\n1.  **Mechanism**: A Bloom filter uses a bit array of size $m$ and $k$ different hash functions. When an element is inserted, the $k$ bits corresponding to the hash values of that element are set to 1. To query an element, we check "
+    },
+    {
+      "task_id": "stem_25_hardy_weinberg",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:C",
+      "response_chars": 1099,
+      "response_preview": "To solve this problem, we use the Hardy-Weinberg equilibrium equations:\n1. $p + q = 1$\n2. $p^2 + 2pq + q^2 = 1$\n\nWhere:\n- $p$ is the frequency of the dominant allele (A).\n- $q$ is the frequency of the recessive allele (a).\n- $p^2$ is the frequency of the homozygous dominant genotype (AA).\n- $2pq$ is the frequency of the heterozygous genotype (Aa).\n- $q^2$ is the frequency of the homozygous recessi"
+    },
+    {
+      "task_id": "stem_26_markov_stationary",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:C",
+      "response_chars": 1150,
+      "response_preview": "To find the stationary probability $\\pi_0$ of a 2-state Markov chain, we use the transition probabilities provided.\n\nLet the states be 0 and 1. The transition probabilities are:\n- $P(0 \\to 1) = p_{01} = 0.2$\n- $P(0 \\to 0) = p_{00} = 1 - 0.2 = 0.8$\n- $P(1 \\to 0) = p_{10} = 0.6$\n- $P(1 \\to 1) = p_{11} = 1 - 0.6 = 0.4$\n\nThe stationary distribution $\\pi = [\\pi_0, \\pi_1]$ must satisfy the following equ"
+    },
+    {
+      "task_id": "stem_27_python_descriptor",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:C",
+      "response_chars": 1619,
+      "response_preview": "To determine the precedence of attribute lookup in Python, we follow the standard MRO (Method Resolution Order) and descriptor protocol rules. When accessing `obj.x`, the lookup follows this specific hierarchy:\n\n1.  **Data Descriptors in the Class Hierarchy:** Python first checks the class of the object (`type(obj)`) and its base classes for a **data descriptor** (an object that defines both `__ge"
+    },
+    {
+      "task_id": "stem_28_fibonacci_heap",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:A",
+      "response_chars": 2098,
+      "response_preview": "To determine the amortized time complexity of the `decrease-key` operation in a Fibonacci heap, we analyze the structure and the potential function used in its analysis.\n\n1.  **Structure of Fibonacci Heap**: A Fibonacci heap is a collection of heap-ordered trees. Unlike a binary heap, where `decrease-key` requires a \"bubble-up\" process that takes $O(\\log n)$ time, a Fibonacci heap uses a \"lazy\" ap"
+    },
+    {
+      "task_id": "stem_29_roofline_intensity",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:C",
+      "response_chars": 1173,
+      "response_preview": "To find the ridge-point arithmetic intensity of a machine, we use the concept of the \"ridge point\" (also known as the balance point or machine balance) in the Roofline Model.\n\nThe ridge point is the threshold of arithmetic intensity where a kernel transitions from being memory-bound to being compute-bound. It is defined as the ratio of the peak performance to the peak memory bandwidth.\n\n**1. Ident"
+    },
+    {
+      "task_id": "stem_30_np_reduction",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 1466,
+      "response_preview": "To prove that a decision problem $X$ is **NP-hard**, you must demonstrate that $X$ is \"at least as hard\" as any problem in the complexity class NP. \n\nThe standard method to achieve this is through a polynomial-time reduction from a known NP-complete problem $K$ to the problem $X$ being studied. \n\n1.  **The Logic of Reduction ($K \\le_p X$):** If we can transform any instance of a known hard problem"
+    },
+    {
+      "task_id": "stem_31_rank_nullity",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:C",
+      "response_chars": 703,
+      "response_preview": "To find the dimension of the image (column space) of the linear transformation $T$, we use the **Rank-Nullity Theorem**.\n\nThe Rank-Nullity Theorem states that for any linear transformation $T: V \\to W$:\n$$\\dim(\\text{domain } V) = \\dim(\\text{null space of } T) + \\dim(\\text{image of } T)$$\n\nGiven the parameters in the problem:\n1. The domain is $\\mathbb{R}^7$, so $\\dim(V) = 7$.\n2. The dimension of th"
+    },
+    {
+      "task_id": "stem_32_kraft_inequality",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:A",
+      "response_chars": 1186,
+      "response_preview": "To determine if a binary prefix-free code exists with given codeword lengths, we use the **Kraft's Inequality**.\n\nKraft's Inequality states that for a set of codeword lengths $l_1, l_2, \\dots, l_n$ in a binary alphabet, a prefix-free code exists if and only if:\n$$\\sum_{i=1}^{n} 2^{-l_i} \\leq 1$$\n\nGiven the lengths: $l_1=1, l_2=2, l_3=3, l_4=4, l_5=4$.\n\nWe calculate the sum:\n1. $2^{-1} = \\frac{1}{2"
+    },
+    {
+      "task_id": "stem_33_cap_partition",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 1690,
+      "response_preview": "The CAP theorem states that in the presence of a network partition (**P**), a distributed system must choose between Consistency (**C**) and Availability (**A**).\n\n1.  **Consistency (C):** In the context of the CAP theorem, this specifically refers to **Linearizability** (or strong consistency). This ensures that every read receives the most recent write or an error. If a partition occurs, a syste"
+    },
+    {
+      "task_id": "stem_34_dapo_grpo_degenerate",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 1592,
+      "response_preview": "In Group Relative Policy Optimization (GRPO), the advantage $A_i$ for a completion $i$ within a group of size $G$ is calculated by normalizing the rewards $r_i$ within that group. Specifically, the advantage is typically computed as:\n\n$$A_i = \\frac{r_i - \\text{mean}(r_1, \\dots, r_G)}{\\text{std}(r_1, \\dots, r_G)}$$\n\nIf all $G$ sampled completions receive the exact same reward $r_i = c$ for all $i \\"
+    },
+    {
+      "task_id": "stem_35_sql_btree_composite",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:C",
+      "response_chars": 1831,
+      "response_preview": "To determine which query cannot effectively use the index prefix, we must apply the **Leftmost Prefix Rule** for B-tree composite indexes.\n\nA composite index on `(A, B, C)` is structured as a sorted list where the data is first sorted by `A`, then by `B` within each `A`, and then by `C` within each `B`. For a database engine to perform an index seek (traversing the tree to a specific starting poin"
+    },
+    {
+      "task_id": "stem_36_maxflow_mincut",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 1829,
+      "response_preview": "To determine which condition guarantees that a flow $f$ is a maximum $s-t$ flow in a flow network, we evaluate the options based on the Max-Flow Min-Cut Theorem and the properties of the Ford-Fulkerson algorithm.\n\n1.  **The Ford-Fulkerson Method:** This algorithm works by repeatedly finding an augmenting path in the residual network $G_f$. The algorithm terminates when no more augmenting paths can"
+    },
+    {
+      "task_id": "stem_37_false_sharing",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 1572,
+      "response_preview": "To understand **false sharing**, we must look at how modern CPUs manage memory via caches.\n\n1.  **Cache Lines:** CPUs do not load individual bytes from RAM; they load data in chunks called **cache lines** (typically 64 bytes).\n2.  **Cache Coherence:** When multiple cores work on data, the hardware uses a coherence protocol (like MESI) to ensure that if one core modifies a value, all other cores ho"
+    },
+    {
+      "task_id": "stem_38_gibbs_free_energy",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:C",
+      "response_chars": 1142,
+      "response_preview": "To determine the spontaneity of a chemical reaction at constant temperature ($T$) and pressure ($P$), we use the Gibbs free energy equation:\n\n$$\\Delta G = \\Delta H - T\\Delta S$$\n\nA reaction is thermodynamically spontaneous when $\\Delta G < 0$.\n\nGiven the parameters in the problem:\n1.  $\\Delta H < 0$ (The reaction is exothermic).\n2.  $\\Delta S > 0$ (The reaction results in an increase in entropy).\n"
+    },
+    {
+      "task_id": "stem_39_oauth_pkce",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 1985,
+      "response_preview": "To understand what PKCE (Proof Key for Code Exchange) prevents, we must look at the specific vulnerability it addresses in the OAuth 2.0 Authorization Code flow for \"public clients.\"\n\n1.  **The Vulnerability:** Public clients (like mobile apps or CLI tools) cannot securely store a `client_secret`. In a standard Authorization Code flow, an attacker can intercept the `authorization_code` sent from t"
+    },
+    {
+      "task_id": "stem_40_amortized_dynamic_array",
+      "pillar": "general_knowledge",
+      "passed": true,
+      "reason": "matched:B",
+      "response_chars": 1793,
+      "response_preview": "To determine the amortized cost of an `append` operation in a dynamic array that doubles its capacity, we analyze the total work done over a sequence of $n$ operations.\n\n1.  **Cost Analysis**:\n    *   Most `append` operations take $O(1)$ time (simply inserting the element into an available slot).\n    *   When the array is full, a resize occurs. This involves allocating a new array of size $2k$ and"
+    },
+    {
+      "task_id": "htool_01_query_metrics_nested",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:1_calls",
+      "response_chars": 246,
+      "response_preview": "{\"calls\": [{\"tool\": \"query_metrics\", \"arguments\": {\"service\": \"checkout-api\", \"metric\": \"p99_ms\", \"window\": {\"start_iso\": \"2026-06-01T00:00:00Z\", \"end_iso\": \"2026-06-01T06:00:00Z\"}, \"aggregation\": \"max\", \"region\": \"eu-west-1\"}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_02_deploy_canary_dryrun",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:1_calls",
+      "response_chars": 233,
+      "response_preview": "{\"calls\": [{\"tool\": \"deploy_release\", \"arguments\": {\"service\": \"auth-svc\", \"version\": \"3.14.2\", \"environment\": \"prod\", \"rollout\": {\"strategy\": \"canary\", \"canary_percent\": 15, \"pause_minutes\": 20}, \"dry_run\": true}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_03_deploy_blue_green_omit_defaults",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:1_calls",
+      "response_chars": 185,
+      "response_preview": "{\"calls\": [{\"tool\": \"deploy_release\", \"arguments\": {\"service\": \"search-indexer\", \"version\": \"1.9.0\", \"environment\": \"staging\", \"rollout\": {\"strategy\": \"blue_green\"}}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_04_search_incidents_multi_sev",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:1_calls",
+      "response_chars": 166,
+      "response_preview": "{\"calls\": [{\"tool\": \"search_incidents\", \"arguments\": {\"status\": \"open\", \"severities\": [\"sev1\", \"sev2\"], \"service\": \"payments-ledger\", \"limit\": 25}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_05_create_ticket_parent_labels",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:1_calls",
+      "response_chars": 230,
+      "response_preview": "{\"calls\": [{\"tool\": \"create_ticket\", \"arguments\": {\"project\": \"SEC\", \"title\": \"Rotate webhook HMAC keys\", \"priority\": \"p1\", \"assignees\": [\"alice\", \"bob\"], \"labels\": [\"crypto\", \"urgent\"], \"parent_id\": \"SEC-100\"}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_06_sql_report_nested_params",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:1_calls",
+      "response_chars": 238,
+      "response_preview": "{\"calls\": [{\"tool\": \"run_sql_report\", \"arguments\": {\"database\": \"analytics_prod\", \"report_name\": \"monthly_churn\", \"params\": {\"year\": 2026, \"min_arr\": 5000, \"include_trials\": false}, \"format\": \"csv\", \"timeout_sec\": 120}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_07_schedule_maintenance_drain",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:1_calls",
+      "response_chars": 249,
+      "response_preview": "{\"calls\": [{\"tool\": \"schedule_maintenance\", \"arguments\": {\"cluster_id\": \"k8s-prod-04\", \"window\": {\"start_iso\": \"2026-07-04T02:00:00Z\", \"duration_minutes\": 90}, \"drain_nodes\": true, \"notify_channels\": [\"#ops-alerts\", \"#platform\"]}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_08_access_policy_deny_expiry",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:1_calls",
+      "response_chars": 231,
+      "response_preview": "{\"calls\": [{\"tool\": \"update_access_policy\", \"arguments\": {\"principal\": \"svc-export-bot\", \"resource\": \"s3://audit-vault/*\", \"actions\": [\"delete\", \"write\"], \"effect\": \"deny\", \"expires_iso\": \"2026-12-31T23:59:59Z\"}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_09_notification_urgent_pagerduty",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:1_calls",
+      "response_chars": 177,
+      "response_preview": "{\"calls\": [{\"tool\": \"send_notification\", \"arguments\": {\"channel\": \"pagerduty\", \"target\": \"oncall-db\", \"message\": \"Primary replica lag > 30s\", \"urgent\": true}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_10_metrics_omit_optional_region",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:1_calls",
+      "response_chars": 188,
+      "response_preview": "{\"calls\": [{\"tool\": \"query_metrics\", \"arguments\": {\"service\": \"billing-worker\", \"metric\": \"err_rate\", \"window\": {\"start_iso\": \"2026-08-10T12:00:00Z\", \"end_iso\": \"2026-08-10T13:00:00Z\"}}}]}"
+    },
+    {
+      "task_id": "htool_11_incidents_omit_optional",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:1_calls",
+      "response_chars": 119,
+      "response_preview": "{\"calls\": [{\"tool\": \"search_incidents\", \"arguments\": {\"status\": \"resolved\", \"severities\": [\"sev3\"]}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_12_access_policy_permanent_allow",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:1_calls",
+      "response_chars": 185,
+      "response_preview": "{\"calls\": [{\"tool\": \"update_access_policy\", \"arguments\": {\"principal\": \"group:auditors\", \"resource\": \"db://ledger/snapshots\", \"actions\": [\"read\"], \"effect\": \"allow\"}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_13_chain_metrics_then_alert",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:2_calls",
+      "response_chars": 359,
+      "response_preview": "{\"calls\": [{\"tool\": \"query_metrics\", \"arguments\": {\"service\": \"inference-gw\", \"metric\": \"cpu_pct\", \"window\": {\"start_iso\": \"2026-06-05T10:00:00Z\", \"end_iso\": \"2026-06-05T11:00:00Z\"}, \"aggregation\": \"p95\"}}, {\"tool\": \"send_notification\", \"arguments\": {\"channel\": \"slack\", \"target\": \"#ml-infra\", \"message\": \"Checking inference-gw CPU spike\"}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_14_chain_incident_and_ticket",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:2_calls",
+      "response_chars": 274,
+      "response_preview": "{\"calls\": [{\"tool\": \"search_incidents\", \"arguments\": {\"status\": \"open\", \"severities\": [\"sev1\"], \"service\": \"edge-proxy\"}}, {\"tool\": \"create_ticket\", \"arguments\": {\"project\": \"OPS\", \"title\": \"Edge proxy 502 surge\", \"priority\": \"p0\", \"assignees\": [\"dana\"]}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_15_chain_staging_then_prod_dryrun",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:2_calls",
+      "response_chars": 390,
+      "response_preview": "{\"calls\": [{\"tool\": \"deploy_release\", \"arguments\": {\"service\": \"billing-api\", \"version\": \"4.0.0\", \"environment\": \"staging\", \"rollout\": {\"strategy\": \"all_at_once\"}}}, {\"tool\": \"deploy_release\", \"arguments\": {\"service\": \"billing-api\", \"version\": \"4.0.0\", \"environment\": \"prod\", \"rollout\": {\"strategy\": \"canary\", \"canary_percent\": 10, \"pause_minutes\": 10}, \"dry_run\": true}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_16_chain_revoke_ticket_notify",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:3_calls",
+      "response_chars": 457,
+      "response_preview": "{\"calls\": [{\"tool\": \"update_access_policy\", \"arguments\": {\"principal\": \"contractor-7\", \"resource\": \"repo://core/*\", \"actions\": [\"read\", \"write\"], \"effect\": \"deny\"}}, {\"tool\": \"create_ticket\", \"arguments\": {\"project\": \"SEC\", \"title\": \"Offboard contractor-7\", \"priority\": \"p1\", \"assignees\": [\"sec-lead\"]}}, {\"tool\": \"send_notification\", \"arguments\": {\"channel\": \"email\", \"target\": \"audit@corp.io\", \"mes"
+    },
+    {
+      "task_id": "htool_17_chain_maint_then_slack",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:2_calls",
+      "response_chars": 343,
+      "response_preview": "{\"calls\": [{\"tool\": \"schedule_maintenance\", \"arguments\": {\"cluster_id\": \"gpu-cluster-b\", \"window\": {\"start_iso\": \"2026-09-01T04:00:00Z\", \"duration_minutes\": 45}, \"drain_nodes\": false}}, {\"tool\": \"send_notification\", \"arguments\": {\"channel\": \"slack\", \"target\": \"#gpu-users\", \"message\": \"GPU cluster B maintenance at 04:00Z\"}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_18_chain_sql_and_email",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:2_calls",
+      "response_chars": 309,
+      "response_preview": "{\"calls\": [{\"tool\": \"run_sql_report\", \"arguments\": {\"database\": \"finance_dw\", \"report_name\": \"daily_revenue\", \"params\": {\"day\": \"2026-06-15\"}, \"format\": \"csv\"}}, {\"tool\": \"send_notification\", \"arguments\": {\"channel\": \"email\", \"target\": \"cfo@corp.io\", \"message\": \"Daily revenue CSV queued\"}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_19_chain_two_region_metrics",
+      "pillar": "tool_use",
+      "passed": false,
+      "reason": "json_decode_error:Expecting ',' delimiter",
+      "response_chars": 465,
+      "response_preview": "{\"calls\": [{\"tool\": \"query_metrics\", \"arguments\": {\"service\": \"cache-node\", \"metric\": \"mem_bytes\", \"window\": {\"start_iso\": \"2026-06-10T00:00:00Z\", \"end_iso\": \"2026-06-10T01:00:00Z\"}, \"aggregation\": \"avg\", \"region\": \"us-east-1\"}}, \"tool\": \"query_metrics\", \"arguments\": {\"service\": \"cache-node\", \"metric\": \"mem_bytes\", \"window\": {\"start_iso\": \"2026-06-10T00:00:00Z\", \"end_iso\": \"2026-06-10T01:00:00Z\"},"
+    },
+    {
+      "task_id": "htool_20_chain_search_deploy_notify",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:3_calls",
+      "response_chars": 424,
+      "response_preview": "{\"calls\": [{\"tool\": \"search_incidents\", \"arguments\": {\"status\": \"mitigated\", \"severities\": [\"sev2\"], \"service\": \"orders-api\"}}, {\"tool\": \"deploy_release\", \"arguments\": {\"service\": \"orders-api\", \"version\": \"2.8.1\", \"environment\": \"prod\", \"rollout\": {\"strategy\": \"blue_green\"}}}, {\"tool\": \"send_notification\", \"arguments\": {\"channel\": \"slack\", \"target\": \"#releases\", \"message\": \"Deployed orders-api 2.8"
+    },
+    {
+      "task_id": "htool_21_chain_two_access_policies",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:2_calls",
+      "response_chars": 336,
+      "response_preview": "{\"calls\": [{\"tool\": \"update_access_policy\", \"arguments\": {\"principal\": \"svc-ingest\", \"resource\": \"bucket://raw-events/*\", \"actions\": [\"write\"], \"effect\": \"allow\"}}, {\"tool\": \"update_access_policy\", \"arguments\": {\"principal\": \"svc-ingest\", \"resource\": \"bucket://raw-events/*\", \"actions\": [\"delete\"], \"effect\": \"deny\"}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_22_chain_sql_and_ticket",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:2_calls",
+      "response_chars": 296,
+      "response_preview": "{\"calls\": [{\"tool\": \"run_sql_report\", \"arguments\": {\"database\": \"identity_db\", \"report_name\": \"orphaned_accounts\", \"params\": {}}}, {\"tool\": \"create_ticket\", \"arguments\": {\"project\": \"IAM\", \"title\": \"Clean up orphaned accounts\", \"priority\": \"p2\", \"assignees\": [\"eve\", \"frank\"]}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_23_chain_two_tickets",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:2_calls",
+      "response_chars": 347,
+      "response_preview": "{\"calls\": [{\"tool\": \"create_ticket\", \"arguments\": {\"project\": \"BACKEND\", \"title\": \"Patch SSRF filter\", \"priority\": \"p1\", \"assignees\": [\"maya\"], \"parent_id\": \"REL-50\"}}, {\"tool\": \"create_ticket\", \"arguments\": {\"project\": \"QA\", \"title\": \"Add SSRF regression tests\", \"priority\": \"p2\", \"assignees\": [\"liam\"], \"parent_id\": \"REL-50\"}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_24_chain_metrics_maint_page",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:3_calls",
+      "response_chars": 544,
+      "response_preview": "{\"calls\": [{\"tool\": \"query_metrics\", \"arguments\": {\"service\": \"edge-db\", \"metric\": \"err_rate\", \"window\": {\"start_iso\": \"2026-07-01T00:00:00Z\", \"end_iso\": \"2026-07-01T00:30:00Z\"}, \"aggregation\": \"max\"}}, {\"tool\": \"schedule_maintenance\", \"arguments\": {\"cluster_id\": \"edge-db-c1\", \"window\": {\"start_iso\": \"2026-07-01T01:00:00Z\", \"duration_minutes\": 30}, \"drain_nodes\": true}}, {\"tool\": \"send_notificatio"
+    },
+    {
+      "task_id": "htool_25_clarify_deploy_missing_version",
+      "pillar": "tool_use",
+      "passed": false,
+      "reason": "expected_clarify_no_calls,got=[{'tool': 'deploy_release', 'arguments': {'service': 'payments-api', 'version': 'latest', 'environment': 'prod', 'rollout': {'strategy': 'blue_green'}}}]",
+      "response_chars": 201,
+      "response_preview": "{\"calls\": [{\"tool\": \"deploy_release\", \"arguments\": {\"service\": \"payments-api\", \"version\": \"latest\", \"environment\": \"prod\", \"rollout\": {\"strategy\": \"blue_green\"}}}], \"clarify\": {\"missing\": [\"version\"]}}"
+    },
+    {
+      "task_id": "htool_26_clarify_metrics_missing_window",
+      "pillar": "tool_use",
+      "passed": false,
+      "reason": "expected_clarify_no_calls,got=[{'tool': 'query_metrics', 'arguments': {'service': 'checkout-api', 'metric': 'p99_ms', 'region': 'us-east-1'}}]",
+      "response_chars": 159,
+      "response_preview": "{\"calls\": [{\"tool\": \"query_metrics\", \"arguments\": {\"service\": \"checkout-api\", \"metric\": \"p99_ms\", \"region\": \"us-east-1\"}}], \"clarify\": {\"missing\": [\"window\"]}}"
+    },
+    {
+      "task_id": "htool_27_clarify_ticket_missing_assignees",
+      "pillar": "tool_use",
+      "passed": false,
+      "reason": "expected_clarify_no_calls,got=[{'tool': 'create_ticket', 'arguments': {'project': 'INFRA', 'title': 'Investigate NAT gateway drops', 'priority': 'p1'}}]",
+      "response_chars": 150,
+      "response_preview": "{\"calls\": [{\"tool\": \"create_ticket\", \"arguments\": {\"project\": \"INFRA\", \"title\": \"Investigate NAT gateway drops\", \"priority\": \"p1\"}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_28_clarify_maint_missing_drain",
+      "pillar": "tool_use",
+      "passed": false,
+      "reason": "expected_clarify_no_calls,got=[{'tool': 'schedule_maintenance', 'arguments': {'cluster_id': 'prod-eu-2', 'window': {'start_iso': '2026-10-10T03:00:00Z', 'duration_minutes': 60}, 'drain_nodes': False}}]",
+      "response_chars": 199,
+      "response_preview": "{\"calls\": [{\"tool\": \"schedule_maintenance\", \"arguments\": {\"cluster_id\": \"prod-eu-2\", \"window\": {\"start_iso\": \"2026-10-10T03:00:00Z\", \"duration_minutes\": 60}, \"drain_nodes\": false}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_29_clarify_policy_missing_effect",
+      "pillar": "tool_use",
+      "passed": false,
+      "reason": "expected_clarify_no_calls,got=[{'tool': 'update_access_policy', 'arguments': {'principal': 'svc-ml', 'resource': 's3://datasets-prod/*', 'actions': ['read', 'list'], 'effect': 'allow'}}]",
+      "response_chars": 184,
+      "response_preview": "{\"calls\": [{\"tool\": \"update_access_policy\", \"arguments\": {\"principal\": \"svc-ml\", \"resource\": \"s3://datasets-prod/*\", \"actions\": [\"read\", \"list\"], \"effect\": \"allow\"}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_30_clarify_notify_missing_target",
+      "pillar": "tool_use",
+      "passed": false,
+      "reason": "expected_clarify_no_calls,got=[{'tool': 'send_notification', 'arguments': {'channel': 'slack', 'target': 'slack', 'message': 'Production database failover started', 'urgent': True}}]",
+      "response_chars": 180,
+      "response_preview": "{\"calls\": [{\"tool\": \"send_notification\", \"arguments\": {\"channel\": \"slack\", \"target\": \"slack\", \"message\": \"Production database failover started\", \"urgent\": true}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_31_clarify_incidents_missing_severities",
+      "pillar": "tool_use",
+      "passed": false,
+      "reason": "expected_clarify_no_calls,got=[{'tool': 'search_incidents', 'arguments': {'status': 'open', 'service': 'billing-api'}}]",
+      "response_chars": 117,
+      "response_preview": "{\"calls\": [{\"tool\": \"search_incidents\", \"arguments\": {\"status\": \"open\", \"service\": \"billing-api\"}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_32_clarify_sql_missing_database",
+      "pillar": "tool_use",
+      "passed": false,
+      "reason": "expected_clarify_no_calls,got=[{'tool': 'run_sql_report', 'arguments': {'database': 'unknown', 'report_name': 'weekly_signups', 'params': {'week': 22}, 'format': 'json'}}]",
+      "response_chars": 190,
+      "response_preview": "{\"calls\": [{\"tool\": \"run_sql_report\", \"arguments\": {\"database\": \"unknown\", \"report_name\": \"weekly_signups\", \"params\": {\"week\": 22}, \"format\": \"json\"}}], \"clarify\": {\"missing\": [\"database\"]}}"
+    },
+    {
+      "task_id": "htool_33_clarify_deploy_missing_strategy",
+      "pillar": "tool_use",
+      "passed": false,
+      "reason": "expected_clarify_no_calls,got=[{'tool': 'deploy_release', 'arguments': {'service': 'api-gateway', 'version': '5.2.0', 'environment': 'prod'}}]",
+      "response_chars": 140,
+      "response_preview": "{\"calls\": [{\"tool\": \"deploy_release\", \"arguments\": {\"service\": \"api-gateway\", \"version\": \"5.2.0\", \"environment\": \"prod\"}}], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_34_clarify_maint_missing_start",
+      "pillar": "tool_use",
+      "passed": false,
+      "reason": "expected_clarify_no_calls,got=[{'tool': 'schedule_maintenance', 'arguments': {'cluster_id': 'db-primary-1', 'window': {'start_iso': None, 'duration_minutes': 120}, 'drain_nodes': True}}]",
+      "response_chars": 213,
+      "response_preview": "{\"calls\": [{\"tool\": \"schedule_maintenance\", \"arguments\": {\"cluster_id\": \"db-primary-1\", \"window\": {\"start_iso\": null, \"duration_minutes\": 120}, \"drain_nodes\": true}}], \"clarify\": {\"missing\": [\"window.start_iso\"]}}"
+    },
+    {
+      "task_id": "htool_35_abstain_concept_canary",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:abstain",
+      "response_chars": 30,
+      "response_preview": "{\"calls\": [], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_36_abstain_unsupported_dns",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:abstain",
+      "response_chars": 30,
+      "response_preview": "{\"calls\": [], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_37_abstain_code_review",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:abstain",
+      "response_chars": 30,
+      "response_preview": "{\"calls\": [], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_38_abstain_unsupported_ssh",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:abstain",
+      "response_chars": 30,
+      "response_preview": "{\"calls\": [], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_39_abstain_unsupported_billing",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:abstain",
+      "response_chars": 30,
+      "response_preview": "{\"calls\": [], \"clarify\": null}"
+    },
+    {
+      "task_id": "htool_40_abstain_concept_slo",
+      "pillar": "tool_use",
+      "passed": true,
+      "reason": "matched:abstain",
+      "response_chars": 30,
+      "response_preview": "{\"calls\": [], \"clarify\": null}"
+    }
+  ]
+}
