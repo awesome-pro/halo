@@ -32,7 +32,7 @@ Measured via `python scripts/benchmarks/reference/compare.py run mistral-small-4
   - Active clock: `3,593.2` → **`43,103.4` rows/s** (**`11.9957×`**, `+1099.57%`; `27.83 s → 2.32 s`).
   - Whole launch-to-exit: **`40.3 s → 14.7 s` (`2.74×`)**, saving `25.6 s` vs `25.5 s` active-clock reduction (head warm-up `14.6 s`, warm-up/median `0.99`; total CPU-seconds `352.9 s → 9.25 s`, `38.1×` reduction; CPU-sec/CPU `0.79 → 0.25`).
   - Checks: `inputs ok`, `batch_digests ok`, `cold_launches ok`, `whole_launch ok` on all 3 repeats (`kit_modified: false`, `verdict.pass: true`).
-- **Supporting modularity evidence — `mistral-small-4-tokenization-cpu16` (whole sample) & 6-family parity:**
+- **Supporting modularity evidence — `mistral-small-4-tokenization-cpu16` (whole sample, commit `68ae6a4cab8e`) & 6-family parity:**
   - Active clock: `2,692,616.4` → **`48,428,039.1` text-tokens/s** (**`17.9855×`**, `+1698.55%`; `38.86 s → 2.16 s`).
   - Whole launch-to-exit: **`60.9 s → 24.8 s` (`2.46×`)**, saving `36.1 s` of the `36.7 s` active-clock reduction (warm-up/median `1.08`, CPU-sec/CPU `0.74 → 0.36`; all 4 checks pass on all 3 repeats).
   - Bit-identical SHA-256 `batch_digests` verified across 6 model families (Mistral Small 4, GPT-OSS-20B, Nemotron-3.5, Inkling-2-Mini, Qwen3-8B, Gemma-4-26B), plus `17/17` differential Unicode fuzz suites (`0` mismatches across all 2,927 BMP codepoints, 5 real Hub tokenizers × 1,074 adversarial cases, and 78,012 BPE stress cases) and `111/111` repository convention tests (`4,145` subtests).
