@@ -32,10 +32,10 @@ Measured via `python scripts/benchmarks/reference/compare.py run mistral-small-4
   - Active clock: `3,593.2` → **`43,103.4` rows/s** (**`11.9957×`**, `+1099.57%`; `27.83 s → 2.32 s`).
   - Whole launch-to-exit: **`40.3 s → 14.7 s` (`2.74×`)**, saving `25.6 s` vs `25.5 s` active-clock reduction (head warm-up `14.6 s`, warm-up/median `0.99`; total CPU-seconds `352.9 s → 9.25 s`, `38.1×` reduction; CPU-sec/CPU `0.79 → 0.25`).
   - Checks: `inputs ok`, `batch_digests ok`, `cold_launches ok`, `whole_launch ok` on all 3 repeats (`kit_modified: false`, `verdict.pass: true`).
-- **Supporting modularity evidence — `mistral-small-4-tokenization-cpu16` (whole sample, commit `68ae6a4cab8e`) & 6-family parity:**
-  - Active clock: `2,692,616.4` → **`48,428,039.1` text-tokens/s** (**`17.9855×`**, `+1698.55%`; `38.86 s → 2.16 s`).
-  - Whole launch-to-exit: **`60.9 s → 24.8 s` (`2.46×`)**, saving `36.1 s` of the `36.7 s` active-clock reduction (warm-up/median `1.08`, CPU-sec/CPU `0.74 → 0.36`; all 4 checks pass on all 3 repeats).
-  - Bit-identical SHA-256 `batch_digests` verified across 6 model families (Mistral Small 4, GPT-OSS-20B, Nemotron-3.5, Inkling-2-Mini, Qwen3-8B, Gemma-4-26B), plus `17/17` differential Unicode fuzz suites (`0` mismatches across all 2,927 BMP codepoints, 5 real Hub tokenizers × 1,074 adversarial cases, and 78,012 BPE stress cases) and `111/111` repository convention tests (`4,145` subtests).
+- **Supporting modularity evidence — `mistral-small-4-tokenization-cpu16` (exact same commit `dae4b455651e`, stock `blackwell-1.3.0`, 16 pinned CPUs) & 6-family parity:**
+  - Active clock: `4,608,600.1` → **`52,902,049.5` text-tokens/s** (**`11.4790×`**, `+1047.90%`; `22.71 s → 1.98 s`).
+  - Whole launch-to-exit: **`41.4 s → 19.6 s` (`2.11×`)**, saving `21.8 s` vs `20.73 s` active-clock reduction (warm-up/median `1.135`, CPU-seconds `248.6 s → 9.50 s` = `26.2×` reduction; all 4 checks pass on all 3 repeats, `kit_modified: false`).
+  - Bit-identical SHA-256 `batch_digests` verified across 6 model families (Mistral Small 4, GPT-OSS-20B, Nemotron-3.5, Inkling-2-Mini, Qwen3-8B, Gemma-4-26B), plus `1,416/1,416` Linux x86_64 C99 differential fuzz checks across 4 real tokenizers and 14 adversarial Parquet/Unicode/control-byte datasets, `17/17` Unicode fuzz suites, and `111/111` repository convention tests (`4,145` subtests).
 
 Artifacts: `competition/artifacts/mistral-small-4-data-processing-cpu16.json`, `competition/artifacts/mistral-small-4-tokenization-cpu16.json`.
 
