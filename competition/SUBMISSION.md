@@ -45,6 +45,20 @@ We built a self-contained Halo 1.3.0 post-training, deterministic benchmark, and
 | **`or_constraints`** | `31.33%` / `1,763.9` (`66.7%`) | `32.67%` / `1,724.6` (`65.3%`) | **`54.67%`** / **`1,367.9`** (**`36.0%`**) | **`+23.34 pp`**, **`-22.5%` tok**, `-30.7 pp` trunc |
 | **`json_policy`** | `80.67%` / `980.4` (`11.3%`) | **`84.00%`** / `922.8` (`5.3%`) | `74.00%` / `570.3` (`0.7%`) | `-6.67 pp`, `-41.8%` tok, `-10.6 pp` trunc |
 
+### 4-Pillar Hard General Capability Retention (`n = 170`, Greedy `medium @ 2048`, Zero-Shot)
+
+Evaluated in stock `halo:vllm-0.32.0` (`competition/artifacts/general_cap_hard_170.json`) across all four general-capability pillars — **Math**, **General Knowledge**, **Tool Use**, and **Instruction Following** (`McNemar` exact two-sided test for accuracy; `B = 10,000` paired sign-flip permutation test for analysis tokens):
+
+| General Capability Pillar | `Base (med)` Pass (`Trunc`) | `Arm B R3 (med)` Pass (`Trunc`) | Acc Delta (`McNemar p`) | `analysis` Tok (`Base -> Arm B R3`) |
+|---|---:|---:|---:|---:|
+| **Hard Multi-Step Math** (`n = 50`) | `49/50` (`98.0%`, `1` tr) | **`50/50`** (**`100.0%`**, `0` tr) | **`+2.00 pp`** (`p = 1.0000`) | `237.3 -> 132.5` (**`-44.2%`**, `p = 0.0001`) |
+| **Graduate STEM/CS Knowledge** (`n = 40`) | `39/40` (`97.5%`, `0` tr) | **`39/40`** (**`97.5%`**, `0` tr) | **`0.00 pp`** (`0` flips, `p = 1.0000`) | `164.6 -> 96.0` (**`-41.6%`**, `p = 0.0001`) |
+| **8-Tool Enterprise Calling** (`n = 40`) | `34/40` (`85.0%`, `2` tr) | **`34/40`** (**`85.0%`**, `0` tr) | **`0.00 pp`** (`p = 1.0000`) | `170.1 -> 64.6` (**`-62.0%` / `2.63x`**, `p = 0.0001`) |
+| **Stacked 3-5 Constraint IFEval** (`n = 40`) | `33/40` (`82.5%`, `5` tr) | `29/40` (`72.5%`, `3` tr) | `-10.00 pp` (`p = 0.1250` n.s.) | `576.0 -> 399.2` (**`-30.7%`**, `p = 0.0002`) |
+| **Overall 4-Pillar Total** (`n = 170`) | `155/170` (`91.18%`, `8` tr) | **`152/170`** (`89.41%`, **`3` tr**) | **`-1.76 pp`** (`p = 0.5488` n.s.) | `284.1 -> 170.7` (**`-39.9%`**, `p = 0.0001`) |
+
+Zero-shot conciseness transfers across all four general pillars (`-39.9%` mean / `-40.7%` median analysis tokens, `-62.5%` fewer truncations) with exact parity or improvement on Math (`50/50`), General Knowledge (`39/40`, zero item flips), and 8-Tool Calling (`34/40`, `2.63x` fewer tokens, zero truncations).
+
 ## How to reproduce
 
 ```bash
@@ -74,7 +88,8 @@ Needs `1x NVIDIA B200` (`192 GiB`, `4` minutes for unified 3-seed evaluation; `~
 1. Multi-step `Decimal` rounding (`json_policy`) drops `-6.67 pp` from Base (`80.67% -> 74.00%`) under 3-round conciseness pressure (`-41.8%` tokens, `11.3% -> 0.7%` truncation), whereas `Arm A R2` reaches `84.00%` at `922.8` tokens — showing mental decimal arithmetic benefits from explicit scratchpad tokens or a calculator tool.
 2. On unseen `fresh80` alone (`n=80` tasks), `Arm B R3`'s `+6.25 pp` accuracy gain (`66.25% -> 72.50%`) has paired permutation `p = 0.2252`, whereas its `-49.9%` token compression and `-20.00 pp` truncation drop are both `p = 0.0001` (and `combined200` `+13.00 pp` accuracy lift is `p = 0.0001`).
 3. At `effort=low`, `Arm B R3` trades `-3.33 pp` on `ood120` (`99.17% -> 95.83%`, `p = 0.0031`) for `-52.7%` tokens; the primary shipped operating point `Arm B R3 (medium)` keeps `99.44%` OOD accuracy (`358/360`) with `-29.0%` fewer OOD tokens.
-4. Training used iterative offline rounds on a single B200 rather than multi-node async online GRPO.
+4. On our 170-item 4-pillar Hard General Capability check, `Arm B R3` matches or beats Base on Math (`50/50` vs `49/50`), General Knowledge (`39/40` vs `39/40`), and 8-Tool Calling (`34/40` vs `34/40`) at `-41.6%` to `-62.0%` fewer tokens, with a non-significant 4-item dip confined to character/word-counting stacked IFEval (`33/40 -> 29/40`, McNemar exact `p = 0.1250`; overall `155/170 -> 152/170`, `p = 0.5488`).
+5. Training used iterative offline rounds on a single B200 rather than multi-node async online GRPO.
 
 ## Acknowledgment
 

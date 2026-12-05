@@ -87,6 +87,13 @@ result:
     1,367.9 tok, trunc 66.7% -> 36.0%), json_policy 80.67% -> 74.00% (980.4 -> 570.3 tok, trunc 11.3% -> 0.7%).
     Zero-shot effort-low Pareto gain: Arm B R3 (low) beats Base (medium) on combined200 (69.00% vs 62.50%,
     +6.50 pp) at -77.7% analysis tokens (248.1 vs 1,114.1, 4.49x fewer tokens, 0.3% trunc).
+    4-Pillar Hard General Capability Retention (n=170 greedy medium @ 2048, halo:vllm-0.32.0): Overall 155/170
+    (91.18%) -> 152/170 (89.41%, McNemar exact p=0.5488 n.s.) while cutting zero-shot analysis tokens -39.9%
+    (284.1 -> 170.7, med 177.0 -> 105.0, p=0.0001) and truncations -62.5% (8 -> 3): Hard Multi-Step Math
+    49/50 (98.0%) -> 50/50 (100.0%, +2.0 pp, -44.2% tok, 0 trunc); Graduate STEM/CS General Knowledge 39/40
+    (97.5%) -> 39/40 (97.5%, 0 flips, -41.6% tok); 8-Tool Enterprise Calling 34/40 (85.0%) -> 34/40 (85.0%,
+    -62.0% / 2.63x fewer tok, 0 trunc); Stacked 3-5 Constraint IFEval 33/40 (82.5%) -> 29/40 (72.5%, McNemar
+    p=0.1250 n.s., -30.7% tok, trunc 5 -> 3).
   points: []
 
 # ------------------------------------------------------------------------------------------------------------
@@ -148,6 +155,7 @@ artifacts:
   - "competition/artifacts/arm_b_r2__summary.json"
   - "competition/artifacts/arm_b_r3__summary.json"
   - "competition/artifacts/side_by_side_examples.json"
+  - "competition/artifacts/general_cap_hard_170.json"
 agents:
   - {name: "Antigravity", model: "gemini-3.1-pro"}
 notes: >-
@@ -175,7 +183,11 @@ limitations: >-
   3) Arm B R3 at effort=low trades -3.33 pp on OOD math/code-tracing (99.17% -> 95.83%, p=0.0031) for -52.7%
   tokens, whereas the primary shipped operating point Arm B R3 (medium) keeps 99.44% OOD accuracy (358/360) with
   -29.0% fewer OOD analysis tokens.
-  4) Training used offline iterative rounds on a single B200 rather than multi-node async online GRPO.
+  4) On our 170-item 4-pillar Hard General Capability check, Arm B R3 matches or beats Base on Math (50/50 vs
+  49/50), General Knowledge (39/40 vs 39/40), and 8-Tool Calling (34/40 vs 34/40) while cutting tokens -41.6%
+  to -62.0%, with a non-significant -4-item dip confined to mechanical character/word-counting stacked IFEval
+  (33/40 -> 29/40, McNemar exact p=0.1250; overall 155/170 -> 152/170, p=0.5488).
+  5) Training used offline iterative rounds on a single B200 rather than multi-node async online GRPO.
 extra:
   model: "unsloth/gpt-oss-20b-BF16"
   fresh_unseen_eval_data: "projects/ft_gpt_oss/data/fresh_unseen.jsonl"
