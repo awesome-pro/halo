@@ -1,7 +1,7 @@
-"""Unified single-load vLLM 3-seed evaluator across Dev (120), Fresh Unseen (80), and OOD Retention (120).
+"""Unified single-load vLLM evaluator across bundled HarmonyBench-Verify splits and custom `--eval-data` JSONL files.
 
-Zero external API keys required. Evaluates a checkpoint across all splits in a single vLLM load so
-reproduction takes <4 minutes on 1x B200/H200.
+Zero external API keys required. Evaluates a checkpoint across all splits (or custom judge-supplied JSONL
+datasets via ``--eval-data``) in a single vLLM load so reproduction takes <4 minutes on 1x B200/H200.
 """
 
 from __future__ import annotations
@@ -22,11 +22,136 @@ from projects.ft_gpt_oss.harmony_parse import parse_harmony_output  # noqa: E402
 from projects.ft_gpt_oss.verifier import SYSTEM_INSTRUCTIONS, verify_completion  # noqa: E402
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
+DEFAULT_SPLITS = "dev,fresh_unseen,ood_retention"
+REQUIRED_TASK_KEYS = ("id", "domain", "prompt", "verifier_data")
 
 
 def _load_jsonl(path: Path) -> list[dict[str, Any]]:
     with path.open() as f:
         return [json.loads(line) for line in f if line.strip()]
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        description="Unified single-load vLLM evaluator for HarmonyBench-Verify and custom JSONL task suites."
+    )
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--tag", required=True)
+    ap.add_argument(
+        "--splits",
+        default=None,
+        help=(
+            f"Comma-separated built-in splits from DATA_DIR (default: {DEFAULT_SPLITS} when --eval-data is omitted). "
+            "When combined with --eval-data, evaluates both the listed built-in splits and the custom JSONL files."
+        ),
+    )
+    ap.add_argument(
+        "--eval-data",
+        action="append",
+        default=None,
+        help=(
+            "Optional path(s) to custom JSONL task file(s) in the same schema (repeatable or comma-separated; "
+            "split name uses file stem). Replaces bundled splits unless --splits is also explicitly set."
+        ),
+    )
+    ap.add_argument(
+        "--efforts",
+        default="medium,low",
+        help="Comma-separated efforts; supports effort@max_tokens e.g. high@4096",
+    )
+    ap.add_argument("--seeds", default="42,43,44")
+    ap.add_argument("--default-max-tokens", type=int, default=2048)
+    ap.add_argument("--max-model-len", type=int, default=6144)
+    ap.add_argument("--temperature", type=float, default=0.6)
+    ap.add_argument("--top-p", type=float, default=0.95)
+    ap.add_argument("--template", default=str(ROOT / "jinja-templates/gpt-oss/gpt-oss-harmony.jinja"))
+    ap.add_argument("--out-dir", required=True)
+    return ap
+
+
+def parse_effort_specs(efforts_arg: str, default_max_tokens: int) -> list[tuple[str, int, str]]:
+    effort_specs: list[tuple[str, int, str]] = []
+    for raw in efforts_arg.split(","):
+        raw = raw.strip()
+        if not raw:
+            continue
+        if "@" in raw:
+            ef, mt = raw.split("@", 1)
+            effort_specs.append((ef.strip(), int(mt), f"{ef.strip()}_{int(mt)}"))
+        else:
+            effort_specs.append((raw, default_max_tokens, raw))
+    return effort_specs
+
+
+def resolve_eval_sources(
+    splits_arg: str | None,
+    eval_data_args: list[str] | None,
+    *,
+    data_dir: Path = DATA_DIR,
+) -> list[tuple[str, Path]]:
+    """Resolve ordered ``(split_name, jsonl_path)`` pairs from ``--splits`` and ``--eval-data``."""
+    raw_custom: list[str] = []
+    for entry in eval_data_args or []:
+        for piece in entry.split(","):
+            piece = piece.strip()
+            if piece:
+                raw_custom.append(piece)
+
+    if splits_arg is not None:
+        builtin_splits = [s.strip() for s in splits_arg.split(",") if s.strip()]
+    elif raw_custom:
+        builtin_splits = []
+    else:
+        builtin_splits = [s.strip() for s in DEFAULT_SPLITS.split(",") if s.strip()]
+
+    sources: list[tuple[str, Path]] = []
+    seen_names: set[str] = set()
+
+    for sp_name in builtin_splits:
+        path = data_dir / f"{sp_name}.jsonl"
+        if not path.is_file():
+            raise FileNotFoundError(f"Built-in split file not found: {path}")
+        if sp_name in seen_names:
+            continue
+        seen_names.add(sp_name)
+        sources.append((sp_name, path))
+
+    for raw_path in raw_custom:
+        path = Path(raw_path).expanduser()
+        if not path.is_file():
+            raise FileNotFoundError(f"Custom --eval-data file not found: {path}")
+        base_name = path.stem or "custom"
+        sp_name = base_name
+        if sp_name in seen_names:
+            suffix = 2
+            while f"{base_name}_{suffix}" in seen_names:
+                suffix += 1
+            sp_name = f"{base_name}_{suffix}"
+        seen_names.add(sp_name)
+        sources.append((sp_name, path))
+
+    if not sources:
+        raise ValueError("No evaluation splits or --eval-data files specified.")
+    return sources
+
+
+def load_eval_tasks(sources: list[tuple[str, Path]]) -> tuple[list[str], list[tuple[str, dict[str, Any]]]]:
+    """Load and validate all evaluation tasks from resolved ``(split_name, path)`` sources."""
+    split_names: list[str] = []
+    all_tasks: list[tuple[str, dict[str, Any]]] = []
+    for sp_name, path in sources:
+        rows = _load_jsonl(path)
+        if not rows:
+            raise ValueError(f"Eval dataset contains no tasks: {path}")
+        for idx, task in enumerate(rows):
+            if not isinstance(task, dict):
+                raise ValueError(f"Task #{idx} in {path} must be a JSON object.")
+            missing = [k for k in REQUIRED_TASK_KEYS if k not in task]
+            if missing:
+                raise ValueError(f"Task #{idx} in {path} missing required keys: {missing}")
+            all_tasks.append((sp_name, task))
+        split_names.append(sp_name)
+    return split_names, all_tasks
 
 
 def _percentile(vals: list[int | float], p: float) -> float:
@@ -79,20 +204,30 @@ def _summarize(records: list[dict[str, Any]], wall_s: float) -> dict[str, Any]:
     }
 
 
+def summarize_run_splits(
+    split_names: list[str],
+    recs_all: list[dict[str, Any]],
+    wall_s: float,
+) -> dict[str, Any]:
+    split_summaries: dict[str, Any] = {}
+    for sp_name in split_names:
+        sub = [r for r in recs_all if r["split"] == sp_name]
+        split_summaries[sp_name] = _summarize(sub, wall_s * len(sub) / max(1, len(recs_all)))
+    if "dev" in split_names and "fresh_unseen" in split_names:
+        comb = [r for r in recs_all if r["split"] in ("dev", "fresh_unseen")]
+        if comb:
+            split_summaries["combined200"] = _summarize(comb, wall_s * len(comb) / max(1, len(recs_all)))
+    return split_summaries
+
+
 def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--model", required=True)
-    ap.add_argument("--tag", required=True)
-    ap.add_argument("--splits", default="dev,fresh_unseen,ood_retention")
-    ap.add_argument("--efforts", default="medium,low", help="Comma-separated efforts; supports effort@max_tokens e.g. high@4096")
-    ap.add_argument("--seeds", default="42,43,44")
-    ap.add_argument("--default-max-tokens", type=int, default=2048)
-    ap.add_argument("--max-model-len", type=int, default=6144)
-    ap.add_argument("--temperature", type=float, default=0.6)
-    ap.add_argument("--top-p", type=float, default=0.95)
-    ap.add_argument("--template", default=str(ROOT / "jinja-templates/gpt-oss/gpt-oss-harmony.jinja"))
-    ap.add_argument("--out-dir", required=True)
+    ap = build_arg_parser()
     args = ap.parse_args()
+
+    sources = resolve_eval_sources(args.splits, args.eval_data)
+    split_names, all_tasks = load_eval_tasks(sources)
+    seeds = [int(s.strip()) for s in args.seeds.split(",") if s.strip()]
+    effort_specs = parse_effort_specs(args.efforts, args.default_max_tokens)
 
     from transformers import AutoTokenizer
     from vllm import LLM, SamplingParams
@@ -100,27 +235,9 @@ def main() -> None:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     template_str = Path(args.template).read_text()
-    splits = [s.strip() for s in args.splits.split(",") if s.strip()]
-    seeds = [int(s.strip()) for s in args.seeds.split(",") if s.strip()]
-    effort_specs: list[tuple[str, int, str]] = []
-    for raw in args.efforts.split(","):
-        raw = raw.strip()
-        if not raw:
-            continue
-        if "@" in raw:
-            ef, mt = raw.split("@", 1)
-            effort_specs.append((ef.strip(), int(mt), f"{ef.strip()}_{int(mt)}"))
-        else:
-            effort_specs.append((raw, args.default_max_tokens, raw))
-
-    all_tasks: list[tuple[str, dict[str, Any]]] = []
-    for sp_name in splits:
-        path = DATA_DIR / f"{sp_name}.jsonl"
-        for t in _load_jsonl(path):
-            all_tasks.append((sp_name, t))
 
     print(
-        f"[UNIFIED_EVAL] tag={args.tag} model={args.model} total_tasks={len(all_tasks)} "
+        f"[UNIFIED_EVAL] tag={args.tag} model={args.model} splits={split_names} total_tasks={len(all_tasks)} "
         f"efforts={effort_specs} seeds={seeds}",
         flush=True,
     )
@@ -138,6 +255,8 @@ def main() -> None:
     report: dict[str, Any] = {
         "tag": args.tag,
         "model": args.model,
+        "splits": split_names,
+        "eval_sources": [{"split": sp_name, "path": str(sp_path)} for sp_name, sp_path in sources],
         "seeds": seeds,
         "temperature": args.temperature,
         "top_p": args.top_p,
@@ -184,8 +303,8 @@ def main() -> None:
                         "split": sp_name,
                         "id": task["id"],
                         "domain": task["domain"],
-                        "family": task["family"],
-                        "difficulty": task["difficulty"],
+                        "family": task.get("family", "custom"),
+                        "difficulty": task.get("difficulty", "unknown"),
                         "effort": effort,
                         "max_tokens": max_toks,
                         "seed": seed,
@@ -203,13 +322,7 @@ def main() -> None:
                 )
         wall_s = time.monotonic() - t0
 
-        split_summaries: dict[str, Any] = {}
-        for sp_name in splits:
-            sub = [r for r in recs_all if r["split"] == sp_name]
-            split_summaries[sp_name] = _summarize(sub, wall_s * len(sub) / max(1, len(recs_all)))
-        comb = [r for r in recs_all if r["split"] in ("dev", "fresh_unseen")]
-        if comb:
-            split_summaries["combined200"] = _summarize(comb, wall_s * len(comb) / max(1, len(recs_all)))
+        split_summaries = summarize_run_splits(split_names, recs_all, wall_s)
 
         report["runs"][label] = {
             "effort": effort,
@@ -223,15 +336,20 @@ def main() -> None:
                 f.write(json.dumps(r) + "\n")
 
         print(f"=== [{args.tag} | {label}] wall={wall_s:.1f}s ===", flush=True)
-        for sp_key in ("dev", "fresh_unseen", "combined200", "ood_retention"):
-            if sp_key in split_summaries:
-                s = split_summaries[sp_key]
-                print(
-                    f"  {sp_key:14s}: acc={s['accuracy']*100:5.2f}% ({s['passed']:3d}/{s['n']:3d}) | "
-                    f"mean_analysis={s['mean_analysis_tokens']:6.1f} (med={s['median_analysis_tokens']:5.1f}) | "
-                    f"trunc={s['truncation_rate']*100:4.1f}%",
-                    flush=True,
-                )
+        ordered_keys = [
+            k for k in ("dev", "fresh_unseen", "combined200", "ood_retention") if k in split_summaries
+        ]
+        for k in split_summaries:
+            if k not in ordered_keys:
+                ordered_keys.append(k)
+        for sp_key in ordered_keys:
+            s = split_summaries[sp_key]
+            print(
+                f"  {sp_key:14s}: acc={s['accuracy']*100:5.2f}% ({s['passed']:3d}/{s['n']:3d}) | "
+                f"mean_analysis={s['mean_analysis_tokens']:6.1f} (med={s['median_analysis_tokens']:5.1f}) | "
+                f"trunc={s['truncation_rate']*100:4.1f}%",
+                flush=True,
+            )
 
     out_json = out_dir / f"{args.tag}__summary.json"
     out_json.write_text(json.dumps(report, indent=2))

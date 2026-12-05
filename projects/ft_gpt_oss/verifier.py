@@ -3,15 +3,61 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
+import os
 import re
+import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
+
+VALID_ISOLATION_MODES = ("auto", "bwrap", "subprocess")
+PY_ALGO_TIMEOUT_SECONDS = 3.0
+PY_ALGO_RLIMIT_CPU_SECONDS = 3
+PY_ALGO_RLIMIT_AS_BYTES = 1024 * 1024 * 1024  # 1 GiB virtual address cap on Linux
+
+_BASE_BWRAP_RO_MOUNTS = ("/usr", "/bin", "/lib", "/lib64", "/opt", "/etc/alternatives")
+_BWRAP_PROBE_LOCK = threading.Lock()
+_BWRAP_PROBE_CACHE: dict[str, bool] = {}
+_FALLBACK_WARNED = False
+
+_SANDBOX_RUNNER_SOURCE = """import resource
+import runpy
+import sys
+
+
+def _apply_rlimits() -> None:
+    try:
+        _, hard = resource.getrlimit(resource.RLIMIT_CPU)
+        cap = {cpu_seconds}
+        if hard != resource.RLIM_INFINITY:
+            cap = min(cap, hard)
+        resource.setrlimit(resource.RLIMIT_CPU, (cap, cap))
+    except (OSError, ValueError):
+        pass
+    if sys.platform.startswith("linux"):
+        try:
+            _, hard = resource.getrlimit(resource.RLIMIT_AS)
+            cap = {as_bytes}
+            if hard != resource.RLIM_INFINITY:
+                cap = min(cap, hard)
+            resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+        except (OSError, ValueError):
+            pass
+
+
+_apply_rlimits()
+runpy.run_path(sys.argv[1], run_name="__main__")
+"""
 
 SYSTEM_INSTRUCTIONS = (
     "You are a precise, concise engineering and analytical reasoning assistant. "
@@ -150,28 +196,282 @@ def _verify_json_policy(vdata: dict[str, Any], final_text: str) -> VerifyResult:
     return VerifyResult(True, "ok", True)
 
 
-def _verify_py_algo(vdata: dict[str, Any], final_text: str) -> VerifyResult:
+def _is_under_mount(path: Path, mount: str) -> bool:
+    try:
+        path.relative_to(Path(mount))
+        return True
+    except ValueError:
+        return False
+
+
+def _extra_python_ro_binds(
+    *,
+    executable: str | None = None,
+    prefix: str | None = None,
+    base_prefix: str | None = None,
+) -> list[str]:
+    """Return deduplicated read-only bind paths for Python installs outside base system dirs."""
+    exe_path = Path(executable or sys.executable)
+    candidates: list[Path] = []
+    for raw in (prefix or sys.prefix, base_prefix or sys.base_prefix):
+        if raw:
+            p = Path(raw)
+            candidates.append(p)
+            if p.exists():
+                candidates.append(p.resolve())
+    for p in (exe_path.parent, exe_path.resolve().parent if exe_path.exists() else exe_path.parent):
+        candidates.append(p)
+
+    filtered: list[Path] = []
+    for path in candidates:
+        s = str(path)
+        if not s or s == "/":
+            continue
+        if any(_is_under_mount(path, base) for base in _BASE_BWRAP_RO_MOUNTS):
+            continue
+        if path not in filtered:
+            filtered.append(path)
+
+    filtered.sort(key=lambda p: (len(p.parts), str(p)))
+    deduped: list[Path] = []
+    for path in filtered:
+        if any(_is_under_mount(path, str(existing)) for existing in deduped):
+            continue
+        deduped.append(path)
+    return [str(p) for p in deduped]
+
+
+def build_bwrap_command(
+    workdir: Path,
+    inner_cmd: list[str],
+    *,
+    bwrap_bin: str = "bwrap",
+    python_executable: str | None = None,
+    python_prefix: str | None = None,
+    python_base_prefix: str | None = None,
+) -> list[str]:
+    """Build an OS-isolated `bwrap` command with unshared namespaces, RO system binds, and minimal env."""
+    cmd: list[str] = [
+        bwrap_bin,
+        "--unshare-net",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--die-with-parent",
+        "--new-session",
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        "--ro-bind-try",
+        "/bin",
+        "/bin",
+        "--ro-bind-try",
+        "/lib",
+        "/lib",
+        "--ro-bind-try",
+        "/lib64",
+        "/lib64",
+        "--ro-bind-try",
+        "/opt",
+        "/opt",
+        "--ro-bind-try",
+        "/etc/alternatives",
+        "/etc/alternatives",
+    ]
+    for extra in _extra_python_ro_binds(
+        executable=python_executable,
+        prefix=python_prefix,
+        base_prefix=python_base_prefix,
+    ):
+        cmd.extend(["--ro-bind-try", extra, extra])
+
+    cmd.extend(
+        [
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--tmpfs",
+            "/tmp",
+            "--bind",
+            str(workdir),
+            "/work",
+            "--chdir",
+            "/work",
+            "--clearenv",
+            "--setenv",
+            "PATH",
+            "/usr/local/bin:/usr/bin:/bin",
+            "--setenv",
+            "HOME",
+            "/tmp",
+            "--setenv",
+            "TMPDIR",
+            "/tmp",
+            "--setenv",
+            "PYTHONNOUSERSITE",
+            "1",
+            "--setenv",
+            "PYTHONDONTWRITEBYTECODE",
+            "1",
+            "--setenv",
+            "PYTHONHASHSEED",
+            "0",
+            "--",
+            *inner_cmd,
+        ]
+    )
+    return cmd
+
+
+def build_sanitized_env(workdir: Path) -> dict[str, str]:
+    """Minimal child environment stripped of host credentials, API keys, and user site-packages."""
+    return {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "HOME": str(workdir),
+        "TMPDIR": str(workdir),
+        "TEMP": str(workdir),
+        "TMP": str(workdir),
+        "PYTHONNOUSERSITE": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONHASHSEED": "0",
+    }
+
+
+def reset_isolation_cache() -> None:
+    """Clear cached `bwrap` self-probe state (primarily for unit tests)."""
+    global _FALLBACK_WARNED  # noqa: PLW0603
+    with _BWRAP_PROBE_LOCK:
+        _BWRAP_PROBE_CACHE.clear()
+        _FALLBACK_WARNED = False
+
+
+def probe_bwrap_available(*, bwrap_bin: str | None = None, timeout_seconds: float = 5.0) -> bool:
+    """Verify `bwrap` exists and can execute Python inside an unshared namespace."""
+    resolved = bwrap_bin or shutil.which("bwrap")
+    if not resolved:
+        return False
+    cache_key = f"{resolved}::{sys.executable}"
+    with _BWRAP_PROBE_LOCK:
+        if cache_key in _BWRAP_PROBE_CACHE:
+            return _BWRAP_PROBE_CACHE[cache_key]
+
+    ok = False
+    try:
+        with tempfile.TemporaryDirectory(prefix="ft_gpt_oss_bwrap_probe_") as tmp:
+            cmd = build_bwrap_command(
+                Path(tmp),
+                [sys.executable, "-I", "-c", "print('FT_GPT_OSS_BWRAP_OK')"],
+                bwrap_bin=resolved,
+            )
+            res = subprocess.run(
+                cmd,
+                env={"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")},
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+                check=False,
+            )
+            ok = res.returncode == 0 and "FT_GPT_OSS_BWRAP_OK" in res.stdout
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+
+    with _BWRAP_PROBE_LOCK:
+        _BWRAP_PROBE_CACHE[cache_key] = ok
+    return ok
+
+
+def resolve_isolation_backend(mode: str | None = None) -> str:
+    """Resolve effective Python sandbox backend (`bwrap` or `subprocess`) from `FT_GPT_OSS_ISOLATION`."""
+    global _FALLBACK_WARNED  # noqa: PLW0603
+    eff_mode = (mode if mode is not None else os.environ.get("FT_GPT_OSS_ISOLATION", "auto")).strip().lower()
+    if eff_mode not in VALID_ISOLATION_MODES:
+        raise ValueError(f"FT_GPT_OSS_ISOLATION must be one of {VALID_ISOLATION_MODES}, got {eff_mode!r}")
+
+    if eff_mode == "subprocess":
+        return "subprocess"
+
+    bwrap_bin = shutil.which("bwrap")
+    if bwrap_bin and probe_bwrap_available(bwrap_bin=bwrap_bin):
+        return "bwrap"
+
+    if eff_mode == "bwrap":
+        raise RuntimeError(
+            "FT_GPT_OSS_ISOLATION=bwrap requested, but `bwrap` is unavailable or failed its namespace self-probe."
+        )
+
+    if not _FALLBACK_WARNED:
+        _FALLBACK_WARNED = True
+        reason = "binary not found on PATH" if not bwrap_bin else "namespace self-probe failed"
+        logger.warning(
+            "OS-level `bwrap` isolation unavailable (%s); falling back to secret-stripped `subprocess` isolation "
+            "(expected on macOS/restricted containers; set FT_GPT_OSS_ISOLATION=bwrap to fail closed).",
+            reason,
+        )
+    return "subprocess"
+
+
+def _verify_py_algo(
+    vdata: dict[str, Any],
+    final_text: str,
+    *,
+    isolation_mode: str | None = None,
+) -> VerifyResult:
     code = _extract_fenced_block(final_text, "python")
     if not code:
         code = _extract_fenced_block(final_text, "py")
     if not code:
         return VerifyResult(False, "no_python_extracted", False)
-    # Block obvious unsafe imports
+    # Block obvious unsafe imports (defense-in-depth alongside OS-level isolation)
     if re.search(r"\b(subprocess|os\.system|socket|urllib|requests|shutil|open\s*\()", code):
         return VerifyResult(False, "disallowed_python_api", False)
 
+    backend = resolve_isolation_backend(isolation_mode)
     runner_src = code + "\n\n" + vdata["test_script"] + "\nprint('__PASS__')\n"
-    with tempfile.TemporaryDirectory() as td:
-        p = Path(td) / "test_sol.py"
-        p.write_text(runner_src)
-        try:
-            proc = subprocess.run(
-                [sys.executable, "-I", str(p)],
-                capture_output=True,
-                text=True,
-                timeout=3.0,
+    launcher_src = _SANDBOX_RUNNER_SOURCE.format(
+        cpu_seconds=PY_ALGO_RLIMIT_CPU_SECONDS,
+        as_bytes=PY_ALGO_RLIMIT_AS_BYTES,
+    )
+
+    with tempfile.TemporaryDirectory(prefix="ft_gpt_oss_py_") as td:
+        workdir = Path(td)
+        sol_path = workdir / "test_sol.py"
+        launcher_path = workdir / "_sandbox_runner.py"
+        sol_path.write_text(runner_src, encoding="utf-8")
+        launcher_path.write_text(launcher_src, encoding="utf-8")
+
+        if backend == "bwrap":
+            bwrap_bin = shutil.which("bwrap") or "bwrap"
+            cmd = build_bwrap_command(
+                workdir,
+                [sys.executable, "-I", "/work/_sandbox_runner.py", "/work/test_sol.py"],
+                bwrap_bin=bwrap_bin,
             )
+            run_kwargs: dict[str, Any] = {
+                "env": {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")},
+                "capture_output": True,
+                "text": True,
+                "timeout": PY_ALGO_TIMEOUT_SECONDS,
+                "check": False,
+            }
+        else:
+            cmd = [sys.executable, "-I", str(launcher_path), str(sol_path)]
+            run_kwargs = {
+                "cwd": workdir,
+                "env": build_sanitized_env(workdir),
+                "capture_output": True,
+                "text": True,
+                "timeout": PY_ALGO_TIMEOUT_SECONDS,
+                "check": False,
+            }
+
+        try:
+            proc = subprocess.run(cmd, **run_kwargs)
         except subprocess.TimeoutExpired:
+            return VerifyResult(False, "python_timeout", True)
+
+        sig_xcpu = getattr(signal, "SIGXCPU", None)
+        if sig_xcpu is not None and proc.returncode in (-sig_xcpu, 128 + sig_xcpu):
             return VerifyResult(False, "python_timeout", True)
         if proc.returncode == 0 and "__PASS__" in proc.stdout:
             return VerifyResult(True, "ok", True)

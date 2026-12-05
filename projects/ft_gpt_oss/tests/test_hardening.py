@@ -1,0 +1,468 @@
+"""CPU unit tests for ft-gpt-oss hardening: bwrap/subprocess isolation, --eval-data, and container handoff."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from projects.ft_gpt_oss import run_unified_eval, verifier  # noqa: E402
+
+DATA_DIR = ROOT / "projects" / "ft_gpt_oss" / "data"
+PIPELINE_SH = ROOT / "projects" / "ft_gpt_oss" / "run_iterative_pipeline.sh"
+
+
+class TestVerifierIsolation(unittest.TestCase):
+    def setUp(self) -> None:
+        verifier.reset_isolation_cache()
+
+    def tearDown(self) -> None:
+        verifier.reset_isolation_cache()
+
+    def test_subprocess_strips_secrets_and_sets_safe_python_env(self) -> None:
+        secret_val = "sk-test-super-secret-value-987654"
+        task = {
+            "id": "unit_py_secret_check",
+            "domain": "py_algo",
+            "verifier_data": {
+                "test_script": (
+                    "env_info = inspect_env()\n"
+                    "assert env_info['secret'] is None, f'Leaked secret: {env_info}'\n"
+                    "assert env_info['nousersite'] == '1'\n"
+                    "assert env_info['nobc'] == '1'\n"
+                )
+            },
+        }
+        cand_clean = (
+            "```python\n"
+            "import os\n"
+            "def inspect_env():\n"
+            "    return {\n"
+            "        'secret': os.environ.get('SECRET_TEST_KEY'),\n"
+            "        'nousersite': os.environ.get('PYTHONNOUSERSITE'),\n"
+            "        'nobc': os.environ.get('PYTHONDONTWRITEBYTECODE'),\n"
+            "    }\n"
+            "```"
+        )
+        cand_expecting_secret = (
+            "```python\n"
+            "import os\n"
+            "def inspect_env():\n"
+            f"    assert os.environ.get('SECRET_TEST_KEY') == {secret_val!r}\n"
+            "    return {'secret': None, 'nousersite': '1', 'nobc': '1'}\n"
+            "```"
+        )
+        with mock.patch.dict(
+            os.environ,
+            {"SECRET_TEST_KEY": secret_val, "FT_GPT_OSS_ISOLATION": "subprocess"},
+            clear=False,
+        ):
+            res_ok = verifier.verify_completion(task, cand_clean)
+            self.assertTrue(res_ok.passed, f"Expected pass with stripped env, got: {res_ok}")
+            self.assertEqual(res_ok.reason, "ok")
+
+            res_leak = verifier.verify_completion(task, cand_expecting_secret)
+            self.assertFalse(res_leak.passed, "Candidate must NOT be able to observe host SECRET_TEST_KEY")
+
+    def test_build_bwrap_command_flags_mounts_and_clean_env(self) -> None:
+        workdir = Path("/tmp/ft_gpt_oss_unit_work")
+        cmd = verifier.build_bwrap_command(
+            workdir,
+            ["/srv/venv/bin/python", "-I", "/work/_sandbox_runner.py", "/work/test_sol.py"],
+            bwrap_bin="/usr/bin/bwrap",
+            python_executable="/srv/venv/bin/python",
+            python_prefix="/srv/venv",
+            python_base_prefix="/usr/local",
+        )
+        self.assertEqual(cmd[0], "/usr/bin/bwrap")
+        for required_flag in (
+            "--unshare-net",
+            "--unshare-pid",
+            "--unshare-ipc",
+            "--unshare-uts",
+            "--die-with-parent",
+            "--new-session",
+            "--clearenv",
+        ):
+            self.assertIn(required_flag, cmd)
+
+        # Verify required RO system mounts and custom venv bind, without duplicating /usr/local.
+        ro_pairs: list[tuple[str, str]] = []
+        rw_pairs: list[tuple[str, str]] = []
+        env_pairs: dict[str, str] = {}
+        i = 0
+        while i < len(cmd):
+            tok = cmd[i]
+            if tok in ("--ro-bind", "--ro-bind-try"):
+                ro_pairs.append((cmd[i + 1], cmd[i + 2]))
+                i += 3
+            elif tok == "--bind":
+                rw_pairs.append((cmd[i + 1], cmd[i + 2]))
+                i += 3
+            elif tok == "--setenv":
+                env_pairs[cmd[i + 1]] = cmd[i + 2]
+                i += 3
+            else:
+                i += 1
+
+        for sys_dir in ("/usr", "/bin", "/lib", "/lib64", "/opt", "/etc/alternatives"):
+            self.assertIn((sys_dir, sys_dir), ro_pairs)
+        self.assertIn(("/srv/venv", "/srv/venv"), ro_pairs)
+        self.assertNotIn(("/usr/local", "/usr/local"), ro_pairs)
+
+        # ONLY the temp workdir is RW-mounted at /work.
+        self.assertEqual(rw_pairs, [(str(workdir), "/work")])
+        self.assertIn("--proc", cmd)
+        self.assertIn("--dev", cmd)
+        self.assertIn("--tmpfs", cmd)
+        self.assertEqual(env_pairs["PYTHONNOUSERSITE"], "1")
+        self.assertEqual(env_pairs["PYTHONDONTWRITEBYTECODE"], "1")
+        self.assertIn("PATH", env_pairs)
+        self.assertNotIn("SECRET_TEST_KEY", env_pairs)
+
+    def test_isolation_mode_resolution_auto_strict_and_invalid(self) -> None:
+        with mock.patch("projects.ft_gpt_oss.verifier.shutil.which", return_value=None):
+            with mock.patch.dict(os.environ, {"FT_GPT_OSS_ISOLATION": "auto"}, clear=False):
+                self.assertEqual(verifier.resolve_isolation_backend(), "subprocess")
+            with mock.patch.dict(os.environ, {"FT_GPT_OSS_ISOLATION": "subprocess"}, clear=False):
+                self.assertEqual(verifier.resolve_isolation_backend(), "subprocess")
+            with mock.patch.dict(os.environ, {"FT_GPT_OSS_ISOLATION": "bwrap"}, clear=False):
+                with self.assertRaises(RuntimeError):
+                    verifier.resolve_isolation_backend()
+                task = {
+                    "id": "unit_fail_closed",
+                    "domain": "py_algo",
+                    "verifier_data": {"test_script": "assert f() == 1"},
+                }
+                with self.assertRaises(RuntimeError):
+                    verifier.verify_completion(task, "```python\ndef f(): return 1\n```")
+            with mock.patch.dict(os.environ, {"FT_GPT_OSS_ISOLATION": "invalid_mode"}, clear=False):
+                with self.assertRaises(ValueError):
+                    verifier.resolve_isolation_backend()
+
+    def test_bwrap_cached_probe_and_dispatch(self) -> None:
+        calls: list[tuple[list[str], dict[str, str]]] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((list(cmd), dict(kwargs.get("env") or {})))
+            if "-c" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout="FT_GPT_OSS_BWRAP_OK\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="__PASS__\n", stderr="")
+
+        with (
+            mock.patch("projects.ft_gpt_oss.verifier.shutil.which", return_value="/usr/bin/bwrap"),
+            mock.patch("projects.ft_gpt_oss.verifier.subprocess.run", side_effect=fake_run),
+            mock.patch.dict(
+                os.environ,
+                {"SECRET_TEST_KEY": "must-not-appear", "FT_GPT_OSS_ISOLATION": "bwrap"},
+                clear=False,
+            ),
+        ):
+            self.assertTrue(verifier.probe_bwrap_available())
+            # Second probe must hit cache (no extra subprocess.run call).
+            self.assertTrue(verifier.probe_bwrap_available())
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(verifier.resolve_isolation_backend(), "bwrap")
+
+            task = {
+                "id": "unit_bwrap_dispatch",
+                "domain": "py_algo",
+                "verifier_data": {"test_script": "assert add(2, 3) == 5"},
+            }
+            res = verifier.verify_completion(task, "```python\ndef add(a, b): return a + b\n```")
+            self.assertTrue(res.passed)
+            self.assertEqual(len(calls), 2)
+            exec_cmd, exec_env = calls[1]
+            self.assertEqual(exec_cmd[0], "/usr/bin/bwrap")
+            self.assertIn("--unshare-net", exec_cmd)
+            self.assertIn("/work/_sandbox_runner.py", exec_cmd)
+            self.assertIn("/work/test_sol.py", exec_cmd)
+            self.assertNotIn("SECRET_TEST_KEY", exec_env)
+
+    def test_future_annotations_and_disallowed_api_and_timeout(self) -> None:
+        task = {
+            "id": "unit_future",
+            "domain": "py_algo",
+            "verifier_data": {"test_script": "assert inc(41) == 42"},
+        }
+        cand_future = (
+            "```python\n"
+            "from __future__ import annotations\n"
+            "def inc(x: int) -> int:\n"
+            "    return x + 1\n"
+            "```"
+        )
+        with mock.patch.dict(os.environ, {"FT_GPT_OSS_ISOLATION": "subprocess"}, clear=False):
+            self.assertTrue(verifier.verify_completion(task, cand_future).passed)
+
+            res_bad = verifier.verify_completion(task, "```python\nimport subprocess\ndef inc(x): return x + 1\n```")
+            self.assertFalse(res_bad.passed)
+            self.assertEqual(res_bad.reason, "disallowed_python_api")
+
+            with mock.patch.object(verifier, "PY_ALGO_TIMEOUT_SECONDS", 0.3):
+                res_to = verifier.verify_completion(
+                    task,
+                    "```python\nimport time\ndef inc(x):\n    time.sleep(5)\n    return x + 1\n```",
+                )
+            self.assertFalse(res_to.passed)
+            self.assertEqual(res_to.reason, "python_timeout")
+
+
+class TestUnifiedEvalCustomData(unittest.TestCase):
+    def _sample_tasks_from_bundled(self) -> list[dict]:
+        """Pull one real task per domain from bundled splits."""
+        sampled: list[dict] = []
+        seen_domains: set[str] = set()
+        for fname in ("dev.jsonl", "ood_retention.jsonl"):
+            for line in (DATA_DIR / fname).read_text().splitlines():
+                if not line.strip():
+                    continue
+                obj = json.loads(line)
+                if obj["domain"] not in seen_domains:
+                    seen_domains.add(obj["domain"])
+                    sampled.append(obj)
+        assert len(sampled) == 5
+        return sampled
+
+    def test_default_cli_is_backwards_compatible(self) -> None:
+        ap = run_unified_eval.build_arg_parser()
+        args = ap.parse_args(["--model", "demo/model", "--tag", "demo", "--out-dir", "/tmp/out"])
+        self.assertIsNone(args.eval_data)
+        self.assertIsNone(args.splits)
+        sources = run_unified_eval.resolve_eval_sources(args.splits, args.eval_data)
+        self.assertEqual([name for name, _ in sources], ["dev", "fresh_unseen", "ood_retention"])
+
+    def test_eval_data_replaces_splits_and_supports_repeatable_and_comma(self) -> None:
+        tasks = self._sample_tasks_from_bundled()
+        with tempfile.TemporaryDirectory(prefix="ft_gpt_oss_evaldata_") as td:
+            root = Path(td)
+            p1 = root / "judge_fresh.jsonl"
+            p2 = root / "extra_suite.jsonl"
+            sub = root / "nested"
+            sub.mkdir()
+            p3 = sub / "judge_fresh.jsonl"  # intentional stem collision test
+
+            p1.write_text("\n".join(json.dumps(t) for t in tasks) + "\n")
+            p2.write_text(json.dumps(tasks[0]) + "\n")
+            p3.write_text(json.dumps(tasks[1]) + "\n")
+
+            ap = run_unified_eval.build_arg_parser()
+            # Single --eval-data replaces bundled splits
+            args1 = ap.parse_args(
+                ["--model", "m", "--tag", "t", "--out-dir", str(root / "o"), "--eval-data", str(p1)]
+            )
+            src1 = run_unified_eval.resolve_eval_sources(args1.splits, args1.eval_data)
+            self.assertEqual(src1, [("judge_fresh", p1)])
+            names1, loaded1 = run_unified_eval.load_eval_tasks(src1)
+            self.assertEqual(names1, ["judge_fresh"])
+            self.assertEqual(len(loaded1), 5)
+
+            # Repeatable + comma-separated + stem collision disambiguation
+            args2 = ap.parse_args(
+                [
+                    "--model",
+                    "m",
+                    "--tag",
+                    "t",
+                    "--out-dir",
+                    str(root / "o"),
+                    "--eval-data",
+                    f"{p1},{p2}",
+                    "--eval-data",
+                    str(p3),
+                ]
+            )
+            src2 = run_unified_eval.resolve_eval_sources(args2.splits, args2.eval_data)
+            self.assertEqual([n for n, _ in src2], ["judge_fresh", "extra_suite", "judge_fresh_2"])
+
+            # Alongside explicit --splits
+            args3 = ap.parse_args(
+                [
+                    "--model",
+                    "m",
+                    "--tag",
+                    "t",
+                    "--out-dir",
+                    str(root / "o"),
+                    "--splits",
+                    "dev",
+                    "--eval-data",
+                    str(p1),
+                ]
+            )
+            src3 = run_unified_eval.resolve_eval_sources(args3.splits, args3.eval_data)
+            self.assertEqual([n for n, _ in src3], ["dev", "judge_fresh"])
+
+            # Missing file & invalid schema checks
+            with self.assertRaises(FileNotFoundError):
+                run_unified_eval.resolve_eval_sources(None, [str(root / "missing.jsonl")])
+            bad = root / "bad.jsonl"
+            bad.write_text(json.dumps({"id": "x", "domain": "sql_analytics"}) + "\n")
+            with self.assertRaises(ValueError):
+                run_unified_eval.load_eval_tasks([("bad", bad)])
+
+    def test_end_to_end_main_writes_records_and_summary_for_custom_eval_data(self) -> None:
+        tasks = self._sample_tasks_from_bundled()
+        with tempfile.TemporaryDirectory(prefix="ft_gpt_oss_e2e_eval_") as td:
+            root = Path(td)
+            custom_path = root / "judge_fresh.jsonl"
+            custom_path.write_text("\n".join(json.dumps(t) for t in tasks) + "\n")
+            out_dir = root / "eval_out"
+            tmpl_path = root / "dummy.jinja"
+            tmpl_path.write_text("dummy")
+
+            class FakeTokenizer:
+                @classmethod
+                def from_pretrained(cls, *args, **kwargs):
+                    return cls()
+
+                def apply_chat_template(self, msgs, **kwargs):
+                    return msgs[-1]["content"]
+
+                def encode(self, text, add_special_tokens=False):
+                    return text.split()
+
+            class FakeOutput:
+                def __init__(self, text: str) -> None:
+                    self.text = text
+                    self.token_ids = list(range(max(1, len(text.split()))))
+                    self.finish_reason = "stop"
+
+            class FakeReqOut:
+                def __init__(self, text: str) -> None:
+                    self.outputs = [FakeOutput(text)]
+
+            class FakeLLM:
+                def __init__(self, *args, **kwargs) -> None:
+                    pass
+
+                def generate(self, prompts, sp):
+                    outs = []
+                    for t in tasks:
+                        harmony = (
+                            "<|channel|>analysis<|message|>Concise check.<|end|>"
+                            f"<|start|>assistant<|channel|>final<|message|>{t['reference_answer']}<|return|>"
+                        )
+                        outs.append(FakeReqOut(harmony))
+                    return outs
+
+            class FakeSamplingParams:
+                def __init__(self, **kwargs) -> None:
+                    self.kwargs = kwargs
+
+            fake_tf = types.ModuleType("transformers")
+            fake_tf.AutoTokenizer = FakeTokenizer  # type: ignore[attr-defined]
+            fake_vllm = types.ModuleType("vllm")
+            fake_vllm.LLM = FakeLLM  # type: ignore[attr-defined]
+            fake_vllm.SamplingParams = FakeSamplingParams  # type: ignore[attr-defined]
+
+            argv = [
+                "run_unified_eval.py",
+                "--model",
+                "fake/model",
+                "--tag",
+                "judge_check",
+                "--eval-data",
+                str(custom_path),
+                "--efforts",
+                "medium",
+                "--seeds",
+                "42",
+                "--template",
+                str(tmpl_path),
+                "--out-dir",
+                str(out_dir),
+            ]
+            with (
+                mock.patch.dict(sys.modules, {"transformers": fake_tf, "vllm": fake_vllm}),
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.dict(os.environ, {"FT_GPT_OSS_ISOLATION": "subprocess"}, clear=False),
+            ):
+                run_unified_eval.main()
+
+            rec_file = out_dir / "judge_check__medium.jsonl"
+            sum_file = out_dir / "judge_check__summary.json"
+            self.assertTrue(rec_file.is_file())
+            self.assertTrue(sum_file.is_file())
+
+            recs = [json.loads(line) for line in rec_file.read_text().splitlines() if line.strip()]
+            self.assertEqual(len(recs), 5)
+            self.assertTrue(all(r["split"] == "judge_fresh" and r["passed"] for r in recs))
+
+            summary = json.loads(sum_file.read_text())
+            self.assertEqual(summary["splits"], ["judge_fresh"])
+            self.assertIn("judge_fresh", summary["runs"]["medium"]["splits"])
+            self.assertNotIn("combined200", summary["runs"]["medium"]["splits"])
+            self.assertEqual(summary["runs"]["medium"]["splits"]["judge_fresh"]["accuracy"], 1.0)
+            self.assertEqual(summary["runs"]["medium"]["splits"]["judge_fresh"]["passed"], 5)
+
+
+class TestIterativePipelineShell(unittest.TestCase):
+    def test_bash_syntax_help_and_round_config_handoff(self) -> None:
+        syn = subprocess.run(["bash", "-n", str(PIPELINE_SH)], capture_output=True, text=True, check=False)
+        self.assertEqual(syn.returncode, 0, syn.stderr)
+
+        hlp = subprocess.run(["bash", str(PIPELINE_SH), "--help"], capture_output=True, text=True, check=False)
+        self.assertEqual(hlp.returncode, 0, hlp.stderr)
+        for expected in (
+            "vllm-0.32.0",
+            "blackwell-1.3.0",
+            "VLLM_IMAGE_EXEC",
+            "TRAIN_IMAGE_EXEC",
+            "OUT_ROOT",
+            "ROLL_ROOT",
+            "--round",
+            "--phase",
+            "Modal",
+        ):
+            self.assertIn(expected, hlp.stdout)
+
+        # Verify Round 2 train config generation writes portable YAML onto shared OUT_ROOT without sed -i.
+        with tempfile.TemporaryDirectory(prefix="ft_gpt_oss_pipe_") as td:
+            vol = Path(td)
+            ckpt_r1 = vol / "checkpoints" / "arm_b_r1" / "checkpoint-20"
+            ckpt_r1.mkdir(parents=True)
+            roll_r2 = vol / "rollouts" / "round2_arm_b" / "offline_grpo_arm_b.jsonl"
+            roll_r2.parent.mkdir(parents=True)
+            roll_r2.write_text("{}\n")
+
+            env = os.environ.copy()
+            env.update(
+                {
+                    "OUT_ROOT": str(vol / "checkpoints"),
+                    "ROLL_ROOT": str(vol / "rollouts"),
+                    "TRAIN_IMAGE_EXEC": "echo FAKE_TRAIN_CONTAINER",
+                }
+            )
+            proc = subprocess.run(
+                ["bash", str(PIPELINE_SH), "--round", "2", "--phase", "train"],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            cfg_path = vol / "checkpoints" / "configs" / "arm_b_r2.yaml"
+            self.assertTrue(cfg_path.is_file())
+            cfg_text = cfg_path.read_text()
+            self.assertIn(f"model_name_or_path: {ckpt_r1}", cfg_text)
+            self.assertIn("learning_rate: 1.0e-5", cfg_text)
+            self.assertIn("kl_beta: 0.03", cfg_text)
+            self.assertIn(f"  - {roll_r2}", cfg_text)
+            self.assertIn(f"output_dir: {vol / 'checkpoints' / 'arm_b_r2'}", cfg_text)
+            self.assertIn("FAKE_TRAIN_CONTAINER torchrun --nproc_per_node=1 scripts/training/grpo/offline.py", proc.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

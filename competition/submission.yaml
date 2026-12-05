@@ -21,18 +21,18 @@ description: >-
   loss_type=grpo, flash_attention_4, live frozen attention sinks reset_sinks=false, native Harmony template
   gpt-oss-harmony.jinja, grouped MoE + attention LoRA r=32 alpha=64 with merge_expert_lora_on_save=true,
   kl_beta=0.05->0.03) on HarmonyBench-Verify — a zero-contamination, 100% locally deterministic 640-task suite
-  across four verifiable domains (SQLite analytics, strict JSON policy ledgers, parameterized Python systems
-  algorithms, and exact discrete operations research) plus a 120-task out-of-domain quantitative math and
-  code-tracing retention split. Compares Base across its full {low, medium, high@2048, high@4096} reasoning
-  frontier against matched 2-round Accuracy-Only GRPO (Arm A R2) and 2/3-round Adaptive Concise-Reasoning GRPO
-  (Arm B R2/R3), where passing rollouts score in [0.65, 1.00] by blended within-group conciseness and failing
-  rollouts strictly score 0.0. Evaluated across 10,560 verified rollouts (320 eval tasks x 3 seeds x 11
-  operating points) on Modal 1x B200 (halo:vllm-0.32.0): Arm B R3 (medium) reaches 75.50% on combined200
-  (+13.00 pp vs Base medium 62.50%, p=0.0001; +5.50 pp vs Arm A R2 70.00%, p=0.0129) while cutting mean
-  Harmony analysis tokens by -46.7% (1,114.1 -> 594.2, median -60.5%, p=0.0001), cutting truncation from
-  24.3% to 9.2%, halving analysis tokens on 6 completely unseen fresh80 families (-49.9%, p=0.0001; 72.50%
-  acc), and transferring zero-shot conciseness to unseen OOD math/code-tracing (-29.0% tokens, p=0.0001) at
-  99.44% accuracy (358/360).
+  across four verifiable domains (SQLite analytics, strict JSON policy ledgers, bwrap-isolated Python systems
+  algorithms, and exact discrete operations research) plus a 120-task out-of-domain math/code-tracing split.
+  Evaluated across 14,400 verified rollouts (320 tasks x 3 seeds across {low, medium@2048, medium@4096,
+  medium@8192, high@2048, high@4096}) on Modal 1x B200 (halo:vllm-0.32.0): at 2,048 tokens Arm B R3 (medium)
+  reaches 75.50% on combined200 (+13.00 pp vs Base 62.50%, p=0.0001) at -46.7% analysis tokens (1,114.1 ->
+  594.2, p=0.0001; trunc 24.3% -> 9.2%) and causally beats matched Accuracy-Only Arm A R2 (-41.4% tokens,
+  +5.50 pp); at 4,096 tokens Arm B R3 still beats Base by +9.17 pp (79.17% vs 70.00%, p=0.0006) at -48.4%
+  tokens (1,412.0 -> 729.0); at 8,192 tokens Base recovers to 76.83% on combined200 (80.00% on fresh80 vs
+  Arm B R3 74.58%, p=0.2147 n.s.) by spending 1,796.7 tokens (2,007.3 on fresh80), while Arm B R3 reaches
+  81.17% (+4.33 pp, p=0.0978 n.s.) at -55.2% (2.23x) fewer tokens (805.1; -64.7% / 2.83x on fresh80, 0.0%
+  trunc). Retains 99.44% on ood120 (-29.0% tok) and 152/170 vs 155/170 on 4-pillar Hard GenCap (McNemar
+  p=0.5488 n.s., -39.9% zero-shot tok).
 base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 
 # ------------------------------------------------------------------------------------------------------------
@@ -87,6 +87,18 @@ result:
     1,367.9 tok, trunc 66.7% -> 36.0%), json_policy 80.67% -> 74.00% (980.4 -> 570.3 tok, trunc 11.3% -> 0.7%).
     Zero-shot effort-low Pareto gain: Arm B R3 (low) beats Base (medium) on combined200 (69.00% vs 62.50%,
     +6.50 pp) at -77.7% analysis tokens (248.1 vs 1,114.1, 4.49x fewer tokens, 0.3% trunc).
+    Relaxed Token-Budget Frontier (medium@4096 and medium@8192, max_model_len=10240, 3 seeds = 3,840 extra
+    rollouts -> 14,400 total; budget_sweep_4k8k_report.json):
+    At 4,096 tokens: combined200 Base=70.00% (1,412.0 tok, 15.0% trunc) vs Arm B R3=79.17% (+9.17 pp,
+    p=0.0006; 729.0 tok = -48.4%, p=0.0001; 4.0% trunc); dev120 69.72% -> 83.06% (+13.33 pp, p=0.0001,
+    -44.0% tok); fresh80 70.42% -> 73.33% (+2.92 pp, p=0.5286 n.s., -53.9% tok, p=0.0001, trunc 18.3% -> 1.7%);
+    ood120 99.72% -> 98.89% (-0.83 pp, p=0.3780 n.s., -23.9% tok, p=0.0001).
+    At 8,192 tokens: combined200 Base=76.83% (1,796.7 tok, 6.7% trunc) vs Arm B R3=81.17% (+4.33 pp,
+    p=0.0978 n.s.; 805.1 tok = -55.2% / 2.23x fewer, p=0.0001; 1.0% trunc); dev120 74.72% -> 85.56%
+    (+10.83 pp, p=0.0006, -47.5% tok); fresh80 80.00% -> 74.58% (-5.42 pp, p=0.2147 n.s., 2,007.3 -> 709.0
+    tok = -64.7% / 2.83x fewer, p=0.0001, trunc 7.5% -> 0.0%); ood120 99.72% -> 99.17% (-0.56 pp, p=0.6234
+    n.s., -23.8% tok, p=0.0001). Notably Arm B R3@2048 (75.50%, 594.2 tok) beats Base@4096 (70.00%, 1,412.0
+    tok) by +5.50 pp at 2.38x fewer tokens and matches Base@8192 (76.83%) within 1.3 pp at 3.02x fewer tokens.
     4-Pillar Hard General Capability Retention (n=170 greedy medium @ 2048, halo:vllm-0.32.0): Overall 155/170
     (91.18%) -> 152/170 (89.41%, McNemar exact p=0.5488 n.s.) while cutting zero-shot analysis tokens -39.9%
     (284.1 -> 170.7, med 177.0 -> 105.0, p=0.0001) and truncations -62.5% (8 -> 3): Hard Multi-Step Math
@@ -156,6 +168,7 @@ artifacts:
   - "competition/artifacts/arm_b_r3__summary.json"
   - "competition/artifacts/side_by_side_examples.json"
   - "competition/artifacts/general_cap_hard_170.json"
+  - "competition/artifacts/budget_sweep_4k8k_report.json"
 agents:
   - {name: "Antigravity", model: "gemini-3.1-pro"}
 notes: >-
@@ -177,9 +190,15 @@ limitations: >-
   under 3-round conciseness pressure (-41.8% tokens, trunc 11.3% -> 0.7%), whereas Arm A R2 reaches 84.00% at
   922.8 tokens — indicating that multi-step decimal arithmetic still benefits from explicit scratchpad tokens or
   a calculator tool, and per-domain budget floors are a natural next improvement.
-  2) On fresh80 alone (n=80 tasks), Arm B R3's +6.25 pp accuracy lift over Base medium (66.25% -> 72.50%) has
-  paired permutation p=0.2252 due to task-level variance at n=80, whereas its -49.9% analysis-token reduction
-  and -20.00 pp truncation drop are both p=0.0001 (and combined200 +13.00 pp accuracy lift is p=0.0001).
+  2) Budget-cap sensitivity & fresh80 accuracy uncertainty: token compression is highly consistent across every
+  budget and split (-46.7% at 2K, -48.4% at 4K, -55.2% at 8K on combined200; -49.9% / -53.9% / -64.7% on
+  fresh80; all p=0.0001), whereas accuracy lifts depend strongly on the serving budget. At 2K (+13.00 pp,
+  p=0.0001) and 4K (+9.17 pp, p=0.0006), Arm B R3 significantly beats Base on combined200 because Base suffers
+  heavy truncation (24.3% / 15.0%); at 8K, Base recovers to 76.83% combined200 (80.00% on unseen fresh80 vs
+  Arm B R3 74.58%, -5.42 pp, p=0.2147 n.s.) by spending 1,796.7 tokens (2,007.3 on fresh80). On fresh80 alone
+  (n=80), accuracy differences are non-significant across all three budgets (+6.25 pp p=0.2252 at 2K, +2.92 pp
+  p=0.5286 at 4K, -5.42 pp p=0.2147 at 8K) — so on unseen schemas the validated gain is cutting reasoning
+  tokens by 2.0x-2.8x while eliminating truncation (27.1%->7.1% at 2K, 18.3%->1.7% at 4K, 7.5%->0.0% at 8K).
   3) Arm B R3 at effort=low trades -3.33 pp on OOD math/code-tracing (99.17% -> 95.83%, p=0.0031) for -52.7%
   tokens, whereas the primary shipped operating point Arm B R3 (medium) keeps 99.44% OOD accuracy (358/360) with
   -29.0% fewer OOD analysis tokens.

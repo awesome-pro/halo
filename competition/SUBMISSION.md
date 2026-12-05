@@ -19,7 +19,9 @@ We built a self-contained Halo 1.3.0 post-training, deterministic benchmark, and
 
 ## Result
 
-### Unified Single-Load `halo:vllm-0.32.0` Evaluation (10,560 Verified Rollouts, Modal 1x B200, Seeds 42/43/44, `B=10,000` Paired Bootstrap)
+### Unified Single-Load `halo:vllm-0.32.0` Evaluation (`14,400` Verified Rollouts, Modal 1x B200, Seeds 42/43/44, `B=10,000` Paired Bootstrap)
+
+Two distinct effects are separated explicitly below: **(a) token compression & truncation removal**, which is large and statistically significant across every split and token budget (`p = 0.0001` everywhere), and **(b) accuracy lift**, which is large under 2K/4K serving caps (`+13.00 pp` at 2K, `+9.17 pp` at 4K) where `Base` truncates heavily, and converges toward parity-at-half-the-tokens at 8K (`+4.33 pp` combined200 `p = 0.0978` n.s.; `fresh80` `80.00%` Base vs `74.58%` Arm B R3 `p = 0.2147` n.s., using `2.83x` fewer tokens).
 
 | Model & Effort | `combined200` Acc [95% CI] | `combined200` `analysis` Tok (Med) | `combined200` Trunc | `dev120` Acc | `fresh80` Acc (`analysis` Tok) | `ood120` Acc (`analysis` Tok) |
 |---|---:|---:|---:|---:|---:|---:|
@@ -35,6 +37,18 @@ We built a self-contained Halo 1.3.0 post-training, deterministic benchmark, and
 - **Headline vs Base (`Arm B R3 (med)` vs `Base (med)`):** `combined200` **`+13.00 pp`** (`62.50% -> 75.50%`, `p = 0.0001`), **`-46.7%`** mean analysis tokens (`1,114.1 -> 594.2`, median **`-60.5%`**, `p = 0.0001`), **`-15.17 pp`** truncation (`24.3% -> 9.2%`, `p = 0.0001`); `dev120` **`+17.50 pp`** (`60.00% -> 77.50%`, `p = 0.0001`, `-44.1%` tok); unseen `fresh80` **`+6.25 pp`** (`66.25% -> 72.50%`, `p = 0.2252`), **`-49.9%`** tokens (`1,250.1 -> 626.8`, `p = 0.0001`), **`-20.00 pp`** truncation (`27.1% -> 7.1%`, `p = 0.0001`); unseen `ood120` **`99.44%`** (`358/360`, `+0.28 pp`, `p = 1.0000`) with **`-29.0%`** zero-shot OOD token reduction (`578.4 -> 410.8`, `p = 0.0001`, `0.0%` trunc).
 - **Direct Causal Isolation vs Matched Accuracy-Only (`Arm A R2`):** At matched 2 rounds, `Arm B R2` matches/exceeds `Arm A R2` (`72.00%` vs `70.00%`, `p = 0.3124`) while slashing tokens **`-30.2%`** (`p = 0.0001`) and truncation **`-6.00 pp`** (`p = 0.0001`), maintaining `fresh80` parity (`70.00%`) at **`-30.7%`** tokens (`p = 0.0001`) and cutting `ood120` tokens **`-18.9%`** (`p = 0.0001`). At Round 3, `Arm B R3 (med)` beats `Arm A R2` by **`+5.50 pp`** (`p = 0.0129`) at **`-41.4%`** tokens (`p = 0.0001`) and **`-10.00 pp`** truncation (`p = 0.0001`).
 - **Zero-Shot Effort-Low Frontier Dominance:** `Arm B R3 (low)` beats `Base (medium)` on `combined200` (`69.00%` vs `62.50%`, `+6.50 pp`) using **`4.49x` fewer analysis tokens** (`248.1` vs `1,114.1`, `-77.7%`, `p = 0.0001`) and `0.3%` truncation.
+
+### Relaxed Token-Budget Frontier (`medium` at `2,048` vs `4,096` vs `8,192`, `budget_sweep_4k8k_report.json`)
+
+To test whether the `+13.00 pp` gain at `2,048` tokens was purely a cap artifact, we evaluated both `Base (medium)` and `Arm B R3 (medium)` at **`4,096`** and **`8,192`** tokens (`max_model_len = 10,240`, seeds `42/43/44`, `3,840` additional verified rollouts):
+
+| Token Budget (`effort=medium`) | `Base` `combined200` Acc / Tok (Trunc) | `Arm B R3` `combined200` Acc / Tok (Trunc) | `combined200` Acc Δ (`p`) | `combined200` Tok Δ (`p`) | `fresh80` Acc Δ (`p`) / Tok Δ (`p`) |
+|---|---|---|---|---|---|
+| **`2,048` tokens** | `62.50%` / `1,114.1` (`24.3%`) | **`75.50%`** / **`594.2`** (`9.2%`) | **`+13.00 pp`** (`p = 0.0001`) | **`-46.7%` (`1.87x`)** (`p = 0.0001`) | `+6.25 pp` (`p=0.225`) / **`-49.9%`** (`p=0.0001`) |
+| **`4,096` tokens** | `70.00%` / `1,412.0` (`15.0%`) | **`79.17%`** / **`729.0`** (`4.0%`) | **`+9.17 pp`** (`p = 0.0006`) | **`-48.4%` (`1.94x`)** (`p = 0.0001`) | `+2.92 pp` (`p=0.529`) / **`-53.9%`** (`p=0.0001`) |
+| **`8,192` tokens** | `76.83%` / `1,796.7` (`6.7%`) | **`81.17%`** / **`805.1`** (**`1.0%`**) | `+4.33 pp` (`p = 0.0978` n.s.) | **`-55.2%` (`2.23x`)** (`p = 0.0001`) | `-5.42 pp` (`p=0.215` n.s.) / **`-64.7%` (`2.83x`)** (`p=0.0001`) |
+
+Key takeaway: even at `4,096` tokens `Arm B R3` still beats `Base` by `+9.17 pp` (`p = 0.0006`) at nearly half the tokens (`-48.4%`). At `8,192` tokens, `Base` recovers accuracy (`76.83%` combined200, `80.00%` fresh80) only by burning `1,796.7` mean tokens (`2,007.3` on fresh80, still `6.7%` truncated), whereas `Arm B R3@8192` reaches `81.17%` (`dev120` `85.56%`, `+10.83 pp`, `p = 0.0006`; `ood120` `99.17%`) at `2.23x` fewer tokens (`2.83x` fewer on unseen `fresh80` with `0.0%` truncation). Cross-budget comparison: **`Arm B R3@2048` (`75.50%`, `594.2` tok) beats `Base@4096` (`70.00%`, `1,412.0` tok) by `+5.50 pp` at `2.38x` fewer tokens, and `Arm B R3@4096` (`79.17%`, `729.0` tok) beats `Base@8192` (`76.83%`, `1,796.7` tok) at `2.46x` fewer tokens.**
 
 ### Per-Domain Adaptive Token Allocation (`combined200`, `medium`)
 
@@ -62,14 +76,21 @@ Zero-shot conciseness transfers across all four general pillars (`-39.9%` mean /
 ## How to reproduce
 
 ```bash
-# 1. Self-verify all 640 zero-contamination tasks (640/640 ref pass, 0% overlap, CPU ~5s)
+# 1. Self-verify all 640 zero-contamination tasks (640/640 ref pass, 0% overlap, bwrap Python isolation, CPU ~5s)
 python3 projects/ft_gpt_oss/build_dataset.py
 
 # 2. Reproduce unified 3-seed evaluation on 1x B200 inside halo:vllm-0.32.0 (~4 min, zero API keys)
-python3 projects/ft_gpt_oss/run_unified_eval.py --model abhinandanbuilds/gpt-oss-20b-harmony-concise-grpo --tag arm_b_r3 --efforts medium,low --seeds 42,43,44 --max-model-len 6144 --out-dir eval_out
+#    (Add --eval-data /path/to/fresh.jsonl to score arbitrary judge evaluation splits;
+#     use --efforts medium@4096,medium@8192 --max-model-len 10240 to reproduce the 4K/8K frontier sweep.)
+FT_GPT_OSS_ISOLATION=bwrap python3 projects/ft_gpt_oss/run_unified_eval.py \
+  --model abhinandanbuilds/gpt-oss-20b-harmony-concise-grpo \
+  --tag arm_b_r3 --efforts medium,low --seeds 42,43,44 --max-model-len 6144 --out-dir eval_out
 
-# 3. Reproduce full 3-round Iterative Offline GRPO training on 1x B200 (blackwell-1.3.0 + vllm-0.32.0)
-bash projects/ft_gpt_oss/run_iterative_pipeline.sh
+# 3. Reproduce full 3-round Iterative Offline GRPO with explicit two-container handoff
+#    (halo:vllm-0.32.0 for --phase rollout, halo:blackwell-1.3.0 for --phase train; see --help)
+bash projects/ft_gpt_oss/run_iterative_pipeline.sh --round 1 --phase rollout   # inside halo:vllm-0.32.0
+bash projects/ft_gpt_oss/run_iterative_pipeline.sh --round 1 --phase train     # inside halo:blackwell-1.3.0
+# Repeat --round 2 and --round 3 (or pass VLLM_IMAGE_EXEC / TRAIN_IMAGE_EXEC to orchestrate from host)
 ```
 
 Needs `1x NVIDIA B200` (`192 GiB`, `4` minutes for unified 3-seed evaluation; `~7–12` minutes per offline GRPO round + `~2–4` minutes per rollout round).
@@ -86,7 +107,7 @@ Needs `1x NVIDIA B200` (`192 GiB`, `4` minutes for unified 3-seed evaluation; `~
 ## Limits
 
 1. Multi-step `Decimal` rounding (`json_policy`) drops `-6.67 pp` from Base (`80.67% -> 74.00%`) under 3-round conciseness pressure (`-41.8%` tokens, `11.3% -> 0.7%` truncation), whereas `Arm A R2` reaches `84.00%` at `922.8` tokens — showing mental decimal arithmetic benefits from explicit scratchpad tokens or a calculator tool.
-2. On unseen `fresh80` alone (`n=80` tasks), `Arm B R3`'s `+6.25 pp` accuracy gain (`66.25% -> 72.50%`) has paired permutation `p = 0.2252`, whereas its `-49.9%` token compression and `-20.00 pp` truncation drop are both `p = 0.0001` (and `combined200` `+13.00 pp` accuracy lift is `p = 0.0001`).
+2. **Budget-cap sensitivity & `fresh80` accuracy uncertainty:** Analysis-token compression is consistent across every budget and split (`-46.7%` at 2K, `-48.4%` at 4K, `-55.2%` at 8K on `combined200`; `-49.9% / -53.9% / -64.7%` on `fresh80`; all `p = 0.0001`), whereas accuracy gains depend on the serving cap. At 2K (`+13.00 pp`, `p = 0.0001`) and 4K (`+9.17 pp`, `p = 0.0006`), `Arm B R3` beats `Base` significantly because `Base` truncates heavily (`24.3% / 15.0%`); at 8K, `Base` recovers to `76.83%` `combined200` (`80.00%` on unseen `fresh80` vs `74.58%`, `-5.42 pp`, `p = 0.2147` n.s.) by spending `1,796.7` mean tokens (`2,007.3` on `fresh80`). On `fresh80` alone (`n=80`), accuracy differences are statistically non-significant across all three budgets (`+6.25 pp` `p=0.2252` at 2K, `+2.92 pp` `p=0.5286` at 4K, `-5.42 pp` `p=0.2147` at 8K) — so on unseen schemas the confirmed effect is `2.0x–2.8x` token compression with truncation elimination (`7.5% -> 0.0%` at 8K).
 3. At `effort=low`, `Arm B R3` trades `-3.33 pp` on `ood120` (`99.17% -> 95.83%`, `p = 0.0031`) for `-52.7%` tokens; the primary shipped operating point `Arm B R3 (medium)` keeps `99.44%` OOD accuracy (`358/360`) with `-29.0%` fewer OOD tokens.
 4. On our 170-item 4-pillar Hard General Capability check, `Arm B R3` matches or beats Base on Math (`50/50` vs `49/50`), General Knowledge (`39/40` vs `39/40`), and 8-Tool Calling (`34/40` vs `34/40`) at `-41.6%` to `-62.0%` fewer tokens, with a non-significant 4-item dip confined to character/word-counting stacked IFEval (`33/40 -> 29/40`, McNemar exact `p = 0.1250`; overall `155/170 -> 152/170`, `p = 0.5488`).
 5. Training used iterative offline rounds on a single B200 rather than multi-node async online GRPO.
