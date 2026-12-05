@@ -58,10 +58,14 @@ from projects.ft_gemma.whitecircle_setup import (
     apply_v4_17_ids_to_config,
     build_rewards_block,
     build_v4_17_policy_specs,
+    build_v4_17_rewards_block,
     export_halo_policies_json,
     load_policies_yaml,
     provision_v4_17_policies,
     validate_policy_sets,
+)
+from projects.ft_gemma.whitecircle_setup import (
+    main as whitecircle_setup_main,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -572,6 +576,8 @@ def test_no_hardcoded_data_or_tmp_paths_in_configs():
     assert wc_term["environment_id"] == "${WHITECIRCLE_ENV_ID}"
     assert wc_term["view"] == "final"
     assert len(wc_term["policies"]) == 17
+    assert wc_term["weight"] == 0.35
+    assert wc_term["exponent"] == 4.0
 
 
 def test_fetch_dataset_sha256_verification_and_mismatch(tmp_path):
@@ -579,6 +585,13 @@ def test_fetch_dataset_sha256_verification_and_mismatch(tmp_path):
     verified = verify_pinned_file(EVAL_JSONL, eval_artifact)
     assert verified["verified"] is True
     assert verified["rows"] == 72
+
+    fresh_artifact = next(a for a in PINNED_ARTIFACTS if a.local_name == "fresh_eval_tasks.jsonl")
+    assert fresh_artifact.repo_path == "fresh_eval_tasks.jsonl"
+    assert fresh_artifact.extra is False
+    fresh_verified = verify_pinned_file(FRESH_EVAL_JSONL, fresh_artifact)
+    assert fresh_verified["verified"] is True
+    assert fresh_verified["rows"] == 24
 
     # Corrupted copy must raise ValueError on SHA-256 mismatch.
     corrupt = tmp_path / "eval_tasks.jsonl"
@@ -602,7 +615,7 @@ def test_fetch_dataset_sha256_verification_and_mismatch(tmp_path):
         description="test",
     )
     assert verify_pinned_file(sample_file, mini_art)["rows"] == 2
-    assert len(PINNED_ARTIFACTS) == 5
+    assert len(PINNED_ARTIFACTS) == 6
 
     # Test fetch_dataset_files caches & skips re-download when already verified locally.
     dl_dir = tmp_path / "dl"
@@ -715,6 +728,8 @@ def test_whitecircle_v4_17_preset_provision_and_env_expansion(tmp_path):
     loaded_cfg = _load_yaml(cfg_copy)
     assert loaded_cfg["rewards"][1]["environment_id"] == "${WHITECIRCLE_ENV_ID}"
     assert loaded_cfg["rewards"][1]["policies"] == out1["policy_ids"]
+    assert loaded_cfg["rewards"][1]["weight"] == 0.35
+    assert loaded_cfg["rewards"][1]["exponent"] == 4.0
 
     # Env expansion fails loudly if WHITECIRCLE_ENV_ID unset, succeeds when set.
     with pytest.raises(ValueError, match="WHITECIRCLE_ENV_ID"):
@@ -725,6 +740,97 @@ def test_whitecircle_v4_17_preset_provision_and_env_expansion(tmp_path):
     )
     assert expanded["rewards"][1]["environment_id"] == "env-live-999"
     assert expanded["rewards"][1]["policies"] == ["p1", "p2"]
+
+
+def test_whitecircle_v5_reward_preservation_and_overrides(tmp_path, capsys):
+    policy_ids = [f"uuid-v5-{idx:02d}" for idx in range(1, 18)]
+
+    # 1. Default rewards block uses shipped v5 weight=0.35 and exponent=4.0.
+    default_rewards = build_v4_17_rewards_block(environment_id="${WHITECIRCLE_ENV_ID}", policy_ids=policy_ids)
+    assert default_rewards[1]["weight"] == 0.35
+    assert default_rewards[1]["exponent"] == 4.0
+
+    # 2. Patching a copy of online_grpo_gemma4_whitecircle.yaml preserves v5 weight=0.35, exponent=4.0.
+    v5_copy = tmp_path / "online_grpo_v5.yaml"
+    v5_copy.write_text(
+        (CONFIGS_DIR / "online_grpo_gemma4_whitecircle.yaml").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    apply_v4_17_ids_to_config(v5_copy, environment_id="env-v5-123", policy_ids=policy_ids)
+    patched_v5 = _load_yaml(v5_copy)
+    wc_v5 = next(r for r in patched_v5["rewards"] if r["source"] == "whitecircle")
+    assert wc_v5["policies"] == policy_ids
+    assert wc_v5["weight"] == 0.35
+    assert wc_v5["exponent"] == 4.0
+
+    # 3. Custom existing weight/exponent are preserved when overrides are omitted, and overridden when passed.
+    custom_cfg = tmp_path / "custom.yaml"
+    custom_cfg.write_text(
+        "rewards:\n"
+        "  - source: accuracy\n"
+        "    name: modal_strict_verifier\n"
+        "    weight: 1.0\n"
+        "  - source: whitecircle\n"
+        "    name: calibrated_integrity\n"
+        "    weight: 0.42\n"
+        "    exponent: 6.0\n",
+        encoding="utf-8",
+    )
+    apply_v4_17_ids_to_config(custom_cfg, environment_id="env-v5-123", policy_ids=policy_ids)
+    preserved = _load_yaml(custom_cfg)
+    assert preserved["rewards"][1]["weight"] == 0.42
+    assert preserved["rewards"][1]["exponent"] == 6.0
+
+    apply_v4_17_ids_to_config(
+        custom_cfg, environment_id="env-v5-123", policy_ids=policy_ids, weight=0.5, exponent=8.0
+    )
+    overridden = _load_yaml(custom_cfg)
+    assert overridden["rewards"][1]["weight"] == 0.5
+    assert overridden["rewards"][1]["exponent"] == 8.0
+
+    # 4. Config with no whitecircle term falls back to shipped v5 defaults (0.35 / 4.0).
+    bare_cfg = tmp_path / "bare.yaml"
+    bare_cfg.write_text("rewards:\n  - source: accuracy\n    weight: 1.0\n", encoding="utf-8")
+    apply_v4_17_ids_to_config(bare_cfg, environment_id="env-v5-123", policy_ids=policy_ids)
+    fallback = _load_yaml(bare_cfg)
+    assert fallback["rewards"][1]["weight"] == 0.35
+    assert fallback["rewards"][1]["exponent"] == 4.0
+
+    # 5. CLI supports `v5-17` alias and optional `--weight` / `--exponent` overrides.
+    ids_json = tmp_path / "ids.json"
+    ids_json.write_text(json.dumps({"policy_ids": policy_ids}), encoding="utf-8")
+    cli_cfg = tmp_path / "cli_v5.yaml"
+    cli_cfg.write_text(
+        (CONFIGS_DIR / "online_grpo_gemma4_whitecircle.yaml").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    assert whitecircle_setup_main(["--preset", "v5-17", "--apply-ids-json", str(ids_json), "--target-config", str(cli_cfg)]) == 0
+    capsys.readouterr()
+    cli_loaded = _load_yaml(cli_cfg)
+    assert cli_loaded["rewards"][1]["weight"] == 0.35
+    assert cli_loaded["rewards"][1]["exponent"] == 4.0
+
+    assert (
+        whitecircle_setup_main(
+            [
+                "--preset",
+                "v5-17",
+                "--apply-ids-json",
+                str(ids_json),
+                "--target-config",
+                str(cli_cfg),
+                "--weight",
+                "0.25",
+                "--exponent",
+                "3.0",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    cli_overridden = _load_yaml(cli_cfg)
+    assert cli_overridden["rewards"][1]["weight"] == 0.25
+    assert cli_overridden["rewards"][1]["exponent"] == 3.0
 
 
 def test_bwrap_sandbox_command_builder_and_isolation_modes(tmp_path, monkeypatch):
@@ -764,16 +870,17 @@ def test_bwrap_sandbox_command_builder_and_isolation_modes(tmp_path, monkeypatch
 def test_eval_model_vllm_http_seed_alias_and_save_completions(tmp_path, monkeypatch):
     tasks = load_eval_tasks(str(EVAL_JSONL), limit=2)
     received_seeds: list[int] = []
-    call_idx = [0]
+    lock = threading.Lock()
 
     class _MockVLLMHandler(http.server.BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802
             length = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(length).decode("utf-8"))
-            received_seeds.append(body.get("seed"))
-            idx = call_idx[0]
-            call_idx[0] += 1
-            src = tasks[idx % len(tasks)].reference_solution
+            with lock:
+                received_seeds.append(body.get("seed"))
+            prompt_blob = "\n".join(str(m.get("content", "")) for m in body.get("messages", []))
+            matched = next((t for t in tasks if t.title in prompt_blob), tasks[0])
+            src = matched.reference_solution
             reply = {"choices": [{"message": {"content": f"<CODE>\n{src}\n</CODE>"}}]}
             raw = json.dumps(reply).encode("utf-8")
             self.send_response(200)

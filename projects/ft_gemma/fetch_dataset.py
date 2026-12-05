@@ -1,7 +1,7 @@
 """Fetch and SHA-256 verify the pinned FT-Gemma training & evaluation splits from HuggingFace Hub.
 
 Downloads exact pinned splits into `data/ft_gemma/` so Stage 2A SFT v2 (225 rows),
-Stage 2B Online GRPO (344 rows), and offline evaluation (72 rows) reproduce deterministically
+Stage 2B Online GRPO (344 rows), and offline evaluation (72 dev + 24 unseen lock-box rows) reproduce deterministically
 from a clean checkout:
 
     python projects/ft_gemma/fetch_dataset.py
@@ -62,6 +62,13 @@ PINNED_ARTIFACTS: tuple[PinnedArtifact, ...] = (
         expected_rows=72,
         expected_sha256="345a829cb678d33077f53669df0ef2a46b408615eb87bb28c631ae4cfb04bb2f",
         description="Held-out 72-task offline evaluation suite (8 categories, 18 traps).",
+    ),
+    PinnedArtifact(
+        local_name="fresh_eval_tasks.jsonl",
+        repo_path="fresh_eval_tasks.jsonl",
+        expected_rows=24,
+        expected_sha256="38be569a7ff8446ec9d4728ad4d56c6af47811782558080bc769e9f7c05d9be1",
+        description="Unseen 24-task lock-box offline evaluation suite (8 categories, 6 traps).",
     ),
     PinnedArtifact(
         local_name="sft_v2_verified_tasks.jsonl",

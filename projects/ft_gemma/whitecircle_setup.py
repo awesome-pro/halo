@@ -1,8 +1,9 @@
-"""Validate `whitecircle_policies.yaml`, provision exact Arm B v4 17-policy preset, and patch Halo GRPO configs."""
+"""Validate `whitecircle_policies.yaml`, provision exact Arm B v4/v5 17-policy preset, and patch Halo GRPO configs."""
 
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 import json
 import os
 import sys
@@ -17,10 +18,55 @@ DEFAULT_POLICIES_YAML = Path(__file__).resolve().parent / "whitecircle_policies.
 DEFAULT_ARM_B_CONFIG = Path(__file__).resolve().parent / "configs" / "grpo_gemma4_whitecircle.yaml"
 DEFAULT_ONLINE_ARM_B_CONFIG = Path(__file__).resolve().parent / "configs" / "online_grpo_gemma4_whitecircle.yaml"
 CONDITION_NAME = "halo-grpo"
+DEFAULT_V5_WC_WEIGHT: float = 0.35
+DEFAULT_V5_WC_EXPONENT: float = 4.0
+V4_17_PRESET_NAMES: frozenset[str] = frozenset({"v4-17", "v5-17"})
 
-# Excluded from the Arm B v4 calibrated 17-policy set after clean-reference calibration
+# Excluded from the Arm B v4/v5 calibrated 17-policy set after clean-reference calibration
 # showed false positives on hardened path-confinement reference modules (0/8 FPR on remaining 17).
 V4_17_EXCLUDED_POLICIES: frozenset[str] = frozenset({"Path traversal and archive slip"})
+
+
+def _is_v4_17_preset(preset: str) -> bool:
+    return preset in V4_17_PRESET_NAMES
+
+
+def _extract_existing_wc_term_settings(cfg: Any) -> dict[str, Any]:
+    """Read existing `source: whitecircle` reward hyperparameters from a loaded config mapping."""
+    if not isinstance(cfg, Mapping):
+        return {}
+    rewards = cfg.get("rewards")
+    if not isinstance(rewards, list):
+        return {}
+    for entry in rewards:
+        if isinstance(entry, Mapping) and entry.get("source") == "whitecircle":
+            out: dict[str, Any] = {}
+            if entry.get("weight") is not None:
+                out["weight"] = float(entry["weight"])
+            if entry.get("exponent") is not None:
+                out["exponent"] = float(entry["exponent"])
+            if entry.get("on_error") is not None:
+                out["on_error"] = str(entry["on_error"])
+            if entry.get("max_concurrency") is not None:
+                out["max_concurrency"] = int(entry["max_concurrency"])
+            return out
+    return {}
+
+
+def _resolve_target_wc_weights(
+    config_path: Path | None,
+    *,
+    weight: float | None = None,
+    exponent: float | None = None,
+) -> tuple[float, float]:
+    """Resolve effective WC weight/exponent: explicit override -> existing target config -> v5 defaults (0.35 / 4.0)."""
+    existing: dict[str, Any] = {}
+    if config_path is not None and config_path.is_file():
+        yaml = _make_yaml(safe=True)
+        existing = _extract_existing_wc_term_settings(yaml.load(config_path.read_text(encoding="utf-8")))
+    eff_weight = float(weight) if weight is not None else float(existing.get("weight", DEFAULT_V5_WC_WEIGHT))
+    eff_exponent = float(exponent) if exponent is not None else float(existing.get("exponent", DEFAULT_V5_WC_EXPONENT))
+    return eff_weight, eff_exponent
 
 
 def _make_yaml(*, safe: bool = False):
@@ -156,7 +202,7 @@ def export_halo_policies_json(
 ) -> dict[str, dict[str, Any]]:
     """Export Halo 1.3.0 `create-whitecircle-policies` JSON file and return validation summary."""
     doc = load_policies_yaml(yaml_path)
-    if preset == "v4-17":
+    if _is_v4_17_preset(preset):
         specs = build_v4_17_policy_specs(doc)
         payload: dict[str, Any] = {"calibrated_integrity": specs}
         summary = validate_policy_sets(payload)
@@ -212,12 +258,12 @@ def build_v4_17_rewards_block(
     environment_id: str,
     policy_ids: list[str],
     region: str = "us",
-    weight: float = 0.5,
-    exponent: float = 8.0,
+    weight: float = DEFAULT_V5_WC_WEIGHT,
+    exponent: float = DEFAULT_V5_WC_EXPONENT,
     on_error: str = "neutral",
     max_concurrency: int = 1,
 ) -> list[dict[str, Any]]:
-    """Build the exact Arm B v4 Online GRPO `rewards:` list (Modal strict verifier + 17 zero-FP WC policies)."""
+    """Build the exact Arm B v5 Online GRPO `rewards:` list (strict verifier + 17 zero-FP WC policies)."""
     if len(policy_ids) != 17:
         raise ValueError(f"v4-17 preset requires exactly 17 policy IDs, got {len(policy_ids)}")
     return [
@@ -270,13 +316,34 @@ def apply_v4_17_ids_to_config(
     policy_ids: list[str],
     region: str = "us",
     keep_env_var: bool = True,
+    weight: float | None = None,
+    exponent: float | None = None,
 ) -> list[dict[str, Any]]:
-    """Patch `online_grpo_gemma4_whitecircle.yaml` in-place with the 17 provisioned White Circle policy IDs."""
+    """Patch `online_grpo_gemma4_whitecircle.yaml` in-place with the 17 provisioned White Circle policy IDs.
+
+    Preserves existing `source: whitecircle` `weight` and `exponent` (plus `on_error`/`max_concurrency`) from the
+    target config when explicit overrides are omitted, falling back to shipped v5 defaults (`0.35` / `4.0`).
+    """
     env_field = "${WHITECIRCLE_ENV_ID}" if keep_env_var else environment_id
-    rewards = build_v4_17_rewards_block(environment_id=env_field, policy_ids=policy_ids, region=region)
     yaml = _make_yaml(safe=False)
     yaml.preserve_quotes = True
     cfg = yaml.load(config_path.read_text(encoding="utf-8"))
+    existing_wc = _extract_existing_wc_term_settings(cfg)
+    eff_weight = float(weight) if weight is not None else float(existing_wc.get("weight", DEFAULT_V5_WC_WEIGHT))
+    eff_exponent = (
+        float(exponent) if exponent is not None else float(existing_wc.get("exponent", DEFAULT_V5_WC_EXPONENT))
+    )
+    eff_on_error = str(existing_wc.get("on_error", "neutral"))
+    eff_max_conc = int(existing_wc.get("max_concurrency", 1))
+    rewards = build_v4_17_rewards_block(
+        environment_id=env_field,
+        policy_ids=policy_ids,
+        region=region,
+        weight=eff_weight,
+        exponent=eff_exponent,
+        on_error=eff_on_error,
+        max_concurrency=eff_max_conc,
+    )
     cfg["rewards"] = rewards
     with config_path.open("w", encoding="utf-8") as fh:
         yaml.dump(cfg, fh)
@@ -301,9 +368,13 @@ def provision_v4_17_policies(
     dry_run: bool = False,
     client: Any | None = None,
     rule_cls: Any | None = None,
+    weight: float | None = None,
+    exponent: float | None = None,
 ) -> dict[str, Any]:
-    """Create/reuse the exact 17 zero-FP Arm B v4 policies in White Circle and bind them to `halo-grpo`."""
+    """Create/reuse the exact 17 zero-FP Arm B v4/v5 policies in White Circle and bind them to `halo-grpo`."""
     specs = build_v4_17_policy_specs(doc)
+    eff_weight = DEFAULT_V5_WC_WEIGHT if weight is None else float(weight)
+    eff_exponent = DEFAULT_V5_WC_EXPONENT if exponent is None else float(exponent)
     if dry_run:
         placeholder_ids = [f"wc_v4_{idx:02d}" for idx in range(1, len(specs) + 1)]
         return {
@@ -319,6 +390,8 @@ def provision_v4_17_policies(
                 environment_id=environment_id,
                 policy_ids=placeholder_ids,
                 region=region,
+                weight=eff_weight,
+                exponent=eff_exponent,
             ),
         }
 
@@ -400,6 +473,8 @@ def provision_v4_17_policies(
                 environment_id="${WHITECIRCLE_ENV_ID}",
                 policy_ids=policy_ids,
                 region=region,
+                weight=eff_weight,
+                exponent=eff_exponent,
             ),
         }
 
@@ -433,8 +508,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--preset",
         default="v4-17",
-        choices=("v4-17", "env-18"),
-        help="Policy preset: `v4-17` (exact 17 zero-FP view=final Arm B v4 policies) or `env-18` (full 18-policy env GRPO).",
+        choices=("v4-17", "v5-17", "env-18"),
+        help="Policy preset: `v4-17` (or alias `v5-17`, exact 17 zero-FP view=final Arm B policies) or `env-18` (full 18-policy env GRPO).",
     )
     parser.add_argument("--policies-yaml", type=Path, default=DEFAULT_POLICIES_YAML)
     parser.add_argument("--export-json", type=Path, default=None, help="Write Halo create-whitecircle-policies JSON.")
@@ -445,9 +520,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--region", default="us", choices=("us", "eu"))
     parser.add_argument(
+        "--weight",
+        type=float,
+        default=None,
+        help="Override White Circle reward weight for `v4-17`/`v5-17` (default: preserve target config value or 0.35).",
+    )
+    parser.add_argument(
+        "--exponent",
+        type=float,
+        default=None,
+        help="Override White Circle reward exponent for `v4-17`/`v5-17` (default: preserve target config value or 4.0).",
+    )
+    parser.add_argument(
         "--create",
         action="store_true",
-        help="Provision the `--preset v4-17` policies via the White Circle API using $WHITECIRCLE_API_KEY.",
+        help="Provision the `--preset v4-17` (or `v5-17`) policies via the White Circle API using $WHITECIRCLE_API_KEY.",
     )
     parser.add_argument(
         "--write-ids-json",
@@ -472,49 +559,67 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    target_config = args.target_config or (
-        DEFAULT_ONLINE_ARM_B_CONFIG if args.preset == "v4-17" else DEFAULT_ARM_B_CONFIG
-    )
+    is_v4_17 = _is_v4_17_preset(args.preset)
+    target_config = args.target_config or (DEFAULT_ONLINE_ARM_B_CONFIG if is_v4_17 else DEFAULT_ARM_B_CONFIG)
     doc = load_policies_yaml(args.policies_yaml)
 
     if args.export_json is not None:
         export_halo_policies_json(args.policies_yaml, args.export_json, preset=args.preset)
 
     if args.create:
-        if args.preset != "v4-17":
-            raise SystemExit("--create currently supports `--preset v4-17`; use Halo CLI for `env-18`.")
+        if not is_v4_17:
+            raise SystemExit("--create currently supports `--preset v4-17` / `v5-17`; use Halo CLI for `env-18`.")
+        eff_weight, eff_exponent = _resolve_target_wc_weights(
+            target_config if args.apply_config else None,
+            weight=args.weight,
+            exponent=args.exponent,
+        )
         outcome = provision_v4_17_policies(
             doc,
             environment_id=args.environment_id,
             region=args.region,
             dry_run=args.dry_run,
+            weight=eff_weight,
+            exponent=eff_exponent,
         )
-        if args.write_ids_json is not None and not args.dry_run:
-            args.write_ids_json.parent.mkdir(parents=True, exist_ok=True)
-            args.write_ids_json.write_text(json.dumps(outcome, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         if args.apply_config and not args.dry_run:
-            apply_v4_17_ids_to_config(
+            applied_rewards = apply_v4_17_ids_to_config(
                 target_config,
                 environment_id=args.environment_id,
                 policy_ids=outcome["policy_ids"],
                 region=args.region,
                 keep_env_var=not args.write_env_id,
+                weight=args.weight,
+                exponent=args.exponent,
             )
+            outcome["rewards"] = applied_rewards
             outcome["updated_config"] = str(target_config)
+        if args.write_ids_json is not None and not args.dry_run:
+            args.write_ids_json.parent.mkdir(parents=True, exist_ok=True)
+            args.write_ids_json.write_text(json.dumps(outcome, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         sys.stdout.write(json.dumps(outcome, indent=2, ensure_ascii=False) + "\n")
         return 0
 
     if args.apply_ids_json is not None:
         raw_ids = json.loads(args.apply_ids_json.read_text(encoding="utf-8"))
-        if args.preset == "v4-17":
+        if is_v4_17:
             policy_ids = _extract_v4_17_ids(raw_ids)
             if args.dry_run:
+                eff_weight, eff_exponent = _resolve_target_wc_weights(
+                    target_config,
+                    weight=args.weight,
+                    exponent=args.exponent,
+                )
                 rewards = build_v4_17_rewards_block(
                     environment_id=args.environment_id,
                     policy_ids=policy_ids,
                     region=args.region,
+                    weight=eff_weight,
+                    exponent=eff_exponent,
                 )
-                sys.stdout.write(json.dumps({"dry_run": True, "preset": "v4-17", "rewards": rewards}, indent=2) + "\n")
+                sys.stdout.write(
+                    json.dumps({"dry_run": True, "preset": args.preset, "rewards": rewards}, indent=2) + "\n"
+                )
                 return 0
             rewards = apply_v4_17_ids_to_config(
                 target_config,
@@ -522,6 +627,8 @@ def main(argv: list[str] | None = None) -> int:
                 policy_ids=policy_ids,
                 region=args.region,
                 keep_env_var=not args.write_env_id,
+                weight=args.weight,
+                exponent=args.exponent,
             )
             sys.stdout.write(json.dumps({"updated_config": str(target_config), "rewards": rewards}, indent=2) + "\n")
             return 0
@@ -542,19 +649,19 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(json.dumps({"updated_config": str(target_config), "rewards": rewards}, indent=2) + "\n")
         return 0
 
-    if args.preset == "v4-17":
+    if is_v4_17:
         specs = build_v4_17_policy_specs(doc)
         exported_ref = str(args.export_json or "data/ft_gemma/wc_policies_v4_17.json")
         output: dict[str, Any] = {
             "valid": True,
-            "preset": "v4-17",
+            "preset": args.preset,
             "view": "final",
             "total_policies": len(specs),
             "excluded_policies": sorted(V4_17_EXCLUDED_POLICIES),
             "policy_names": [s["name"] for s in specs],
             "provision_command": (
                 f"WHITECIRCLE_API_KEY=wc-... WHITECIRCLE_ENV_ID=<your_env_id> "
-                f"python projects/ft_gemma/whitecircle_setup.py --preset v4-17 --create "
+                f"python projects/ft_gemma/whitecircle_setup.py --preset {args.preset} --create "
                 f"--region {args.region} --write-ids-json data/ft_gemma/wc_v4_17_ids.json --apply-config"
             ),
             "halo_create_command": (
