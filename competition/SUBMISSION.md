@@ -35,7 +35,7 @@ Measured via `python scripts/benchmarks/reference/compare.py run mistral-small-4
 - **Supporting modularity evidence — `mistral-small-4-tokenization-cpu16` (exact same commit `dae4b455651e`, stock `blackwell-1.3.0`, 16 pinned CPUs) & 6-family parity:**
   - Active clock: `4,608,600.1` → **`52,902,049.5` text-tokens/s** (**`11.4790×`**, `+1047.90%`; `22.71 s → 1.98 s`).
   - Whole launch-to-exit: **`41.4 s → 19.6 s` (`2.11×`)**, saving `21.8 s` vs `20.73 s` active-clock reduction (warm-up/median `1.135`, CPU-seconds `248.6 s → 9.50 s` = `26.2×` reduction; all 4 checks pass on all 3 repeats, `kit_modified: false`).
-  - Bit-identical SHA-256 `batch_digests` verified across 6 model families (Mistral Small 4, GPT-OSS-20B, Nemotron-3.5, Inkling-2-Mini, Qwen3-8B, Gemma-4-26B), plus `1,416/1,416` Linux x86_64 C99 differential fuzz checks across 4 real tokenizers and 14 adversarial Parquet/Unicode/control-byte datasets, `17/17` Unicode fuzz suites, and `111/111` repository convention tests (`4,145` subtests).
+  - Bit-identical SHA-256 `batch_digests` verified across 6 model families (Mistral Small 4, GPT-OSS-20B, Nemotron-3.5, Inkling-2-Mini, Qwen3-8B, Gemma-4-26B), plus `1,416/1,416` Linux x86_64 C99 differential fuzz checks across 4 real tokenizers and 14 adversarial Parquet/Unicode/control-byte datasets, `624` native C99 BFD checks, `142/142` targeted data-pipeline pytests, `17/17` Unicode fuzz suites, and `111/111` repository convention tests (`4,145` subtests).
 
 Artifacts: `competition/artifacts/mistral-small-4-data-processing-cpu16.json`, `competition/artifacts/mistral-small-4-tokenization-cpu16.json`.
 
@@ -50,6 +50,15 @@ CPU-only (`run.hardware: ""`); requires 16 usable CPU cores (~1 minute per `meas
 ## What it builds on
 
 Nothing beyond Halo at `base_commit` (`db5cca3f2f529557a50dc9c76d116469dfbbdb32`).
+
+## Platforms used
+
+| Platform | Hardware & Container | Duration / Usage | Role |
+|---|---|---|---|
+| **Nebius Cloud (B200 Node · CPU-only)** | 16 pinned CPUs (CPUs 0–15, zero GPU compute) inside stock `halo:blackwell-1.3.0` (`gcc 13.3.0`) | 8 cold launches (~4.5 min wall) | Official primary `mistral-small-4-data-processing-cpu16` 3-repeat run (`dae4b455651e` vs `db5cca3f2f52`). |
+| **Modal (16 CPUs · CPU-only)** | 16 pinned CPUs (zero GPU compute) inside stock `halo:blackwell-1.3.0` (`gcc 13.3.0`) | 8 cold launches (~6 min wall) + differential fuzzing (~5 min) | Supporting `mistral-small-4-tokenization-cpu16` run on exact commit `dae4b455651e`, `1,416/1,416` C99 differential fuzzing (`624` BFD checks), and `142/142` targeted data-pipeline pytests. |
+| **Local Workstation (macOS)** | Local CPU only (0 cloud GPU hours) | Development & verification | C99 authoring, 6-family SHA-256 parity, `17/17` Unicode fuzz suites, and `111/111` repo convention tests (`4,145` subtests). |
+| **Hugging Face Hub / Spaces** | Hub downloads & static Space | Reference pulls & writeup hosting | Tokenizer/dataset downloads (`mistralai/Mistral-Small-4-119B-2603`, `HuggingFaceFW/fineweb-edu`) and public writeup hosting. |
 
 ## Limits
 
