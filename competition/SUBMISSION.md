@@ -1,6 +1,14 @@
-# Curing the Lightning Overthinking Paradox in `NVIDIA-Nemotron-3.5-Lightning-30B-A3B` via Calibrated SFT + Verifiable Offline GRPO
+# Submission — Curing the Lightning Overthinking Paradox in `NVIDIA-Nemotron-3.5-Lightning-30B-A3B` via Calibrated SFT + Verifiable Offline GRPO
 
-**Track:** `ft-nemotron` (+ partner track: `modal`) · **Team lead:** `@awesome-pro` · **Base commit:** `db5cca3f2f529557a50dc9c76d116469dfbbdb32` (`0` edits to `halo/` or `scripts/`)
+## Track
+
+- Track: `ft-nemotron`
+- Model: `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` (`rev a9904d24bcc1d289a1950fa9d2b978c47cf903b9`) -> `abhinandanbuilds/nemotron-3.5-lightning-budget-rlvr` (`Arm C-R1`, merged BF16, 13 shards)
+- Dataset: `abhinandanbuilds/ft-nemotron-budget-rlvr-dataset` (100% deterministic local Python generators & verifiers, zero API keys)
+- Best-use tracks: `modal`
+- Team lead: @awesome-pro
+- Branch of the public fork that holds the final code: `ft-nemotron`
+- Base commit: `db5cca3f2f529557a50dc9c76d116469dfbbdb32` (`0` edits to `halo/` or `scripts/`)
 
 ## Summary
 
@@ -63,3 +71,7 @@ bash projects/ft_nemotron/run_pipeline.sh
 1. **Zero-shot `systems_code_24` open frontier:** While `Arm C-R1` triples Base at `6K` (`4.17% → 13.89%`, `p=0.0391`) and boosts live-execution `HumanEval` `+8.75 pp` (`82.5% → 91.25%`) in `41%` fewer tokens, `76.4%` of our extreme hand-crafted RFC/SciCode/SQL tasks still truncate at `6K` after one Offline GRPO round (Base truncates `83.3%` even at `14.5K`). Multi-round progressive annealing (`R2/R3`) is the natural next step.
 2. **SFT over-compression tradeoff:** Aggressive 3-epoch short-CoT SFT (`Arm B`) scores higher on in-domain `mamba_lcr_48` at `2K/4K` (`79.2%` vs `61.8%` @ 4K) at the cost of collapsing zero-shot `systems_code_24` to `5.6%`; `Arm C-R1` strictly dominates `Arm B` at `6K` (`+9.26 pp`, `p=0.0045`) and achieves `91.47%` on public 4-pillar GenCap.
 3. **Offline vs online RL:** Halo `1.3.0` refuses online/async GRPO weight sync on `nemotron_h` (`weight_sync_refusal`), so all RLVR runs used Halo's official Offline GRPO pipeline.
+
+## Acknowledgment
+
+- Rules read and accepted by: @awesome-pro, 2026-12-07
