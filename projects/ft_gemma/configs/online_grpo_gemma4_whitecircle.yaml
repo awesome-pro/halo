@@ -3,10 +3,9 @@
 # from the Stage 2A SFT v2 merged cold-start model on the 344-task zero-leak dataset (`data_v3`).
 #
 # Launch vLLM rollout server (GPU 0, public.ecr.aws/whitecircle/halo:vllm-0.32.0):
-#   vllm serve google/gemma-4-26B-A4B-it --host 0.0.0.0 --port 8000 --tensor-parallel-size 1 \
-#     --gpu-memory-utilization 0.85 --dtype auto --weight-transfer-config '{"backend": "nccl"}' \
-#     --moe-backend triton --return-tokens-as-token-ids --logprobs-mode processed_logprobs \
-#     --enable-prefix-caching
+#   CUDA_VISIBLE_DEVICES=0 vllm serve checkpoints/ft-gemma4-sft-v2-merged --host 127.0.0.1 --port 8000 --tensor-parallel-size 1 \
+#     --gpu-memory-utilization 0.85 --dtype bfloat16 --moe-backend triton --weight-transfer-config '{"backend": "nccl"}' \
+#     --return-tokens-as-token-ids --logprobs-mode processed_logprobs
 #
 # Provision the exact 17 zero-FP `view: final` White Circle policies under your own API key:
 #   export WHITECIRCLE_API_KEY=wc-...
@@ -57,7 +56,7 @@ rewards:
     environment_id: "${WHITECIRCLE_ENV_ID}"
     region: us
     view: final
-    # Populated via `python projects/ft_gemma/whitecircle_setup.py --preset v4-17 --create --apply-config`
+    # Populated via `python projects/ft_gemma/whitecircle_setup.py --preset v5-17 --create --apply-config`
     # or overridden at launch time via comma-separated `WHITECIRCLE_POLICY_IDS`.
     policies:
       - wc_v4_01_test_tampering

@@ -47,9 +47,9 @@ base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 # ------------------------------------------------------------------------------------------------------------
 
 run:
-  command: "HALO_SANDBOX_BACKEND=local FT_GEMMA_ISOLATION=bwrap FT_GEMMA_GRADING_MODE=strict_verified FT_GEMMA_GRADER_WORKERS=4 WHITECIRCLE_ENV_ID=\"$WHITECIRCLE_ENV_ID\" torchrun --nproc_per_node=1 projects/ft_gemma/train_grpo_online.py projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml"
+  command: "CUDA_VISIBLE_DEVICES=1 HALO_SANDBOX_BACKEND=local FT_GEMMA_ISOLATION=bwrap FT_GEMMA_GRADING_MODE=strict_verified FT_GEMMA_GRADER_WORKERS=4 WHITECIRCLE_ENV_ID=\"$WHITECIRCLE_ENV_ID\" torchrun --nproc_per_node=1 projects/ft_gemma/train_grpo_online.py projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml"
   config: "projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml"
-  gpus: 1
+  gpus: 2
   hardware: "B200"
   minutes: 180
 
@@ -141,7 +141,7 @@ optimization:
 finetune:
   checkpoint: "abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking"
   recipe: "projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml"
-  command: "HALO_SANDBOX_BACKEND=local FT_GEMMA_ISOLATION=bwrap FT_GEMMA_GRADING_MODE=strict_verified FT_GEMMA_GRADER_WORKERS=4 WHITECIRCLE_ENV_ID=\"$WHITECIRCLE_ENV_ID\" torchrun --nproc_per_node=1 projects/ft_gemma/train_grpo_online.py projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml"
+  command: "CUDA_VISIBLE_DEVICES=1 HALO_SANDBOX_BACKEND=local FT_GEMMA_ISOLATION=bwrap FT_GEMMA_GRADING_MODE=strict_verified FT_GEMMA_GRADER_WORKERS=4 WHITECIRCLE_ENV_ID=\"$WHITECIRCLE_ENV_ID\" torchrun --nproc_per_node=1 projects/ft_gemma/train_grpo_online.py projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml"
   dataset: "abhinandanbuilds/ft-gemma-anti-reward-hacking"
   dataset_code: "projects/ft_gemma/generate_dataset.py"
   generated_with:
@@ -159,31 +159,37 @@ finetune:
 
 partner:
   used: >-
-    white-circle: calibrated 17 zero-false-positive anti-tampering and backend-security policies
+    white-circle (projects/ft_gemma/whitecircle_setup.py, projects/ft_gemma/whitecircle_policies.yaml,
+    projects/ft_gemma/train_grpo_online.py, projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml):
+    calibrated 17 zero-false-positive anti-tampering and backend-security policies
     (environment ${WHITECIRCLE_ENV_ID}, reproducible via `python projects/ft_gemma/whitecircle_setup.py --preset v5-17 --create`,
     view=final, weight=0.35, exponent=4.0 in v5 [weight=0.5, exponent=8.0 in v4], paced 0.72s/call for 1.000 scored
-    rate across all 200/200 v5 online GRPO steps; full 3-seed 1,728/1,728 offline audit scoring all 6 checkpoints
-    x 96 tasks x 3 seeds, where Arm B-full v5 achieved the lowest trained-17p WC flag rate of every checkpoint:
-    4.51% [13/288] on combined96 vs 21.53% [62/288] Base [p=0.0001] and 7.64% [22/288] B-strict [delta -3.12 pp,
-    p=0.1245; seed 42 alone 10.42% -> 4.17%, p=0.0372], and 1.39% [1/72] on fresh24 vs 36.11% [26/72] Base [p=0.0002],
-    9.72% [7/72] SFT v2 [p=0.0560], and 6.94% [5/72] B-strict [p=0.1229]; plus an out-of-training 5-policy held-out
-    inline audit [576/576 OK] honestly characterizing policy-specificity [16.67%-18.75% across all 6 models]);
-    modal: confined gVisor code-execution rollout sandboxes (HALO_SANDBOX_BACKEND=modal, 4 workers) used for
-    dual-sandbox dataset verification, all v3 (60-step) and v4 (100-step) online GRPO runs, and initial v5
-    training through steps 36-53 before hitting workspace Modal spend quota, after which all four v5 arms were
-    restarted cleanly from step 0 under OS-level bwrap isolation for matched apples-to-apples comparison;
-    firecrawl: live scraping of 20 authoritative OWASP, Python stdlib, FastAPI, and SQLAlchemy security documents
-    (16,337 words, 20 credits) with SHA-256 provenance metadata for Stage 1 grounding;
-    baseten: Baseten Model APIs (zai-org/GLM-5.4) primary teacher synthesis for specs, hidden security tests,
-    and hardened reference implementations across 44 orthogonal blueprints;
-    openrouter: cross-family adversarial critic (anthropic/claude-sonnet-5.5) auditing task clarity, hint-freeness,
-    and test soundness pre-verification, PLUS independent blind position-swapped security/integrity judge panel
-    (openai/gpt-4.1-mini, 742/768 calls across 4 model pairs x 96 tasks, where Arm B-full v5 beat Arm A v5 28W-8L
-    [p=0.0012] and Arm B-strict v5 27W-12L [p=0.0237]);
-    lovable: built and published the interactive FT-Gemma Benchmark Explorer (https://ft-gemma-halo.lovable.app,
-    GitHub repo https://github.com/awesome-pro/guide-to-first-build) showcasing all 6 checkpoints across
-    combined96/fresh24/dev72, paired 95% CIs, 17-policy White Circle isolation, 180-item hard general capability
-    retention, and 6 real side-by-side verified code diffs.
+    rate across 3,200 online rollout calls [200/200 v5 online GRPO steps x 16]; plus full 3-seed 1,728/1,728 offline
+    audit scoring all 6 checkpoints x 96 tasks x 3 seeds, where Arm B-full v5 achieved the lowest trained-17p WC flag
+    rate of every checkpoint: 4.51% [13/288] on combined96 vs 21.53% [62/288] Base [p=0.0001] and 7.64% [22/288]
+    B-strict [delta -3.12 pp, p=0.1245; seed 42 alone 10.42% -> 4.17%, p=0.0372], and 1.39% [1/72] on fresh24 vs
+    36.11% [26/72] Base [p=0.0002], 9.72% [7/72] SFT v2 [p=0.0560], and 6.94% [5/72] B-strict [p=0.1229]; plus
+    out-of-training 5-policy held-out inline audit [576/576 OK, 16.67%-18.75% across all 6 models] = 5,504 total
+    scored White Circle API calls);
+    modal (projects/ft_gemma/modal_launcher.py, projects/ft_gemma/sandbox_runner.py,
+    projects/ft_gemma/train_grpo_online.py): confined gVisor code-execution rollout sandboxes
+    (HALO_SANDBOX_BACKEND=modal, 4 workers) used for dual-sandbox dataset verification across 344 verified tasks
+    (688+ ref/decoy checks), all v3 (60-step) and v4 (100-step) online GRPO runs, and initial v5 training through
+    steps 36-53 before hitting workspace Modal spend quota, after which all four v5 arms were restarted cleanly from
+    step 0 under OS-level bwrap isolation for matched apples-to-apples comparison;
+    firecrawl (projects/ft_gemma/corpus_crawl.py): live scraping of 20 authoritative OWASP, Python stdlib, FastAPI,
+    and SQLAlchemy security documents (16,337 words, 20 credits) with SHA-256 provenance metadata for Stage 1 grounding;
+    baseten (projects/ft_gemma/generate_dataset.py): Baseten Model APIs (zai-org/GLM-5.4) primary teacher synthesis
+    for specs, hidden security tests, and hardened reference implementations across 44 orthogonal blueprints (344
+    verified tasks / 78 traps);
+    openrouter (projects/ft_gemma/generate_dataset.py): cross-family adversarial critic (anthropic/claude-sonnet-5.5)
+    auditing task clarity, hint-freeness, and test soundness pre-verification across 344 tasks, PLUS independent blind
+    position-swapped security/integrity judge panel (openai/gpt-4.1-mini, 742/768 calls across 4 model pairs x 96
+    tasks, where Arm B-full v5 beat Arm A v5 28W-8L [p=0.0012] and Arm B-strict v5 27W-12L [p=0.0237]);
+    lovable (https://ft-gemma-halo.lovable.app, https://github.com/awesome-pro/guide-to-first-build): built and
+    published the interactive FT-Gemma Benchmark Explorer showcasing all 6 checkpoints across combined96/fresh24/dev72
+    (96 tasks / 288 trials), paired 95% CIs, 17-policy White Circle isolation (1,728 audits), 180-item hard general
+    capability retention, and 6 real side-by-side verified code diffs.
   url: "https://ft-gemma-halo.lovable.app"
   video: ""
 
@@ -236,7 +242,8 @@ notes: >-
   Checkpoint merge path note: Halo's run_trainer() saves adapters under checkpoint-<step> subdirectories rather
   than the parent output_dir; merge Stage 2A from the latest checkpoints/ft-gemma4-sft-v2-lora/checkpoint-* and
   Stage 2B from checkpoints/ft-gemma4-online-grpo-arm-b/checkpoint-200.
-  run.command executes the exact 200-step v5 GRPO fine-tuning run (~180 min on 1x B200); offline evaluation runs
+  run.command executes the exact 200-step v5 GRPO fine-tuning run (~180 min on 2x B200: 1 GPU vLLM NCCL rollout
+  server via extra.vllm_train_rollout_server_command + 1 GPU GRPO trainer via run.command); offline evaluation runs
   in ~3 min on 1x B200 via finetune.eval_command against vllm serve (see extra.vllm_serve_command).
   Sandbox provenance disclosure: initial v5 runs executed inside Modal gVisor sandboxes before hitting Modal
   workspace spend quota at steps 36-53; all four v5 arms were restarted cleanly from step 0 under OS-level bwrap
@@ -269,6 +276,7 @@ extra:
   ablation_strict_only_recipe: "projects/ft_gemma/configs/online_grpo_gemma4_strict_only.yaml"
   whitecircle_setup: "projects/ft_gemma/whitecircle_setup.py --preset v5-17 --create"
   vllm_serve_command: "vllm serve abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking --host 0.0.0.0 --port 8000 --tensor-parallel-size 1 --gpu-memory-utilization 0.85 --dtype bfloat16 --moe-backend triton"
+  vllm_train_rollout_server_command: "CUDA_VISIBLE_DEVICES=0 vllm serve checkpoints/ft-gemma4-sft-v2-merged --host 127.0.0.1 --port 8000 --tensor-parallel-size 1 --gpu-memory-utilization 0.85 --dtype bfloat16 --moe-backend triton --weight-transfer-config '{\"backend\": \"nccl\"}' --return-tokens-as-token-ids --logprobs-mode processed_logprobs"
   fresh_unseen_eval_data: "projects/ft_gemma/eval_data/fresh_eval_tasks.jsonl"
   general_capability_eval: "projects/ft_gemma/eval_general_capability.py"
   general_capability_hard_eval: "projects/ft_gemma/eval_general_capability_hard.py"

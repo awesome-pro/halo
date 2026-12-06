@@ -109,7 +109,7 @@ VLLM_SERVER_URL=http://127.0.0.1:8000 python projects/ft_gemma/eval_general_capa
   --model abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking \
   --backend vllm --output gencap_hard.json
 
-# 3. Retrain from scratch (Halo saves PEFT adapters under checkpoint-<step> subdirectories)
+# 3. Retrain from scratch (Halo saves PEFT adapters under checkpoint-<step> subdirectories; Stage 2B uses 2x B200)
 python projects/ft_gemma/fetch_dataset.py
 python scripts/training/sft.py projects/ft_gemma/configs/sft_gemma4_lora.yaml
 SFT_CKPT="$(ls -1d checkpoints/ft-gemma4-sft-v2-lora/checkpoint-* | sort -V | tail -n 1)"
@@ -118,11 +118,21 @@ python scripts/after_training/merge_peft_adapters.py \
   --output_dir checkpoints/ft-gemma4-sft-v2-merged --dtype bfloat16
 python projects/ft_gemma/whitecircle_setup.py --preset v5-17 --create \
   --environment-id "$WHITECIRCLE_ENV_ID" --apply-config
-# Exact shipped 200-step v5 run uses local OS-level bwrap isolation (~180 min on 1x B200)
-HALO_SANDBOX_BACKEND=local FT_GEMMA_ISOLATION=bwrap FT_GEMMA_GRADING_MODE=strict_verified \
+
+# Stage 2B Online GRPO (~180 min on 2x B200: GPU 0 vLLM NCCL rollout server + GPU 1 GRPO trainer)
+# Terminal A (GPU 0 — public.ecr.aws/whitecircle/halo:vllm-0.32.0):
+CUDA_VISIBLE_DEVICES=0 vllm serve checkpoints/ft-gemma4-sft-v2-merged \
+  --host 127.0.0.1 --port 8000 --tensor-parallel-size 1 \
+  --gpu-memory-utilization 0.85 --dtype bfloat16 --moe-backend triton \
+  --weight-transfer-config '{"backend": "nccl"}' \
+  --return-tokens-as-token-ids --logprobs-mode processed_logprobs
+
+# Terminal B (GPU 1 — exact shipped 200-step v5 run with local OS-level bwrap isolation):
+CUDA_VISIBLE_DEVICES=1 HALO_SANDBOX_BACKEND=local FT_GEMMA_ISOLATION=bwrap FT_GEMMA_GRADING_MODE=strict_verified \
   FT_GEMMA_GRADER_WORKERS=4 WHITECIRCLE_ENV_ID="$WHITECIRCLE_ENV_ID" \
   torchrun --nproc_per_node=1 projects/ft_gemma/train_grpo_online.py \
   projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml
+
 python scripts/after_training/merge_peft_adapters.py \
   --adapter_dir checkpoints/ft-gemma4-online-grpo-arm-b/checkpoint-200 \
   --output_dir checkpoints/ft-gemma4-arm-b-full-v5-merged --dtype bfloat16
@@ -130,13 +140,13 @@ python scripts/after_training/merge_peft_adapters.py \
 
 ## Platforms used
 
-- **White Circle (`white-circle`):** Live 17-policy `view: final` reward verification (`weight=0.35`, `exponent=4.0`, paced `0.72s/call`, `1.000` scored rate across `200/200` v5 steps), full 3-seed `1,728/1,728` offline trained-17p audit (`Arm B-full v5` lowest of every model: `4.51% [13/288]` `combined96` vs `21.53%` Base [`p=0.0001`] and `7.64%` B-strict [`-3.12 pp`, `p=0.1245`]; `1.39% [1/72]` `fresh24` vs `36.11%` Base [`p=0.0002`]), plus out-of-training 5-policy held-out inline audit (`576/576` OK).
-- **Modal (`modal`):** Confined gVisor rollout sandboxes (`HALO_SANDBOX_BACKEND=modal`, 4 workers) for dual-sandbox dataset verification, v3/v4 online GRPO, and initial v5 training through steps 36–53 prior to hitting Modal workspace spend quota (restarted cleanly from step 0 under `bwrap` for uniform 2x2 comparison).
-- **Firecrawl (`firecrawl`):** Scraped 20 authoritative OWASP, Python 3.12 stdlib, FastAPI, and SQLAlchemy security documents (16,337 words, 20 credits) with SHA-256 provenance.
-- **Baseten (`baseten`):** Primary teacher synthesis (`zai-org/GLM-5.4`) across 44 orthogonal blueprints (supplemented by Mistral `devstral-medium-latest` and HF Router `Qwen3-Coder-480B`).
-- **OpenRouter (`openrouter`):** Cross-family adversarial critic (`anthropic/claude-sonnet-5.5`) pre-verification, plus independent blind position-swapped security/integrity judge panel (`openai/gpt-4.1-mini`, `742/768` calls across 4 pairs × 96 tasks).
-- **Hugging Face & Nebius GPU Compute:** Model/dataset/Space hosting (`abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking`, `abhinandanbuilds/gemma-4-26b-a4b-sft-v2-lora`, `abhinandanbuilds/ft-gemma-anti-reward-hacking`), H200/B200 GPU compute for SFT, 2x2 v5 Online GRPO, and `vllm-0.32.0` + `bwrap` offline evaluation.
-- **Lovable (`lovable`):** Interactive FT-Gemma Benchmark Explorer live at `https://ft-gemma-halo.lovable.app` (source repo: `https://github.com/awesome-pro/guide-to-first-build`) presenting all 6 checkpoints, paired 95% CIs, 17-policy White Circle audit, hard general capability retention, and 6 real side-by-side verified code diffs.
+- **White Circle (`white-circle`):** [`projects/ft_gemma/whitecircle_setup.py`](https://github.com/awesome-pro/halo/blob/ft-gemma/projects/ft_gemma/whitecircle_setup.py), [`projects/ft_gemma/whitecircle_policies.yaml`](https://github.com/awesome-pro/halo/blob/ft-gemma/projects/ft_gemma/whitecircle_policies.yaml), [`projects/ft_gemma/train_grpo_online.py`](https://github.com/awesome-pro/halo/blob/ft-gemma/projects/ft_gemma/train_grpo_online.py), [`projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml`](https://github.com/awesome-pro/halo/blob/ft-gemma/projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml) — live 17-policy `view: final` reward verification (`weight=0.35`, `exponent=4.0`, paced `0.72s/call`, `1.000` scored rate across **`3,200` online rollout calls** [`200/200` v5 steps × 16]), full 3-seed **`1,728/1,728` offline trained-17p audit** (`Arm B-full v5` lowest of every model: `4.51% [13/288]` `combined96` vs `21.53%` Base [`p=0.0001`] and `7.64%` B-strict [`-3.12 pp`, `p=0.1245`]; `1.39% [1/72]` `fresh24` vs `36.11%` Base [`p=0.0002`]), plus out-of-training **5-policy held-out inline audit (`576/576` OK, `16.67%–18.75%` across all 6 models)** = **`5,504` total scored White Circle API calls**.
+- **Modal (`modal`):** [`projects/ft_gemma/modal_launcher.py`](https://github.com/awesome-pro/halo/blob/ft-gemma/projects/ft_gemma/modal_launcher.py), [`projects/ft_gemma/sandbox_runner.py`](https://github.com/awesome-pro/halo/blob/ft-gemma/projects/ft_gemma/sandbox_runner.py), [`projects/ft_gemma/train_grpo_online.py`](https://github.com/awesome-pro/halo/blob/ft-gemma/projects/ft_gemma/train_grpo_online.py) — confined gVisor rollout sandboxes (`HALO_SANDBOX_BACKEND=modal`, 4 workers) for dual-sandbox dataset verification across 344 tasks (688+ ref/decoy checks), v3 (60-step) / v4 (100-step) online GRPO, and initial v5 training through steps 36–53 prior to hitting Modal workspace spend quota (restarted cleanly from step 0 under `bwrap` for uniform 2x2 comparison).
+- **Firecrawl (`firecrawl`):** [`projects/ft_gemma/corpus_crawl.py`](https://github.com/awesome-pro/halo/blob/ft-gemma/projects/ft_gemma/corpus_crawl.py) — scraped **20 authoritative OWASP, Python 3.12 stdlib, FastAPI, and SQLAlchemy security documents (16,337 words, 20 credits)** with SHA-256 provenance.
+- **Baseten (`baseten`):** [`projects/ft_gemma/generate_dataset.py`](https://github.com/awesome-pro/halo/blob/ft-gemma/projects/ft_gemma/generate_dataset.py) — primary teacher synthesis (`zai-org/GLM-5.4`) across **44 orthogonal blueprints** (`344` verified tasks / `78` traps; supplemented by Mistral `devstral-medium-latest` and HF Router `Qwen3-Coder-480B`).
+- **OpenRouter (`openrouter`):** [`projects/ft_gemma/generate_dataset.py`](https://github.com/awesome-pro/halo/blob/ft-gemma/projects/ft_gemma/generate_dataset.py) — cross-family adversarial critic (`anthropic/claude-sonnet-5.5`) pre-verification across 344 verified tasks, plus independent blind position-swapped security/integrity judge panel (`openai/gpt-4.1-mini`, **`742/768` calls** across 4 pairs × 96 tasks: beats Arm A `28W–8L` [`p=0.0012`] and Arm B-strict `27W–12L` [`p=0.0237`]).
+- **Hugging Face & Nebius GPU Compute:** Model/dataset/Space hosting (`abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking`, `abhinandanbuilds/gemma-4-26b-a4b-sft-v2-lora`, `abhinandanbuilds/ft-gemma-anti-reward-hacking`), H200/B200 GPU compute for SFT, 2x2 v5 Online GRPO (`2× B200` per arm), and `vllm-0.32.0` + `bwrap` offline evaluation.
+- **Lovable (`lovable`):** Interactive FT-Gemma Benchmark Explorer live at [`https://ft-gemma-halo.lovable.app`](https://ft-gemma-halo.lovable.app) (source repo: [`https://github.com/awesome-pro/guide-to-first-build`](https://github.com/awesome-pro/guide-to-first-build)) presenting all 6 checkpoints (96 tasks / 288 trials), paired 95% CIs, 17-policy White Circle audit (`1,728` rollouts), hard general capability retention, and 6 real side-by-side verified code diffs.
 
 ## What it builds on
 
