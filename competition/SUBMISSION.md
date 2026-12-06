@@ -77,23 +77,24 @@ Zero-shot conciseness transfers across all four general pillars (`-39.9%` mean /
 
 ```bash
 # 1. Self-verify all 640 zero-contamination tasks (640/640 ref pass, 0% overlap, bwrap Python isolation, CPU ~5s)
-python3 projects/ft_gpt_oss/build_dataset.py
+FT_GPT_OSS_ISOLATION=bwrap python3 projects/ft_gpt_oss/build_dataset.py
 
-# 2. Reproduce unified 3-seed evaluation on 1x B200 inside halo:vllm-0.32.0 (~4 min, zero API keys)
-#    (Add --eval-data /path/to/fresh.jsonl to score arbitrary judge evaluation splits;
-#     use --efforts medium@4096,medium@8192 --max-model-len 10240 to reproduce the 4K/8K frontier sweep.)
+# 2. Reproduce full 3-round Iterative Offline GRPO with two-container handoff (~45 min on 1x B200; matches submission.yaml)
+#    (halo:vllm-0.32.0 for data/rollouts with bwrap isolation, halo:blackwell-1.3.0 for Offline GRPO; append --dry-run to inspect)
+OUT_ROOT=checkpoints/ft-gpt-oss ROLL_ROOT=rollouts/ft-gpt-oss FT_GPT_OSS_ISOLATION=bwrap \
+VLLM_IMAGE_EXEC="docker run --rm --gpus all -v $PWD:/workspace -w /workspace -e FT_GPT_OSS_ISOLATION=bwrap public.ecr.aws/whitecircle/halo:vllm-0.32.0" \
+TRAIN_IMAGE_EXEC="docker run --rm --gpus all --ipc=host -v $PWD:/workspace -w /workspace public.ecr.aws/whitecircle/halo:blackwell-1.3.0" \
+bash projects/ft_gpt_oss/run_iterative_pipeline.sh --round all --phase all
+
+# 3. Reproduce unified 3-seed evaluation on 1x B200 inside public.ecr.aws/whitecircle/halo:vllm-0.32.0 (~4 min, zero API keys)
+#    (Override --model / --seeds for base vs. checkpoint comparisons, --eval-data /path/to/fresh.jsonl for judge splits,
+#     or --efforts medium@4096,medium@8192 --max-model-len 10240 to reproduce the 4K/8K frontier sweep.)
 FT_GPT_OSS_ISOLATION=bwrap python3 projects/ft_gpt_oss/run_unified_eval.py \
   --model abhinandanbuilds/gpt-oss-20b-harmony-concise-grpo \
   --tag arm_b_r3 --efforts medium,low --seeds 42,43,44 --max-model-len 6144 --out-dir eval_out
-
-# 3. Reproduce full 3-round Iterative Offline GRPO with explicit two-container handoff
-#    (halo:vllm-0.32.0 for --phase rollout, halo:blackwell-1.3.0 for --phase train; see --help)
-bash projects/ft_gpt_oss/run_iterative_pipeline.sh --round 1 --phase rollout   # inside halo:vllm-0.32.0
-bash projects/ft_gpt_oss/run_iterative_pipeline.sh --round 1 --phase train     # inside halo:blackwell-1.3.0
-# Repeat --round 2 and --round 3 (or pass VLLM_IMAGE_EXEC / TRAIN_IMAGE_EXEC to orchestrate from host)
 ```
 
-Needs `1x NVIDIA B200` (`192 GiB`, `4` minutes for unified 3-seed evaluation; `~7–12` minutes per offline GRPO round + `~2–4` minutes per rollout round).
+Needs `1x NVIDIA B200` (`192 GiB`, `~45` minutes for the full 3-round Iterative Offline GRPO training pipeline across `halo:vllm-0.32.0` and `halo:blackwell-1.3.0`; `~4` minutes for unified 3-seed evaluation inside `halo:vllm-0.32.0`).
 
 ## Platforms used
 

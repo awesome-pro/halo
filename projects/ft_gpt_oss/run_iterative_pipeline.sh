@@ -22,6 +22,8 @@ VLLM_IMAGE="${VLLM_IMAGE:-public.ecr.aws/whitecircle/halo:vllm-0.32.0}"
 TRAIN_IMAGE="${TRAIN_IMAGE:-public.ecr.aws/whitecircle/halo:blackwell-1.3.0}"
 VLLM_IMAGE_EXEC="${VLLM_IMAGE_EXEC:-}"
 TRAIN_IMAGE_EXEC="${TRAIN_IMAGE_EXEC:-}"
+FT_GPT_OSS_ISOLATION="${FT_GPT_OSS_ISOLATION:-bwrap}"
+export FT_GPT_OSS_ISOLATION
 
 ROUND="all"
 PHASE="all"
@@ -35,39 +37,39 @@ Options:
   --round {1|2|3|all}           Pipeline round to run (default: all)
   --phase {data|rollout|train|all}
                                 Phase to run (default: all)
-                                  data    : regenerate & self-verify 640-task splits (CPU only)
-                                  rollout : collect 320x8 on-policy Harmony rollouts (halo:vllm-0.32.0)
+                                  data    : regenerate & self-verify 640-task splits (CPU / VLLM_IMAGE_EXEC if set)
+                                  rollout : collect 320x8 on-policy Harmony rollouts (halo:vllm-0.32.0, bwrap isolation)
                                   train   : run Offline GRPO LoRA->merged-BF16 update (halo:blackwell-1.3.0)
                                   all     : run rollout -> train for selected round(s) (+ data if --round all)
   --dry-run                     Print resolved commands and container handoff plan without executing
   -h, --help                    Show this help message and exit
 
 Environment Variables:
-  OUT_ROOT          Shared checkpoint + round-config root (default: ${OUT_ROOT})
-  ROLL_ROOT         Shared rollout JSONL root             (default: ${ROLL_ROOT})
-  BASE_MODEL        Starting BF16 checkpoint              (default: ${BASE_MODEL})
-  CFG               Base Offline GRPO YAML config         (default: ${CFG})
-  VLLM_IMAGE_EXEC   Optional command prefix wrapping rollout commands (e.g. docker run ... ${VLLM_IMAGE})
-  TRAIN_IMAGE_EXEC  Optional command prefix wrapping train commands   (e.g. docker run ... ${TRAIN_IMAGE})
-  CKPT_B1, CKPT_B2  Optional explicit overrides for Round 1 / Round 2 merged checkpoints
+  OUT_ROOT              Shared checkpoint + round-config root (default: ${OUT_ROOT})
+  ROLL_ROOT             Shared rollout JSONL root             (default: ${ROLL_ROOT})
+  BASE_MODEL            Starting BF16 checkpoint              (default: ${BASE_MODEL})
+  CFG                   Base Offline GRPO YAML config         (default: ${CFG})
+  FT_GPT_OSS_ISOLATION  Verifier isolation backend for data/rollout (default: ${FT_GPT_OSS_ISOLATION})
+  VLLM_IMAGE_EXEC       Optional command prefix wrapping rollout/data commands (e.g. docker run ... ${VLLM_IMAGE})
+  TRAIN_IMAGE_EXEC      Optional command prefix wrapping train commands        (e.g. docker run ... ${TRAIN_IMAGE})
+  CKPT_B1, CKPT_B2      Optional explicit overrides for Round 1 / Round 2 merged checkpoints
 
 ------------------------------------------------------------------------------
 Container Handoff Examples (shared persistent volume for OUT_ROOT & ROLL_ROOT)
 ------------------------------------------------------------------------------
 
-1) Host-orchestrated 2-image Docker handoff (single command runs all 3 rounds):
-   VOL=/mnt/shared/ft-gpt-oss
-   OUT_ROOT="\$VOL/checkpoints" ROLL_ROOT="\$VOL/rollouts" \\
-   VLLM_IMAGE_EXEC="docker run --rm --gpus all -v \$PWD:/workspace -v \$VOL:\$VOL -w /workspace ${VLLM_IMAGE}" \\
-   TRAIN_IMAGE_EXEC="docker run --rm --gpus all --ipc=host -v \$PWD:/workspace -v \$VOL:\$VOL -w /workspace ${TRAIN_IMAGE}" \\
+1) Host-orchestrated 2-image Docker handoff (single command runs all 3 rounds; matches submission.yaml):
+   OUT_ROOT=checkpoints/ft-gpt-oss ROLL_ROOT=rollouts/ft-gpt-oss FT_GPT_OSS_ISOLATION=bwrap \\
+   VLLM_IMAGE_EXEC="docker run --rm --gpus all -v \$PWD:/workspace -w /workspace -e FT_GPT_OSS_ISOLATION=bwrap ${VLLM_IMAGE}" \\
+   TRAIN_IMAGE_EXEC="docker run --rm --gpus all --ipc=host -v \$PWD:/workspace -w /workspace ${TRAIN_IMAGE}" \\
      bash projects/ft_gpt_oss/run_iterative_pipeline.sh --round all --phase all
 
 2) Explicit per-phase Docker container handoff (shared mounted volume \$VOL):
    VOL=/mnt/shared/ft-gpt-oss
-   bash projects/ft_gpt_oss/run_iterative_pipeline.sh --phase data
+   FT_GPT_OSS_ISOLATION=bwrap bash projects/ft_gpt_oss/run_iterative_pipeline.sh --phase data
    for r in 1 2 3; do
      docker run --rm --gpus all -v "\$PWD:/workspace" -v "\$VOL:\$VOL" -w /workspace \\
-       -e OUT_ROOT="\$VOL/checkpoints" -e ROLL_ROOT="\$VOL/rollouts" \\
+       -e OUT_ROOT="\$VOL/checkpoints" -e ROLL_ROOT="\$VOL/rollouts" -e FT_GPT_OSS_ISOLATION=bwrap \\
        ${VLLM_IMAGE} \\
        bash projects/ft_gpt_oss/run_iterative_pipeline.sh --round "\$r" --phase rollout
 
@@ -79,7 +81,7 @@ Container Handoff Examples (shared persistent volume for OUT_ROOT & ROLL_ROOT)
 
 3) Two-image Modal handoff (one shared modal.Volume mounted at /vol in both images):
    # Rollout Modal function  -> image=${VLLM_IMAGE}, gpu="B200", volumes={"/vol": vol}
-   OUT_ROOT=/vol/checkpoints ROLL_ROOT=/vol/rollouts \\
+   OUT_ROOT=/vol/checkpoints ROLL_ROOT=/vol/rollouts FT_GPT_OSS_ISOLATION=bwrap \\
      bash projects/ft_gpt_oss/run_iterative_pipeline.sh --round 1 --phase rollout
    # Training Modal function -> image=${TRAIN_IMAGE}, gpu="B200", volumes={"/vol": vol}
    OUT_ROOT=/vol/checkpoints ROLL_ROOT=/vol/rollouts \\
@@ -197,8 +199,10 @@ write_round_cfg() {
 }
 
 run_data_phase() {
-  echo "=== [PHASE: data] Regenerate & self-verify 640 zero-contamination tasks (CPU) ==="
-  run_with_prefix "" python3 projects/ft_gpt_oss/build_dataset.py
+  echo "=== [PHASE: data | isolation: ${FT_GPT_OSS_ISOLATION}] Regenerate & self-verify 640 zero-contamination tasks ==="
+  run_with_prefix "$VLLM_IMAGE_EXEC" \
+    env "FT_GPT_OSS_ISOLATION=${FT_GPT_OSS_ISOLATION}" \
+    python3 projects/ft_gpt_oss/build_dataset.py
 }
 
 run_round_rollout() {
@@ -229,8 +233,9 @@ run_round_rollout() {
       ;;
   esac
 
-  echo "=== [ROUND ${r} | PHASE: rollout | container: ${VLLM_IMAGE}] model=${model_path} -> ${roll_dir} ==="
+  echo "=== [ROUND ${r} | PHASE: rollout | container: ${VLLM_IMAGE} | isolation: ${FT_GPT_OSS_ISOLATION}] model=${model_path} -> ${roll_dir} ==="
   run_with_prefix "$VLLM_IMAGE_EXEC" \
+    env "FT_GPT_OSS_ISOLATION=${FT_GPT_OSS_ISOLATION}" \
     python3 projects/ft_gpt_oss/rollout_and_eval.py \
     --mode rollout \
     --model "$model_path" \

@@ -20,6 +20,35 @@ from projects.ft_gpt_oss import run_unified_eval, verifier  # noqa: E402
 
 DATA_DIR = ROOT / "projects" / "ft_gpt_oss" / "data"
 PIPELINE_SH = ROOT / "projects" / "ft_gpt_oss" / "run_iterative_pipeline.sh"
+SUBMISSION_YAML = ROOT / "competition" / "submission.yaml"
+
+
+def _parse_manifest_sections(path: Path) -> dict[str, dict[str, str]]:
+    """Minimal stdlib YAML reader for flat string/int fields inside top-level sections."""
+    sections: dict[str, dict[str, str]] = {}
+    current_section: str | None = None
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        if not raw_line.strip() or raw_line.lstrip().startswith("#"):
+            continue
+        if not raw_line.startswith(" "):
+            key, sep, _ = raw_line.partition(":")
+            if sep:
+                current_section = key.strip()
+                sections.setdefault(current_section, {})
+            continue
+        if current_section is None or raw_line.startswith("    "):
+            continue
+        stripped = raw_line.strip()
+        if stripped.startswith("-"):
+            continue
+        key, sep, val = stripped.partition(":")
+        if not sep:
+            continue
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        sections[current_section][key.strip()] = val
+    return sections
 
 
 class TestVerifierIsolation(unittest.TestCase):
@@ -419,6 +448,7 @@ class TestIterativePipelineShell(unittest.TestCase):
             "blackwell-1.3.0",
             "VLLM_IMAGE_EXEC",
             "TRAIN_IMAGE_EXEC",
+            "FT_GPT_OSS_ISOLATION",
             "OUT_ROOT",
             "ROLL_ROOT",
             "--round",
@@ -462,6 +492,102 @@ class TestIterativePipelineShell(unittest.TestCase):
             self.assertIn(f"  - {roll_r2}", cfg_text)
             self.assertIn(f"output_dir: {vol / 'checkpoints' / 'arm_b_r2'}", cfg_text)
             self.assertIn("FAKE_TRAIN_CONTAINER torchrun --nproc_per_node=1 scripts/training/grpo/offline.py", proc.stdout)
+
+    def test_submission_yaml_two_container_dry_run_and_faq_alignment(self) -> None:
+        manifest = _parse_manifest_sections(SUBMISSION_YAML)
+        run_sec = manifest["run"]
+        ft_sec = manifest["finetune"]
+
+        # Dec 5/6 FAQ: run.command must be the fine-tuning run (matching finetune.command), not eval.
+        self.assertEqual(run_sec["command"], ft_sec["command"])
+        self.assertEqual(run_sec["minutes"], "45")
+        self.assertIn("run_iterative_pipeline.sh", run_sec["command"])
+        self.assertNotIn("run_unified_eval.py", run_sec["command"])
+
+        # Eval command must enforce bwrap isolation and expose --model and --seeds overrides.
+        eval_cmd = ft_sec["eval_command"]
+        self.assertIn("FT_GPT_OSS_ISOLATION=bwrap", eval_cmd)
+        self.assertIn("projects/ft_gpt_oss/run_unified_eval.py", eval_cmd)
+        self.assertIn("--model ", eval_cmd)
+        self.assertIn("--seeds ", eval_cmd)
+
+        # Execute the exact manifest command shape with --dry-run and verify container + bwrap wrapping.
+        proc = subprocess.run(
+            ["bash", "-c", f"{run_sec['command']} --dry-run"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("VLLM_IMAGE_EXEC & TRAIN_IMAGE_EXEC unset", proc.stdout)
+
+        dry_lines = [line for line in proc.stdout.splitlines() if line.startswith("[DRY-RUN]")]
+        data_lines = [line for line in dry_lines if "projects/ft_gpt_oss/build_dataset.py" in line]
+        rollout_lines = [line for line in dry_lines if "projects/ft_gpt_oss/rollout_and_eval.py" in line]
+        train_lines = [line for line in dry_lines if "scripts/training/grpo/offline.py" in line]
+
+        self.assertEqual(len(data_lines), 1, f"Expected 1 data dry-run line, got: {data_lines}")
+        self.assertIn("public.ecr.aws/whitecircle/halo:vllm-0.32.0", data_lines[0])
+        self.assertIn("-e FT_GPT_OSS_ISOLATION=bwrap", data_lines[0])
+        self.assertIn("env FT_GPT_OSS_ISOLATION=bwrap python3 projects/ft_gpt_oss/build_dataset.py", data_lines[0])
+
+        self.assertEqual(len(rollout_lines), 3, f"Expected 3 rollout dry-run lines, got: {rollout_lines}")
+        for line, expected_seed in zip(rollout_lines, ("101", "202", "303")):
+            vllm_idx = line.find("public.ecr.aws/whitecircle/halo:vllm-0.32.0")
+            rollout_idx = line.find("projects/ft_gpt_oss/rollout_and_eval.py")
+            self.assertGreater(vllm_idx, 0, f"Missing vLLM image wrapper in: {line}")
+            self.assertLess(vllm_idx, rollout_idx, f"vLLM image must wrap rollout_and_eval.py in: {line}")
+            self.assertIn("docker run --rm --gpus all", line)
+            self.assertIn("-e FT_GPT_OSS_ISOLATION=bwrap", line)
+            self.assertIn("env FT_GPT_OSS_ISOLATION=bwrap python3 projects/ft_gpt_oss/rollout_and_eval.py", line)
+            self.assertIn(f"--seeds {expected_seed}", line)
+
+        self.assertEqual(len(train_lines), 3, f"Expected 3 train dry-run lines, got: {train_lines}")
+        for round_idx, line in enumerate(train_lines, start=1):
+            train_img_idx = line.find("public.ecr.aws/whitecircle/halo:blackwell-1.3.0")
+            offline_idx = line.find("scripts/training/grpo/offline.py")
+            self.assertGreater(train_img_idx, 0, f"Missing Blackwell training image wrapper in: {line}")
+            self.assertLess(train_img_idx, offline_idx, f"Train image must wrap offline.py in: {line}")
+            self.assertIn("docker run --rm --gpus all --ipc=host", line)
+            self.assertIn(
+                f"torchrun --nproc_per_node=1 scripts/training/grpo/offline.py checkpoints/ft-gpt-oss/configs/arm_b_r{round_idx}.yaml",
+                line,
+            )
+
+    def test_rollout_defaults_and_respects_isolation_env(self) -> None:
+        base_env = {k: v for k, v in os.environ.items() if k != "FT_GPT_OSS_ISOLATION"}
+        base_env["VLLM_IMAGE_EXEC"] = "docker run --rm public.ecr.aws/whitecircle/halo:vllm-0.32.0"
+
+        proc_default = subprocess.run(
+            ["bash", str(PIPELINE_SH), "--round", "1", "--phase", "rollout", "--dry-run"],
+            cwd=ROOT,
+            env=base_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc_default.returncode, 0, proc_default.stderr)
+        self.assertIn(
+            "public.ecr.aws/whitecircle/halo:vllm-0.32.0 env FT_GPT_OSS_ISOLATION=bwrap python3 projects/ft_gpt_oss/rollout_and_eval.py",
+            proc_default.stdout,
+        )
+
+        env_override = dict(base_env)
+        env_override["FT_GPT_OSS_ISOLATION"] = "subprocess"
+        proc_override = subprocess.run(
+            ["bash", str(PIPELINE_SH), "--round", "1", "--phase", "rollout", "--dry-run"],
+            cwd=ROOT,
+            env=env_override,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc_override.returncode, 0, proc_override.stderr)
+        self.assertIn(
+            "public.ecr.aws/whitecircle/halo:vllm-0.32.0 env FT_GPT_OSS_ISOLATION=subprocess python3 projects/ft_gpt_oss/rollout_and_eval.py",
+            proc_override.stdout,
+        )
 
 
 if __name__ == "__main__":
