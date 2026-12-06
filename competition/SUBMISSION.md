@@ -32,7 +32,7 @@ Measured on 3× NVIDIA B200 (180 GiB NV18 NVLink on an 8× B200 node: GPU 0 = st
 - **End-to-end GRPO window throughput (steps 3–20 median, `rl_metrics.py`):** **`0.635` → `0.880 samples/s/GPU`** (**`~1.39×`**; cluster `1.905 → 2.641 samples/s`; `steady_wall_s` `75.59 s → 54.52 s`). Across 18 measured steps, `~7.1 s` of the wall-clock reduction comes directly from faster weight sync, while the remainder reflects stochastic rollout completion-length variance (`337.8` base vs `249.3` head tokens, within `compare.py rl`'s `generation_length` gate).
 - **One-time model load (`global_load_duration_sec` median):** `3.754 s` base → `4.023 s` head (`+7.2%`; our changes do not touch model loading, and this reflects one-time startup/filesystem variance while optimizing `seconds_per_sync`).
 - **Memory tradeoff (peak GPU VRAM medians across 3 repeats):** Trainer GPUs drop by **`-2.24 GiB`** (GPU 1: `96.58 → 94.34 GiB`) and **`-2.80 GiB`** (GPU 2: `95.06 → 92.26 GiB`), while vLLM GPU 0 rises by **`+3.78 GiB`** (`158.35 → 162.13 GiB`, stable across all 3 repeats) because single-RPC streaming keeps vLLM's 2-buffer packed receiver active concurrently.
-- **Correctness & fidelity:** All 4/4 `compare.py rl` checks pass on every repeat (`workload`, `reward`, `logprob_gap`, `generation_length`); `parity_probe_nats = 0.001` on all 6 launches; `sampling/sampling_logp_difference/mean` median `0.01707` base → `0.01679` head; `546/546` CPU tests (including all 12 golden wire transcripts), `7/7` GPU memory/stream-safety tests, and **10/10 exact-push checks** (`HALO_TEST_PUSH_EXACT_FRESH=1 test_weight_push_exact.py --family gpt_oss --backend vllm --ep-size 2`: `0.0` max diff, `0/2025` differing positions across 411 forwarded tensors).
+- **Correctness & fidelity:** All 4/4 `compare.py rl` checks pass on every repeat (`workload`, `reward`, `logprob_gap`, `generation_length`); `parity_probe_nats = 0.001` on all 6 launches; `sampling/sampling_logp_difference/mean` median `0.01707` base → `0.01679` head; `546/546` CPU tests, `225/225` weight-sync pytests across 14 files including all `24` vLLM/SGLang golden wire transcripts (`12` vLLM + `12` SGLang), `135/135` odd/non-contiguous interleave + `out=` fuzz checks, `8/8` `can_stream_to_vllm` fallback guards, `7/7` GPU memory/stream-safety tests, and **10/10 exact-push checks** (`HALO_TEST_PUSH_EXACT_FRESH=1 test_weight_push_exact.py --family gpt_oss --backend vllm --ep-size 2`: `0.0` max diff, `0/2025` differing positions across 411 forwarded tensors; `+952/-78` LOC across 9 files in `halo/`).
 
 | Launch | `seconds_per_sync` | Rate (`syncs/s`) | `first_sync_s` | `load_s` | `samples/s/GPU` | `parity_nats` | `logp_diff` | `reward` | Peak VRAM (GPU 0 / 1 / 2 GiB) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -71,6 +71,15 @@ Needs 3× B200 GPUs on one node (~3 minutes per launch). Score each launch with 
 ## What it builds on
 
 Nothing beyond Halo at `base_commit` (`db5cca3f2f529557a50dc9c76d116469dfbbdb32`).
+
+## Platforms used
+
+| Platform | Hardware & Container | Duration / Usage | Role |
+|---|---|---|---|
+| **Nebius Cloud (3× B200 NVLink)** | 3× NVIDIA B200 (180 GiB NV18) in stock `halo:vllm-0.32.0` (GPU 0) + `halo:blackwell-1.3.0` (GPUs 1–2) | 6-launch alternating sweep (~20 min) + exact-push (~2 min) + GPU tests (~1 min) + profiling | Official 3-GPU EP=2 online GRPO weight-sync verification against unmodified stock vLLM 0.32.0. |
+| **Modal (Linux x86_64 CPU)** | Containerized CPU runner in stock Halo 1.3.0 environment | ~5 min | Odd/non-contiguous interleave fuzzing (`135/135`), `8/8` stream-eligibility guards, `225/225` weight-sync pytests, and `24/24` golden wire transcripts. |
+| **Local Workstation (macOS)** | Local CPU only (0 cloud GPU hours) | Dev & CPU tests | `+952/-78` LOC implementation across 9 files, `546/546` CPU unit tests, and static Space builds. |
+| **Hugging Face Hub / Spaces** | Hub model/dataset pulls & static Space | Reference pulls & hosting | Model/dataset downloads (`unsloth/gpt-oss-20b-BF16`, `openai/gsm8k`) and public writeup hosting. |
 
 ## Limits
 
