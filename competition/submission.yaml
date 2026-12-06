@@ -59,9 +59,10 @@ result:
   seed: 42
   conditions: >-
     Unified single-load halo:vllm-0.32.0 evaluation on Modal 1x NVIDIA B200 (192 GiB HBM3e, temperature=0.6,
-    top_p=0.95, seeds 42/43/44, max_tokens=2048 plus generous 4096 for Base high, exact Harmony template
+    top_p=0.95, seeds 42/43/44, max_tokens=2048 plus 4096/8192 sweeps and Base high@4096, exact Harmony template
     jinja-templates/gpt-oss/gpt-oss-harmony.jinja, zero external API keys, 10,000-resample paired task bootstrap
-    95% CIs and two-sided paired sign-flip permutation p-values across 10,560 verified rollouts).
+    95% CIs and two-sided paired sign-flip permutation p-values across 14,400 verified evaluation rollouts
+    (10,560 at 2K + high@4096 and 3,840 at 4K/8K) + 340 4-pillar Hard GenCap items).
     Combined200 (n=200 x 3 = 600 rollouts):
     Base (low)=53.83% [48.17,59.33] (363.9 mean / 242.0 med analysis tok, 14.0% trunc);
     Base (medium)=62.50% [56.67,68.33] (1,114.1 mean / 981.5 med tok, 24.3% trunc);
@@ -70,7 +71,8 @@ result:
     Arm A R2 (Accuracy-Only control, medium)=70.00% [64.33,75.50] (1,013.9 mean / 890.0 med tok, 19.2% trunc);
     Arm B R2 (Concise-Reasoning, medium)=72.00% [66.67,77.17] (707.9 mean / 516.0 med tok, 13.2% trunc);
     Arm B R3 (shipped, medium)=75.50% [70.33,80.50] (594.2 mean / 387.5 med tok, 9.2% trunc);
-    Arm B R3 (shipped, low)=69.00% [63.50,74.33] (248.1 mean / 108.0 med tok, 0.3% trunc).
+    Arm B R3 (shipped, low)=69.00% [63.50,74.33] (248.1 mean / 108.0 med tok, 0.3% trunc);
+    Arm B R3 (shipped, high@2048)=25.50% [20.50,30.67] (1,771.8 mean / 2,045.0 med tok, 73.7% trunc; ood120 93.61%).
     Primary paired comparisons (B=10,000):
     Arm B R3 (medium) vs Base (medium): combined200 +13.00 pp acc (p=0.0001), -46.7% analysis tok (p=0.0001),
     -15.17 pp trunc (p=0.0001); dev120 60.00% -> 77.50% (+17.50 pp, p=0.0001), -44.1% tok (p=0.0001);
@@ -141,14 +143,17 @@ finetune:
 
 partner:
   used: >-
-    modal: orchestrated the entire iterative post-training and evaluation pipeline on a single NVIDIA B200 (192 GiB)
-    sharing one Modal Volume (halo-ft-gpt-oss-vol) across two official stock Halo container images — Modal Sandbox
-    running public.ecr.aws/whitecircle/halo:vllm-0.32.0 for 25k-35k tok/s on-policy Harmony rollout collection
-    (12,800 total training rollouts across 3 rounds) and unified 3-seed evaluation (10,560 verified rollouts), and
-    Modal Functions running public.ecr.aws/whitecircle/halo:blackwell-1.3.0 for Halo Offline GRPO training with
-    FlashAttention-4, live frozen attention sinks, and auto-merged grouped MoE + attention LoRA checkpoints —
-    completing the full multi-arm research program end-to-end for ~$17 in Modal compute.
-  url: ""
+    modal: orchestrated the entire iterative post-training and evaluation pipeline via
+    projects/ft_gpt_oss/modal_orchestrator.py and projects/ft_gpt_oss/run_iterative_pipeline.sh on a single
+    serverless NVIDIA B200 (192 GiB) sharing one Modal Volume (halo-ft-gpt-oss-vol) across two official stock
+    Halo container images — Modal Sandbox running public.ecr.aws/whitecircle/halo:vllm-0.32.0 (with bwrap
+    isolation) for 25k-35k tok/s on-policy Harmony rollout collection (12,800 on-policy training rollouts across
+    3 iterative rounds) and unified 3-seed evaluation (14,400 verified evaluation rollouts: 10,560 across 2K +
+    high@4096 and 3,840 across the 4K/8K budget sweep, plus 340 4-pillar Hard GenCap items), and Modal Functions
+    running public.ecr.aws/whitecircle/halo:blackwell-1.3.0 for Halo Offline GRPO training with FlashAttention-4,
+    live frozen attention sinks, and auto-merged grouped MoE + attention LoRA checkpoints — completing the full
+    multi-arm research program end-to-end in ~3.0 B200 GPU-hours (~$19 total Modal spend).
+  url: "https://github.com/awesome-pro/halo/blob/ft-gpt-oss/projects/ft_gpt_oss/modal_orchestrator.py"
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -221,3 +226,4 @@ extra:
   harmony_parser: "projects/ft_gpt_oss/harmony_parse.py"
   verifier_module: "projects/ft_gpt_oss/verifier.py"
   rollout_collector: "projects/ft_gpt_oss/rollout_and_eval.py"
+  modal_orchestrator: "projects/ft_gpt_oss/modal_orchestrator.py"

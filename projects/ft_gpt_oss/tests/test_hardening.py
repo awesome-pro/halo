@@ -590,5 +590,110 @@ class TestIterativePipelineShell(unittest.TestCase):
         )
 
 
+class TestModalOrchestratorAndArtifacts(unittest.TestCase):
+    def test_modal_orchestrator_compiles_clean_and_has_no_local_paths(self) -> None:
+        orch_path = ROOT / "projects" / "ft_gpt_oss" / "modal_orchestrator.py"
+        self.assertTrue(orch_path.is_file())
+        comp = subprocess.run(
+            [sys.executable, "-m", "py_compile", str(orch_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(comp.returncode, 0, comp.stderr)
+
+        src = orch_path.read_text(encoding="utf-8")
+        self.assertNotIn("/Users/", src)
+        self.assertNotIn("halo-private/.env", src)
+        self.assertNotIn("EXPECTED_WORKSPACE", src)
+        self.assertIn("public.ecr.aws/whitecircle/halo:vllm-0.32.0", src)
+        self.assertIn("public.ecr.aws/whitecircle/halo:blackwell-1.3.0", src)
+        self.assertIn("halo-ft-gpt-oss-vol", src)
+
+    def test_modal_orchestrator_helpers_secrets_bundle_and_dry_run(self) -> None:
+        import tarfile
+
+        from projects.ft_gpt_oss import modal_orchestrator as mo
+
+        # Verify bundle packs project files + Harmony Jinja template without __pycache__
+        bundle_bytes = mo.pack_project_bundle(ROOT)
+        self.assertGreater(len(bundle_bytes), 1024)
+        import io
+
+        with tarfile.open(fileobj=io.BytesIO(bundle_bytes), mode="r:gz") as tf:
+            names = tf.getnames()
+        self.assertIn("projects/ft_gpt_oss/modal_orchestrator.py", names)
+        self.assertIn("projects/ft_gpt_oss/run_iterative_pipeline.sh", names)
+        self.assertIn("jinja-templates/gpt-oss/gpt-oss-harmony.jinja", names)
+        self.assertTrue(all("__pycache__" not in n for n in names))
+
+        # Verify secret resolution with a mocked modal module
+        class FakeSecret:
+            @staticmethod
+            def from_name(name: str) -> tuple[str, str]:
+                return ("from_name", name)
+
+            @staticmethod
+            def from_dict(d: dict[str, str]) -> tuple[str, dict[str, str]]:
+                return ("from_dict", dict(d))
+
+        fake_modal = types.SimpleNamespace(Secret=FakeSecret, is_local=lambda: True)
+        with mock.patch.dict(os.environ, {"MODAL_HF_SECRET_NAME": "hf-secret", "HF_TOKEN": "tok"}, clear=False):
+            self.assertEqual(mo.resolve_hf_secret(fake_modal), ("from_name", "hf-secret"))
+        env_no_name = {k: v for k, v in os.environ.items() if k not in ("MODAL_HF_SECRET_NAME", "HF_TOKEN")}
+        with mock.patch.dict(os.environ, {**env_no_name, "HF_TOKEN": "tok-abc"}, clear=True):
+            self.assertEqual(mo.resolve_hf_secret(fake_modal), ("from_dict", {"HF_TOKEN": "tok-abc"}))
+        with mock.patch.dict(os.environ, env_no_name, clear=True):
+            self.assertEqual(mo.resolve_hf_secret(fake_modal), ("from_dict", {}))
+
+        # Verify pipeline plan alternates vllm-0.32.0 Sandbox (bwrap) and blackwell-1.3.0 Function
+        steps = mo.build_pipeline_plan(mode="pipeline")
+        self.assertEqual(len(steps), 7)
+        self.assertEqual(steps[0]["stage"], "data")
+        self.assertEqual(steps[0]["backend"], "modal.Sandbox")
+        for r in (1, 2, 3):
+            ro_step = steps[2 * r - 1]
+            tr_step = steps[2 * r]
+            self.assertEqual(ro_step["backend"], "modal.Sandbox")
+            self.assertEqual(ro_step["image"], "public.ecr.aws/whitecircle/halo:vllm-0.32.0")
+            self.assertIn("FT_GPT_OSS_ISOLATION=bwrap", ro_step["command"])
+            self.assertEqual(tr_step["backend"], "modal.Function")
+            self.assertEqual(tr_step["image"], "public.ecr.aws/whitecircle/halo:blackwell-1.3.0")
+
+        # Verify CLI --dry-run runs cleanly on CPU without modal installed
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "projects" / "ft_gpt_oss" / "modal_orchestrator.py"), "--mode", "pipeline", "--dry-run"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("volume=halo-ft-gpt-oss-vol", proc.stdout)
+        self.assertIn("public.ecr.aws/whitecircle/halo:vllm-0.32.0", proc.stdout)
+        self.assertIn("public.ecr.aws/whitecircle/halo:blackwell-1.3.0", proc.stdout)
+
+    def test_side_by_side_examples_channel_parity_and_manifest_yaml(self) -> None:
+        sbs_path = ROOT / "competition" / "artifacts" / "side_by_side_examples.json"
+        examples = json.loads(sbs_path.read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(examples), 6)
+        for ex in examples:
+            for col in ("base_medium", "arm_a_r2_medium", "arm_b_r3_medium"):
+                self.assertIn(col, ex)
+                tp = ex[col].get("thinking_preview", "")
+                self.assertIsInstance(tp, str)
+                self.assertGreater(len(tp.strip()), 20, f"Missing thinking_preview in {ex['id']}.{col}")
+
+        import yaml
+
+        manifest = yaml.safe_load(SUBMISSION_YAML.read_text(encoding="utf-8"))
+        self.assertFalse(manifest["final_review"])
+        self.assertEqual(manifest["run"]["command"], manifest["finetune"]["command"])
+        self.assertEqual(
+            manifest["partner"]["url"],
+            "https://github.com/awesome-pro/halo/blob/ft-gpt-oss/projects/ft_gpt_oss/modal_orchestrator.py",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

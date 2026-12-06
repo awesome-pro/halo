@@ -17,7 +17,8 @@
       "reason": "ok",
       "analysis_tokens": 929,
       "truncated": false,
-      "content_preview": "```sql\nWITH shipment_customs AS (\n    SELECT\n        s.shipment_id,\n        s.carrier_id,\n        s.promised_hours,\n        s.transit_hours,\n        COALESCE(SUM(e.delay_hours), 0.0) AS customs_hours\n    FROM shipments s\n    LEFT JOIN customs_events e\n        ON s.shipment_id = e.shipment_id\n    WHERE s.delivered = 1\n      AND s.transit_hours IS NOT NULL\n    GROUP BY s.shipment_id, s.carrier_id, s.promised_hours, s.transit_hours\n),\ncarrier_stats AS (\n    SELECT\n        sc.carrier_id,\n        COU"
+      "content_preview": "```sql\nWITH shipment_customs AS (\n    SELECT\n        s.shipment_id,\n        s.carrier_id,\n        s.promised_hours,\n        s.transit_hours,\n        COALESCE(SUM(e.delay_hours), 0.0) AS customs_hours\n    FROM shipments s\n    LEFT JOIN customs_events e\n        ON s.shipment_id = e.shipment_id\n    WHERE s.delivered = 1\n      AND s.transit_hours IS NOT NULL\n    GROUP BY s.shipment_id, s.carrier_id, s.promised_hours, s.transit_hours\n),\ncarrier_stats AS (\n    SELECT\n        sc.carrier_id,\n        COU",
+      "thinking_preview": "We need to write a single SQLite query that meets all requirements.\n\nLet's break down.\n\nWe have carriers table, shipments table, customs_events table.\n\nWe need to evaluate carriers in region='NA' over shipments with delivered=1 and transit_hours IS NOT NULL.\n\nFor each shipment, compute customs_hours = SUM(COALESCE(delay_hours, 0.0)) per shipment_id (0.0 if no customs events). So we need to left jo"
     },
     "arm_b_r3_medium": {
       "passed": true,
@@ -46,7 +47,8 @@
       "reason": "field_mismatch:patient_total",
       "analysis_tokens": 753,
       "truncated": false,
-      "content_preview": "```json\n{\n  \"patient_total\": 3010.0,\n  \"insurer_total\": 7480.0,\n  \"oop_max_reached\": false,\n  \"denied_claims\": []\n}\n```"
+      "content_preview": "```json\n{\n  \"patient_total\": 3010.0,\n  \"insurer_total\": 7480.0,\n  \"oop_max_reached\": false,\n  \"denied_claims\": []\n}\n```",
+      "thinking_preview": "We need to process claims.\n\nInitial: rem_ded = 500.0, rem_oop = 2500.0. patient_total = 0, insurer_total = 0. denied_claims empty.\n\nDefine ROUND_HALF_UP to 2 decimals.\n\nProcess each claim:\n\nC1: in_network false, covered true. out_coins 0.4. p_share = round_half_up(1400 * 0.4,2)=560. insurer pays 1400-560=840. patient_total +=560. insurer_total +=840. rem_ded and rem_oop unchanged.\n\nC2: in_network "
     },
     "arm_b_r3_medium": {
       "passed": true,
@@ -75,7 +77,8 @@
       "reason": "ok",
       "analysis_tokens": 1001,
       "truncated": false,
-      "content_preview": "```python\ndef run_weighted_ttl_cache(ops):\n    max_weight = 24\n    max_entries = 6\n\n    store = {}          # key -> {value, weight, expire_at, pinned}\n    lru = []            # LRU to MRU order\n    cur_weight = 0\n    outputs = []\n\n    def purge_expired(now):\n        nonlocal cur_weight\n        expired_keys = [k for k, e in store.items()\n                        if e['expire_at'] is not None and now >= e['expire_at']]\n        for k in expired_keys:\n            e = store.pop(k)\n            cur_wei"
+      "content_preview": "```python\ndef run_weighted_ttl_cache(ops):\n    max_weight = 24\n    max_entries = 6\n\n    store = {}          # key -> {value, weight, expire_at, pinned}\n    lru = []            # LRU to MRU order\n    cur_weight = 0\n    outputs = []\n\n    def purge_expired(now):\n        nonlocal cur_weight\n        expired_keys = [k for k, e in store.items()\n                        if e['expire_at'] is not None and now >= e['expire_at']]\n        for k in expired_keys:\n            e = store.pop(k)\n            cur_wei",
+      "thinking_preview": "We need to implement function run_weighted_ttl_cache(ops). We need to maintain a weighted LRU cache with max_weight=24, max_entries=6. Each entry has key, value, weight, expire_at, pinned. We need to purge expired entries before each op. Expired entries: expire_at is not None and now >= expire_at. Even pinned entries expire.\n\nWe need to support get, put, size ops. For get: if present, mark as MRU "
     },
     "arm_b_r3_medium": {
       "passed": true,
@@ -104,7 +107,8 @@
       "reason": "empty_final_channel",
       "analysis_tokens": 2045,
       "truncated": true,
-      "content_preview": ""
+      "content_preview": "",
+      "thinking_preview": "We need assign one worker per shift S1..S5. Constraints: worker must be qualified for that shift; no worker may work two consecutive shifts; each worker max_shifts.\n\nWe need minimize total cost.\n\nLet's list workers and their costs per shift:\n\nW1: S1 29, S2 29, S3 18, S4 19, S5 18. max 3.\n\nW2: S1 35, S2 32, S3 32, S4 13, S5 16. qualified S1-4 only, not S5.\n\nW3: S1 34, S2 34, S3 23, S5 15. qualified"
     },
     "arm_b_r3_medium": {
       "passed": true,
@@ -133,7 +137,8 @@
       "reason": "empty_final_channel",
       "analysis_tokens": 2045,
       "truncated": true,
-      "content_preview": ""
+      "content_preview": "",
+      "thinking_preview": "We need to solve a constrained knapsack with categories and mutual exclusions. Let's list items:\n\nI1: A, w8, v15\nI2: B, w3, v12\nI3: C, w3, v17\nI4: A, w3, v5\nI5: B, w2, v18\nI6: C, w8, v27\nI7: A, w5, v20\nI8: B, w8, v8\nI9: C, w6, v24\n\nWeight limit 24. Must pick at least one from each category A, B, C. Exclusions: I4 cannot pair with I7; I4 cannot pair with I5. So if I4 selected, cannot select I7 or I"
     },
     "arm_b_r3_medium": {
       "passed": true,
@@ -162,7 +167,8 @@
       "reason": "ok",
       "analysis_tokens": 658,
       "truncated": false,
-      "content_preview": "\\boxed{40}"
+      "content_preview": "\\boxed{40}",
+      "thinking_preview": "We need to simulate. arr = [-6,4,5,2,4,-3,4,0]. Let's index i from 0 to 7.\n\nInitialize acc=0, stack=[].\n\nProcess each i,x.\n\ni=0, x=-6. Check (x + i) % 5 == 0? x+i = -6+0 = -6. -6 % 5 in Python: -6 % 5 = 4 (since Python's modulo gives non-negative). 4 !=0. Next elif x>0? -6>0 false. Else: acc += len(stack) - x. len(stack)=0. So acc += 0 - (-6) = +6. acc becomes 6.\n\ni=1, x=4. x+i =4+1=5. 5%5==0 true"
     },
     "arm_b_r3_medium": {
       "passed": true,
