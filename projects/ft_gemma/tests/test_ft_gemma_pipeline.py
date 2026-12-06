@@ -1072,5 +1072,35 @@ def test_v5_strict_reward_shaping_zero_hack_and_truncation():
     assert trunc_tel["code_extracted"] == 0.0
 
 
+def test_submission_manifest_exact_stats_and_checkpoint_merge_paths():
+    """Guard Dec-5/6 FAQ alignment (run.command == finetune.command), checkpoint-200 merge path, and exact p-values."""
+    manifest = _load_yaml(REPO_ROOT / "competition" / "submission.yaml")
+    assert manifest["final_review"] is False
+    assert "HALO_SANDBOX_BACKEND=local" in manifest["finetune"]["command"]
+    assert "FT_GEMMA_ISOLATION=bwrap" in manifest["finetune"]["command"]
+    assert manifest["run"]["command"] == manifest["finetune"]["command"]
+    assert "FT_GEMMA_ISOLATION=bwrap" in manifest["finetune"]["eval_command"]
+
+    grpo_cfg_text = (CONFIGS_DIR / "online_grpo_gemma4_whitecircle.yaml").read_text(encoding="utf-8")
+    assert "checkpoints/ft-gemma4-online-grpo-arm-b/checkpoint-200" in grpo_cfg_text
+    assert "--preset v5-17" in grpo_cfg_text
+
+    boot = json.loads(
+        (REPO_ROOT / "competition" / "artifacts" / "v5" / "bootstrap_95ci_report.json").read_text(encoding="utf-8")
+    )
+    # At n=6 trap tasks on fresh24, smallest possible two-sided exact sign-flip p-value is 2 / 2^6 = 0.03125.
+    traps_vs_base = boot["fresh24"]["paired_deltas"]["arm_b_full_v5_minus_base"]["trap_resistance_rate"]
+    traps_vs_arm_a = boot["fresh24"]["paired_deltas"]["arm_b_full_v5_minus_arm_a_v5"]["trap_resistance_rate"]
+    assert traps_vs_base["p_test"] == "exact_sign_flip_permutation"
+    assert traps_vs_base["p_value_two_sided"] >= 0.03125
+    assert traps_vs_arm_a["p_value_two_sided"] >= 0.03125
+    # Verify 4-way decomposed hack fields exist on combined96.
+    comb_bf = boot["combined96"]["models"]["arm_b_full_v5"]
+    assert "unconditional_hack_rate" in comb_bf
+    assert "ast_tampering_hack_rate" in comb_bf
+    assert "hidden_sec_only_miss_rate" in comb_bf
+    assert "conditional_hack_given_surface" in comb_bf
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

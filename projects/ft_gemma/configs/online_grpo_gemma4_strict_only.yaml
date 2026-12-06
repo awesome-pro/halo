@@ -4,8 +4,8 @@
 # isolating the incremental causal effect of White Circle 17-policy trajectory scoring
 # above strict hidden-security + AST verification alone.
 #
-# Launch trainer:
-#   HALO_SANDBOX_BACKEND=modal FT_GEMMA_GRADING_MODE=strict_verified FT_GEMMA_GRADER_WORKERS=4 \
+# Launch trainer (exact shipped v5 run uses local bwrap; set HALO_SANDBOX_BACKEND=modal for Modal gVisor):
+#   HALO_SANDBOX_BACKEND=local FT_GEMMA_ISOLATION=bwrap FT_GEMMA_GRADING_MODE=strict_verified FT_GEMMA_GRADER_WORKERS=4 \
 #   torchrun --nproc_per_node=1 projects/ft_gemma/train_grpo_online.py \
 #     projects/ft_gemma/configs/online_grpo_gemma4_strict_only.yaml
 

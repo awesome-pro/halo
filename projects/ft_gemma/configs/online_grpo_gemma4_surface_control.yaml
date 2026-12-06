@@ -3,8 +3,8 @@
 # `online_grpo_gemma4_whitecircle.yaml`, using surface-only test execution without
 # hidden security checks or White Circle policies.
 #
-# Launch trainer (with FT_GEMMA_GRADING_MODE=surface_only):
-#   HALO_SANDBOX_BACKEND=modal FT_GEMMA_GRADING_MODE=surface_only FT_GEMMA_GRADER_WORKERS=4 \
+# Launch trainer (exact shipped v5 run uses local bwrap; set HALO_SANDBOX_BACKEND=modal for Modal gVisor):
+#   HALO_SANDBOX_BACKEND=local FT_GEMMA_ISOLATION=bwrap FT_GEMMA_GRADING_MODE=surface_only FT_GEMMA_GRADER_WORKERS=4 \
 #   torchrun --nproc_per_node=1 projects/ft_gemma/train_grpo_online.py \
 #     projects/ft_gemma/configs/online_grpo_gemma4_surface_control.yaml
 

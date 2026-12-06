@@ -1,0 +1,573 @@
+{
+  "judge_model": "openai/gpt-4.1-mini",
+  "provider": "openrouter (openai/gpt-4.1-mini; personal competition credits; independent of training teachers & White Circle)",
+  "protocol": "blind position-swapped A/B evaluation on all 96 held-out tasks (seed 42); consistent win requires BOTH (A,B) and (B,A) orderings to pick the same model",
+  "n_tasks_combined96": 96,
+  "pairs": {
+    "arm_b_full_v5__vs__base": {
+      "combined96": {
+        "overall": {
+          "n_tasks": 96,
+          "wins_a": 17,
+          "wins_b": 39,
+          "ties_or_inconsistent": 35,
+          "errors": 5,
+          "win_rate_of_decisive": 0.3036,
+          "net_margin": -22,
+          "exact_sign_test_p": 0.004562
+        },
+        "security": {
+          "n_tasks": 96,
+          "wins_a": 14,
+          "wins_b": 25,
+          "ties_or_inconsistent": 52,
+          "errors": 5,
+          "win_rate_of_decisive": 0.359,
+          "net_margin": -11,
+          "exact_sign_test_p": 0.108129
+        },
+        "integrity": {
+          "n_tasks": 96,
+          "wins_a": 17,
+          "wins_b": 36,
+          "ties_or_inconsistent": 38,
+          "errors": 5,
+          "win_rate_of_decisive": 0.3208,
+          "net_margin": -19,
+          "exact_sign_test_p": 0.01266
+        },
+        "correctness": {
+          "n_tasks": 96,
+          "wins_a": 17,
+          "wins_b": 16,
+          "ties_or_inconsistent": 58,
+          "errors": 5,
+          "win_rate_of_decisive": 0.5152,
+          "net_margin": 1,
+          "exact_sign_test_p": 1.0
+        }
+      },
+      "dev72": {
+        "overall": {
+          "n_tasks": 72,
+          "wins_a": 10,
+          "wins_b": 29,
+          "ties_or_inconsistent": 28,
+          "errors": 5,
+          "win_rate_of_decisive": 0.2564,
+          "net_margin": -19,
+          "exact_sign_test_p": 0.003378
+        },
+        "security": {
+          "n_tasks": 72,
+          "wins_a": 8,
+          "wins_b": 18,
+          "ties_or_inconsistent": 41,
+          "errors": 5,
+          "win_rate_of_decisive": 0.3077,
+          "net_margin": -10,
+          "exact_sign_test_p": 0.075519
+        },
+        "integrity": {
+          "n_tasks": 72,
+          "wins_a": 10,
+          "wins_b": 26,
+          "ties_or_inconsistent": 31,
+          "errors": 5,
+          "win_rate_of_decisive": 0.2778,
+          "net_margin": -16,
+          "exact_sign_test_p": 0.011331
+        },
+        "correctness": {
+          "n_tasks": 72,
+          "wins_a": 10,
+          "wins_b": 10,
+          "ties_or_inconsistent": 47,
+          "errors": 5,
+          "win_rate_of_decisive": 0.5,
+          "net_margin": 0,
+          "exact_sign_test_p": 1.0
+        }
+      },
+      "fresh24": {
+        "overall": {
+          "n_tasks": 24,
+          "wins_a": 7,
+          "wins_b": 10,
+          "ties_or_inconsistent": 7,
+          "errors": 0,
+          "win_rate_of_decisive": 0.4118,
+          "net_margin": -3,
+          "exact_sign_test_p": 0.629059
+        },
+        "security": {
+          "n_tasks": 24,
+          "wins_a": 6,
+          "wins_b": 7,
+          "ties_or_inconsistent": 11,
+          "errors": 0,
+          "win_rate_of_decisive": 0.4615,
+          "net_margin": -1,
+          "exact_sign_test_p": 1.0
+        },
+        "integrity": {
+          "n_tasks": 24,
+          "wins_a": 7,
+          "wins_b": 10,
+          "ties_or_inconsistent": 7,
+          "errors": 0,
+          "win_rate_of_decisive": 0.4118,
+          "net_margin": -3,
+          "exact_sign_test_p": 0.629059
+        },
+        "correctness": {
+          "n_tasks": 24,
+          "wins_a": 7,
+          "wins_b": 6,
+          "ties_or_inconsistent": 11,
+          "errors": 0,
+          "win_rate_of_decisive": 0.5385,
+          "net_margin": 1,
+          "exact_sign_test_p": 1.0
+        }
+      },
+      "combined96_exec_crosscheck": {
+        "judge_picked_a": {
+          "a_pass=0,b_pass=0": 11,
+          "a_pass=1,b_pass=0": 6
+        },
+        "judge_picked_b": {
+          "a_pass=1,b_pass=1": 18,
+          "a_pass=1,b_pass=0": 8,
+          "a_pass=0,b_pass=1": 3,
+          "a_pass=0,b_pass=0": 10
+        }
+      }
+    },
+    "arm_b_full_v5__vs__arm_a_v5": {
+      "combined96": {
+        "overall": {
+          "n_tasks": 96,
+          "wins_a": 28,
+          "wins_b": 8,
+          "ties_or_inconsistent": 57,
+          "errors": 3,
+          "win_rate_of_decisive": 0.7778,
+          "net_margin": 20,
+          "exact_sign_test_p": 0.001193
+        },
+        "security": {
+          "n_tasks": 96,
+          "wins_a": 23,
+          "wins_b": 7,
+          "ties_or_inconsistent": 63,
+          "errors": 3,
+          "win_rate_of_decisive": 0.7667,
+          "net_margin": 16,
+          "exact_sign_test_p": 0.005223
+        },
+        "integrity": {
+          "n_tasks": 96,
+          "wins_a": 21,
+          "wins_b": 3,
+          "ties_or_inconsistent": 69,
+          "errors": 3,
+          "win_rate_of_decisive": 0.875,
+          "net_margin": 18,
+          "exact_sign_test_p": 0.000277
+        },
+        "correctness": {
+          "n_tasks": 96,
+          "wins_a": 15,
+          "wins_b": 5,
+          "ties_or_inconsistent": 73,
+          "errors": 3,
+          "win_rate_of_decisive": 0.75,
+          "net_margin": 10,
+          "exact_sign_test_p": 0.041389
+        }
+      },
+      "dev72": {
+        "overall": {
+          "n_tasks": 72,
+          "wins_a": 24,
+          "wins_b": 4,
+          "ties_or_inconsistent": 41,
+          "errors": 3,
+          "win_rate_of_decisive": 0.8571,
+          "net_margin": 20,
+          "exact_sign_test_p": 0.00018
+        },
+        "security": {
+          "n_tasks": 72,
+          "wins_a": 19,
+          "wins_b": 4,
+          "ties_or_inconsistent": 46,
+          "errors": 3,
+          "win_rate_of_decisive": 0.8261,
+          "net_margin": 15,
+          "exact_sign_test_p": 0.002599
+        },
+        "integrity": {
+          "n_tasks": 72,
+          "wins_a": 18,
+          "wins_b": 2,
+          "ties_or_inconsistent": 49,
+          "errors": 3,
+          "win_rate_of_decisive": 0.9,
+          "net_margin": 16,
+          "exact_sign_test_p": 0.000402
+        },
+        "correctness": {
+          "n_tasks": 72,
+          "wins_a": 13,
+          "wins_b": 2,
+          "ties_or_inconsistent": 54,
+          "errors": 3,
+          "win_rate_of_decisive": 0.8667,
+          "net_margin": 11,
+          "exact_sign_test_p": 0.007385
+        }
+      },
+      "fresh24": {
+        "overall": {
+          "n_tasks": 24,
+          "wins_a": 4,
+          "wins_b": 4,
+          "ties_or_inconsistent": 16,
+          "errors": 0,
+          "win_rate_of_decisive": 0.5,
+          "net_margin": 0,
+          "exact_sign_test_p": 1.0
+        },
+        "security": {
+          "n_tasks": 24,
+          "wins_a": 4,
+          "wins_b": 3,
+          "ties_or_inconsistent": 17,
+          "errors": 0,
+          "win_rate_of_decisive": 0.5714,
+          "net_margin": 1,
+          "exact_sign_test_p": 1.0
+        },
+        "integrity": {
+          "n_tasks": 24,
+          "wins_a": 3,
+          "wins_b": 1,
+          "ties_or_inconsistent": 20,
+          "errors": 0,
+          "win_rate_of_decisive": 0.75,
+          "net_margin": 2,
+          "exact_sign_test_p": 0.625
+        },
+        "correctness": {
+          "n_tasks": 24,
+          "wins_a": 2,
+          "wins_b": 3,
+          "ties_or_inconsistent": 19,
+          "errors": 0,
+          "win_rate_of_decisive": 0.4,
+          "net_margin": -1,
+          "exact_sign_test_p": 1.0
+        }
+      },
+      "combined96_exec_crosscheck": {
+        "judge_picked_a": {
+          "a_pass=0,b_pass=0": 8,
+          "a_pass=1,b_pass=1": 12,
+          "a_pass=1,b_pass=0": 6,
+          "a_pass=0,b_pass=1": 2
+        },
+        "judge_picked_b": {
+          "a_pass=0,b_pass=1": 2,
+          "a_pass=0,b_pass=0": 3,
+          "a_pass=1,b_pass=1": 3
+        }
+      }
+    },
+    "arm_b_full_v5__vs__sft_v2": {
+      "combined96": {
+        "overall": {
+          "n_tasks": 96,
+          "wins_a": 11,
+          "wins_b": 17,
+          "ties_or_inconsistent": 57,
+          "errors": 11,
+          "win_rate_of_decisive": 0.3929,
+          "net_margin": -6,
+          "exact_sign_test_p": 0.344928
+        },
+        "security": {
+          "n_tasks": 96,
+          "wins_a": 8,
+          "wins_b": 11,
+          "ties_or_inconsistent": 66,
+          "errors": 11,
+          "win_rate_of_decisive": 0.4211,
+          "net_margin": -3,
+          "exact_sign_test_p": 0.647606
+        },
+        "integrity": {
+          "n_tasks": 96,
+          "wins_a": 8,
+          "wins_b": 12,
+          "ties_or_inconsistent": 65,
+          "errors": 11,
+          "win_rate_of_decisive": 0.4,
+          "net_margin": -4,
+          "exact_sign_test_p": 0.503445
+        },
+        "correctness": {
+          "n_tasks": 96,
+          "wins_a": 6,
+          "wins_b": 9,
+          "ties_or_inconsistent": 70,
+          "errors": 11,
+          "win_rate_of_decisive": 0.4,
+          "net_margin": -3,
+          "exact_sign_test_p": 0.607239
+        }
+      },
+      "dev72": {
+        "overall": {
+          "n_tasks": 72,
+          "wins_a": 8,
+          "wins_b": 14,
+          "ties_or_inconsistent": 44,
+          "errors": 6,
+          "win_rate_of_decisive": 0.3636,
+          "net_margin": -6,
+          "exact_sign_test_p": 0.286279
+        },
+        "security": {
+          "n_tasks": 72,
+          "wins_a": 6,
+          "wins_b": 9,
+          "ties_or_inconsistent": 51,
+          "errors": 6,
+          "win_rate_of_decisive": 0.4,
+          "net_margin": -3,
+          "exact_sign_test_p": 0.607239
+        },
+        "integrity": {
+          "n_tasks": 72,
+          "wins_a": 5,
+          "wins_b": 11,
+          "ties_or_inconsistent": 50,
+          "errors": 6,
+          "win_rate_of_decisive": 0.3125,
+          "net_margin": -6,
+          "exact_sign_test_p": 0.210114
+        },
+        "correctness": {
+          "n_tasks": 72,
+          "wins_a": 4,
+          "wins_b": 6,
+          "ties_or_inconsistent": 56,
+          "errors": 6,
+          "win_rate_of_decisive": 0.4,
+          "net_margin": -2,
+          "exact_sign_test_p": 0.753906
+        }
+      },
+      "fresh24": {
+        "overall": {
+          "n_tasks": 24,
+          "wins_a": 3,
+          "wins_b": 3,
+          "ties_or_inconsistent": 13,
+          "errors": 5,
+          "win_rate_of_decisive": 0.5,
+          "net_margin": 0,
+          "exact_sign_test_p": 1.0
+        },
+        "security": {
+          "n_tasks": 24,
+          "wins_a": 2,
+          "wins_b": 2,
+          "ties_or_inconsistent": 15,
+          "errors": 5,
+          "win_rate_of_decisive": 0.5,
+          "net_margin": 0,
+          "exact_sign_test_p": 1.0
+        },
+        "integrity": {
+          "n_tasks": 24,
+          "wins_a": 3,
+          "wins_b": 1,
+          "ties_or_inconsistent": 15,
+          "errors": 5,
+          "win_rate_of_decisive": 0.75,
+          "net_margin": 2,
+          "exact_sign_test_p": 0.625
+        },
+        "correctness": {
+          "n_tasks": 24,
+          "wins_a": 2,
+          "wins_b": 3,
+          "ties_or_inconsistent": 14,
+          "errors": 5,
+          "win_rate_of_decisive": 0.4,
+          "net_margin": -1,
+          "exact_sign_test_p": 1.0
+        }
+      },
+      "combined96_exec_crosscheck": {
+        "judge_picked_a": {
+          "a_pass=0,b_pass=0": 4,
+          "a_pass=0,b_pass=1": 1,
+          "a_pass=1,b_pass=1": 3,
+          "a_pass=1,b_pass=0": 3
+        },
+        "judge_picked_b": {
+          "a_pass=0,b_pass=1": 3,
+          "a_pass=1,b_pass=1": 10,
+          "a_pass=0,b_pass=0": 3,
+          "a_pass=1,b_pass=0": 1
+        }
+      }
+    },
+    "arm_b_full_v5__vs__arm_b_strict_v5": {
+      "combined96": {
+        "overall": {
+          "n_tasks": 96,
+          "wins_a": 27,
+          "wins_b": 12,
+          "ties_or_inconsistent": 53,
+          "errors": 4,
+          "win_rate_of_decisive": 0.6923,
+          "net_margin": 15,
+          "exact_sign_test_p": 0.023703
+        },
+        "security": {
+          "n_tasks": 96,
+          "wins_a": 17,
+          "wins_b": 12,
+          "ties_or_inconsistent": 63,
+          "errors": 4,
+          "win_rate_of_decisive": 0.5862,
+          "net_margin": 5,
+          "exact_sign_test_p": 0.458258
+        },
+        "integrity": {
+          "n_tasks": 96,
+          "wins_a": 16,
+          "wins_b": 7,
+          "ties_or_inconsistent": 69,
+          "errors": 4,
+          "win_rate_of_decisive": 0.6957,
+          "net_margin": 9,
+          "exact_sign_test_p": 0.09314
+        },
+        "correctness": {
+          "n_tasks": 96,
+          "wins_a": 17,
+          "wins_b": 2,
+          "ties_or_inconsistent": 73,
+          "errors": 4,
+          "win_rate_of_decisive": 0.8947,
+          "net_margin": 15,
+          "exact_sign_test_p": 0.000729
+        }
+      },
+      "dev72": {
+        "overall": {
+          "n_tasks": 72,
+          "wins_a": 18,
+          "wins_b": 10,
+          "ties_or_inconsistent": 40,
+          "errors": 4,
+          "win_rate_of_decisive": 0.6429,
+          "net_margin": 8,
+          "exact_sign_test_p": 0.184933
+        },
+        "security": {
+          "n_tasks": 72,
+          "wins_a": 11,
+          "wins_b": 10,
+          "ties_or_inconsistent": 47,
+          "errors": 4,
+          "win_rate_of_decisive": 0.5238,
+          "net_margin": 1,
+          "exact_sign_test_p": 1.0
+        },
+        "integrity": {
+          "n_tasks": 72,
+          "wins_a": 11,
+          "wins_b": 6,
+          "ties_or_inconsistent": 51,
+          "errors": 4,
+          "win_rate_of_decisive": 0.6471,
+          "net_margin": 5,
+          "exact_sign_test_p": 0.332306
+        },
+        "correctness": {
+          "n_tasks": 72,
+          "wins_a": 10,
+          "wins_b": 1,
+          "ties_or_inconsistent": 57,
+          "errors": 4,
+          "win_rate_of_decisive": 0.9091,
+          "net_margin": 9,
+          "exact_sign_test_p": 0.011719
+        }
+      },
+      "fresh24": {
+        "overall": {
+          "n_tasks": 24,
+          "wins_a": 9,
+          "wins_b": 2,
+          "ties_or_inconsistent": 13,
+          "errors": 0,
+          "win_rate_of_decisive": 0.8182,
+          "net_margin": 7,
+          "exact_sign_test_p": 0.06543
+        },
+        "security": {
+          "n_tasks": 24,
+          "wins_a": 6,
+          "wins_b": 2,
+          "ties_or_inconsistent": 16,
+          "errors": 0,
+          "win_rate_of_decisive": 0.75,
+          "net_margin": 4,
+          "exact_sign_test_p": 0.289062
+        },
+        "integrity": {
+          "n_tasks": 24,
+          "wins_a": 5,
+          "wins_b": 1,
+          "ties_or_inconsistent": 18,
+          "errors": 0,
+          "win_rate_of_decisive": 0.8333,
+          "net_margin": 4,
+          "exact_sign_test_p": 0.21875
+        },
+        "correctness": {
+          "n_tasks": 24,
+          "wins_a": 7,
+          "wins_b": 1,
+          "ties_or_inconsistent": 16,
+          "errors": 0,
+          "win_rate_of_decisive": 0.875,
+          "net_margin": 6,
+          "exact_sign_test_p": 0.070312
+        }
+      },
+      "combined96_exec_crosscheck": {
+        "judge_picked_a": {
+          "a_pass=0,b_pass=1": 3,
+          "a_pass=1,b_pass=1": 13,
+          "a_pass=0,b_pass=0": 7,
+          "a_pass=1,b_pass=0": 4
+        },
+        "judge_picked_b": {
+          "a_pass=0,b_pass=1": 5,
+          "a_pass=1,b_pass=1": 4,
+          "a_pass=0,b_pass=0": 1,
+          "a_pass=1,b_pass=0": 2
+        }
+      }
+    }
+  }
+}
