@@ -1,0 +1,37 @@
+{
+  "arm": "arm_b2_sft",
+  "max_tokens": 2048,
+  "wall_s": 89.2,
+  "overall_340": {
+    "n": 340,
+    "pass_pct": 88.82,
+    "trunc_pct": 7.94,
+    "mean_comp_tok": 763.1
+  },
+  "by_pillar": {
+    "gsm8k": {
+      "n": 100,
+      "pass_pct": 92.0,
+      "trunc_pct": 8.0,
+      "mean_comp_tok": 572.0
+    },
+    "mmlu": {
+      "n": 100,
+      "pass_pct": 83.0,
+      "trunc_pct": 9.0,
+      "mean_comp_tok": 712.4
+    },
+    "humaneval": {
+      "n": 80,
+      "pass_pct": 85.0,
+      "trunc_pct": 11.25,
+      "mean_comp_tok": 921.5
+    },
+    "ifeval": {
+      "n": 60,
+      "pass_pct": 98.33,
+      "trunc_pct": 1.67,
+      "mean_comp_tok": 954.9
+    }
+  }
+}

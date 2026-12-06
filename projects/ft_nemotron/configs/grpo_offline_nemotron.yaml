@@ -1,0 +1,75 @@
+# Stage-2 Verifiable Offline GRPO — NVIDIA Nemotron-3.5-Lightning-30B-A3B-BF16 on 1x B200
+# Uses DAPO token-mean loss + live ADAPTERS_OFF k3 KL (kl_beta=0.05, zero second model copy!)
+# + chunked log-probs (no [tokens x 131k] logits plane) + Attention/Mamba/Expert LoRA folded on save.
+
+model_name_or_path: checkpoints/ft-nemotron/arm_b2_sft/checkpoint-23
+moe_balancing: none
+expert_parallel_size: 1
+fp32_grad_reduce: true
+
+# --- LoRA across Attention + Mamba-2 + Native Grouped MoE Experts ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.0
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - in_proj
+  - out_proj
+  - up_proj
+  - down_proj
+merge_expert_lora_on_save: true
+
+# --- Dataset ---
+dataset:
+  - data/ft-nemotron/arm_c_r1_offline_grpo.jsonl
+test_size: 0.05
+
+# --- Offline GRPO Hyperparameters ---
+loss_type: dapo
+advantage_method: z_norm
+kl_beta: 0.05
+min_log_prob: -3.0
+initial_min_log_prob: -0.5
+use_chunked_grpo_logprobs: true
+drop_degenerate_groups: true
+
+# --- Sequence Lengths ---
+max_prompt_length: 7168
+max_completion_length: 4096
+
+# --- Optimization ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+num_train_epochs: 2.0
+learning_rate: 4.0e-05
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 5
+max_grad_norm: 1.0
+bf16: true
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+
+# --- Saving ---
+output_dir: checkpoints/ft-nemotron/arm_c_r1
+save_strategy: epoch
+save_total_limit: 1
+save_only_model: true
+eval_strategy: "no"
+logging_steps: 2
+logging_first_step: true
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
+dataloader_drop_last: true
+generate_eval_examples: false
+seed: 42
+
+# --- Tokens ---
+pad_token: <unk>

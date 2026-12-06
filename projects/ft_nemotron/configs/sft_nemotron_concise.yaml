@@ -1,0 +1,70 @@
+# Stage-1 Concise-CoT SFT Warm-Start — NVIDIA Nemotron-3.5-Lightning-30B-A3B-BF16 on 1x B200
+# Trains ALL 3 hybrid block kinds: Attention (q/k/v/o), Mamba-2 (in_proj/out_proj),
+# and 128x23 Routed MoE Experts via Halo's native grouped expert-LoRA (up_proj/down_proj).
+# merge_expert_lora_on_save: true folds both halves into a stock servable ~59 GiB BF16 checkpoint.
+
+model_name_or_path: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+moe_balancing: bias_update
+expert_parallel_size: 1
+fp32_grad_reduce: true
+
+# --- LoRA across Attention + Mamba-2 + Native Grouped MoE Experts ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.05
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - in_proj
+  - out_proj
+  - up_proj
+  - down_proj
+merge_expert_lora_on_save: true
+
+# --- Dataset ---
+dataset:
+  - data/ft-nemotron/sft_train_300.jsonl
+conversation_field: messages
+test_size: 0.05
+
+# --- Sequence & Packing ---
+# Nemotron-H packed rows emit seq_idx & cu_seq_lens cleanly under FA4.
+packing: true
+max_length: 8192
+
+# --- Optimization ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 4
+num_train_epochs: 3.0
+learning_rate: 1.0e-04
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 6
+max_grad_norm: 1.0
+bf16: true
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+
+# --- Saving (local NVMe fast write; script syncs final merged checkpoint to /data) ---
+output_dir: checkpoints/ft-nemotron/arm_b_sft
+save_strategy: epoch
+save_total_limit: 1
+save_only_model: true
+eval_strategy: epoch
+logging_steps: 2
+logging_first_step: true
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
+generate_eval_examples: false
+seed: 42
+
+# --- Tokens & Template ---
+# Nemotron-3.5 tokenizer pads with EOS (<|im_end|>); pin <unk> so export config stays exact.
+pad_token: <unk>
+assistant_message_template: "<|im_start|>assistant\n"

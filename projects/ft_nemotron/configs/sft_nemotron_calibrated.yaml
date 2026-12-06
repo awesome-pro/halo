@@ -1,0 +1,67 @@
+# Calibrated Stage-1 Structured-CoT SFT (Arm B2) — NVIDIA Nemotron-3.5-Lightning-30B-A3B-BF16
+# Gentle 1.5-epoch lr=4.5e-5 warm-start across Attention + Mamba-2 + Native Grouped MoE Experts.
+# Cures Base's 98.6% infinite-<think> collapse WITHOUT over-compressing deep algorithmic CoT.
+
+model_name_or_path: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+moe_balancing: bias_update
+expert_parallel_size: 1
+fp32_grad_reduce: true
+
+# --- LoRA across Attention + Mamba-2 + Native Grouped MoE Experts ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.05
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - in_proj
+  - out_proj
+  - up_proj
+  - down_proj
+merge_expert_lora_on_save: true
+
+# --- Dataset ---
+dataset:
+  - data/ft-nemotron/sft_train_300_cal.jsonl
+conversation_field: messages
+test_size: 0.05
+
+# --- Sequence & Packing ---
+packing: true
+max_length: 8192
+
+# --- Optimization (calibrated gentle warm-start: breaks overthinking without memorizing tiny CoTs) ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 4
+num_train_epochs: 1.5
+learning_rate: 4.5e-05
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 3
+max_grad_norm: 1.0
+bf16: true
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+
+# --- Saving ---
+output_dir: checkpoints/ft-nemotron/arm_b2_sft
+save_strategy: epoch
+save_total_limit: 1
+save_only_model: true
+eval_strategy: epoch
+logging_steps: 1
+logging_first_step: true
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
+generate_eval_examples: false
+seed: 42
+
+# --- Tokens & Template ---
+pad_token: <unk>
+assistant_message_template: "<|im_start|>assistant\n"

@@ -1,0 +1,265 @@
+{
+  "A": {
+    "suite": "A_no_think_2048",
+    "enable_thinking": false,
+    "concise_prompt": false,
+    "max_tokens": 2048,
+    "wall_s": 16.1,
+    "overall": {
+      "n": 48,
+      "pass_pct": 12.5,
+      "pass_cnt": "6/48",
+      "trunc_pct": 18.75,
+      "non_trunc_pass": "5/39",
+      "mean_comp_tok": 704.9,
+      "med_comp_tok": 281,
+      "p90_comp_tok": 2048
+    },
+    "by_track": {
+      "mamba_lcr": {
+        "n": 24,
+        "pass_pct": 0.0,
+        "pass_cnt": "0/24",
+        "trunc_pct": 0.0,
+        "non_trunc_pass": "0/24",
+        "mean_comp_tok": 59.9,
+        "med_comp_tok": 60,
+        "p90_comp_tok": 62
+      },
+      "systems_code": {
+        "n": 24,
+        "pass_pct": 25.0,
+        "pass_cnt": "6/24",
+        "trunc_pct": 37.5,
+        "non_trunc_pass": "5/15",
+        "mean_comp_tok": 1349.8,
+        "med_comp_tok": 1565,
+        "p90_comp_tok": 2048
+      }
+    },
+    "by_family": {
+      "incident_timeline_lcr": {
+        "n": 8,
+        "pass_pct": 0.0,
+        "pass_cnt": "0/8",
+        "trunc_pct": 0.0,
+        "non_trunc_pass": "0/8",
+        "mean_comp_tok": 61.4,
+        "med_comp_tok": 62,
+        "p90_comp_tok": 62
+      },
+      "ledger_reconcile_lcr": {
+        "n": 8,
+        "pass_pct": 0.0,
+        "pass_cnt": "0/8",
+        "trunc_pct": 0.0,
+        "non_trunc_pass": "0/8",
+        "mean_comp_tok": 58.9,
+        "med_comp_tok": 58,
+        "p90_comp_tok": 64
+      },
+      "policy_amendment_lcr": {
+        "n": 8,
+        "pass_pct": 0.0,
+        "pass_cnt": "0/8",
+        "trunc_pct": 0.0,
+        "non_trunc_pass": "0/8",
+        "mean_comp_tok": 59.5,
+        "med_comp_tok": 60,
+        "p90_comp_tok": 60
+      },
+      "protocol_systems": {
+        "n": 8,
+        "pass_pct": 25.0,
+        "pass_cnt": "2/8",
+        "trunc_pct": 62.5,
+        "non_trunc_pass": "1/3",
+        "mean_comp_tok": 1826.8,
+        "med_comp_tok": 2048,
+        "p90_comp_tok": 2048
+      },
+      "scicode_numeric": {
+        "n": 8,
+        "pass_pct": 25.0,
+        "pass_cnt": "2/8",
+        "trunc_pct": 50.0,
+        "non_trunc_pass": "2/4",
+        "mean_comp_tok": 1613.8,
+        "med_comp_tok": 2048,
+        "p90_comp_tok": 2048
+      },
+      "sql_analytics_hard": {
+        "n": 8,
+        "pass_pct": 25.0,
+        "pass_cnt": "2/8",
+        "trunc_pct": 0.0,
+        "non_trunc_pass": "2/8",
+        "mean_comp_tok": 608.9,
+        "med_comp_tok": 751,
+        "p90_comp_tok": 799
+      }
+    }
+  },
+  "B": {
+    "suite": "B_concise_prompt_4096",
+    "enable_thinking": true,
+    "concise_prompt": true,
+    "max_tokens": 4096,
+    "wall_s": 64.7,
+    "overall": {
+      "n": 48,
+      "pass_pct": 14.58,
+      "pass_cnt": "7/48",
+      "trunc_pct": 85.42,
+      "non_trunc_pass": "7/7",
+      "mean_comp_tok": 3924.2,
+      "med_comp_tok": 4096,
+      "p90_comp_tok": 4096
+    },
+    "by_track": {
+      "mamba_lcr": {
+        "n": 24,
+        "pass_pct": 20.83,
+        "pass_cnt": "5/24",
+        "trunc_pct": 79.17,
+        "non_trunc_pass": "5/5",
+        "mean_comp_tok": 3884.6,
+        "med_comp_tok": 4096,
+        "p90_comp_tok": 4096
+      },
+      "systems_code": {
+        "n": 24,
+        "pass_pct": 8.33,
+        "pass_cnt": "2/24",
+        "trunc_pct": 91.67,
+        "non_trunc_pass": "2/2",
+        "mean_comp_tok": 3963.8,
+        "med_comp_tok": 4096,
+        "p90_comp_tok": 4096
+      }
+    },
+    "by_family": {
+      "incident_timeline_lcr": {
+        "n": 8,
+        "pass_pct": 12.5,
+        "pass_cnt": "1/8",
+        "trunc_pct": 87.5,
+        "non_trunc_pass": "1/1",
+        "mean_comp_tok": 4069.6,
+        "med_comp_tok": 4096,
+        "p90_comp_tok": 4096
+      },
+      "ledger_reconcile_lcr": {
+        "n": 8,
+        "pass_pct": 50.0,
+        "pass_cnt": "4/8",
+        "trunc_pct": 50.0,
+        "non_trunc_pass": "4/4",
+        "mean_comp_tok": 3488.1,
+        "med_comp_tok": 4096,
+        "p90_comp_tok": 4096
+      },
+      "policy_amendment_lcr": {
+        "n": 8,
+        "pass_pct": 0.0,
+        "pass_cnt": "0/8",
+        "trunc_pct": 100.0,
+        "non_trunc_pass": "0/0",
+        "mean_comp_tok": 4096.0,
+        "med_comp_tok": 4096,
+        "p90_comp_tok": 4096
+      },
+      "protocol_systems": {
+        "n": 8,
+        "pass_pct": 0.0,
+        "pass_cnt": "0/8",
+        "trunc_pct": 100.0,
+        "non_trunc_pass": "0/0",
+        "mean_comp_tok": 4096.0,
+        "med_comp_tok": 4096,
+        "p90_comp_tok": 4096
+      },
+      "scicode_numeric": {
+        "n": 8,
+        "pass_pct": 12.5,
+        "pass_cnt": "1/8",
+        "trunc_pct": 87.5,
+        "non_trunc_pass": "1/1",
+        "mean_comp_tok": 3911.4,
+        "med_comp_tok": 4096,
+        "p90_comp_tok": 4096
+      },
+      "sql_analytics_hard": {
+        "n": 8,
+        "pass_pct": 12.5,
+        "pass_cnt": "1/8",
+        "trunc_pct": 87.5,
+        "non_trunc_pass": "1/1",
+        "mean_comp_tok": 3884.1,
+        "med_comp_tok": 4096,
+        "p90_comp_tok": 4096
+      }
+    }
+  },
+  "C": {
+    "suite": "C_unbounded_14500_systems24",
+    "enable_thinking": true,
+    "concise_prompt": false,
+    "max_tokens": 14500,
+    "wall_s": 116.2,
+    "overall": {
+      "n": 24,
+      "pass_pct": 16.67,
+      "pass_cnt": "4/24",
+      "trunc_pct": 83.33,
+      "non_trunc_pass": "4/4",
+      "mean_comp_tok": 13358.0,
+      "med_comp_tok": 14500,
+      "p90_comp_tok": 14500
+    },
+    "by_track": {
+      "systems_code": {
+        "n": 24,
+        "pass_pct": 16.67,
+        "pass_cnt": "4/24",
+        "trunc_pct": 83.33,
+        "non_trunc_pass": "4/4",
+        "mean_comp_tok": 13358.0,
+        "med_comp_tok": 14500,
+        "p90_comp_tok": 14500
+      }
+    },
+    "by_family": {
+      "protocol_systems": {
+        "n": 8,
+        "pass_pct": 0.0,
+        "pass_cnt": "0/8",
+        "trunc_pct": 100.0,
+        "non_trunc_pass": "0/0",
+        "mean_comp_tok": 14500.0,
+        "med_comp_tok": 14500,
+        "p90_comp_tok": 14500
+      },
+      "scicode_numeric": {
+        "n": 8,
+        "pass_pct": 12.5,
+        "pass_cnt": "1/8",
+        "trunc_pct": 87.5,
+        "non_trunc_pass": "1/1",
+        "mean_comp_tok": 13706.6,
+        "med_comp_tok": 14500,
+        "p90_comp_tok": 14500
+      },
+      "sql_analytics_hard": {
+        "n": 8,
+        "pass_pct": 37.5,
+        "pass_cnt": "3/8",
+        "trunc_pct": 62.5,
+        "non_trunc_pass": "3/3",
+        "mean_comp_tok": 11867.2,
+        "med_comp_tok": 14500,
+        "p90_comp_tok": 14500
+      }
+    }
+  }
+}

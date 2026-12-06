@@ -1,0 +1,36 @@
+{
+  "prompts_total": 140,
+  "k": 6,
+  "non_degenerate_groups": 67,
+  "wall_s": 859.3,
+  "overall": {
+    "n_rollouts": 840,
+    "pass_pct": 36.67,
+    "trunc_pct": 61.07,
+    "mean_reward": 0.3303,
+    "mean_comp_tok": 3211.6
+  },
+  "by_track": {
+    "code_train": {
+      "n_rollouts": 402,
+      "pass_pct": 28.61,
+      "trunc_pct": 67.91,
+      "mean_reward": 0.2784,
+      "mean_comp_tok": 3289.9
+    },
+    "mamba_lcr": {
+      "n_rollouts": 348,
+      "pass_pct": 29.6,
+      "trunc_pct": 68.97,
+      "mean_reward": 0.2172,
+      "mean_comp_tok": 3844.6
+    },
+    "math_general": {
+      "n_rollouts": 90,
+      "pass_pct": 100.0,
+      "trunc_pct": 0.0,
+      "mean_reward": 0.9994,
+      "mean_comp_tok": 414.9
+    }
+  }
+}

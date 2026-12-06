@@ -1,0 +1,627 @@
+{
+  "model": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+  "k": 4,
+  "temperature": 0.8,
+  "max_tokens": 6144,
+  "wall_s": 374.99,
+  "bwrap_available": false,
+  "overall": {
+    "n_tasks": 48,
+    "n_rollouts": 192,
+    "pass_at_1": 35.94,
+    "pass_at_4": 45.83,
+    "headroom_pp": 9.9,
+    "mixed_grpo_tasks": 10,
+    "all_pass_tasks": 12,
+    "all_fail_tasks": 26,
+    "truncation_pct": 63.54,
+    "mean_prompt_tokens": 2667.7,
+    "mean_completion_tokens": 5683.0,
+    "mean_reward": 0.3594
+  },
+  "by_track": {
+    "mamba_lcr": {
+      "n_tasks": 24,
+      "n_rollouts": 96,
+      "pass_at_1": 64.58,
+      "pass_at_4": 79.17,
+      "headroom_pp": 14.58,
+      "mixed_grpo_tasks": 8,
+      "all_pass_tasks": 11,
+      "all_fail_tasks": 5,
+      "truncation_pct": 35.42,
+      "mean_prompt_tokens": 4864.0,
+      "mean_completion_tokens": 5351.1,
+      "mean_reward": 0.6458
+    },
+    "systems_code": {
+      "n_tasks": 24,
+      "n_rollouts": 96,
+      "pass_at_1": 7.29,
+      "pass_at_4": 12.5,
+      "headroom_pp": 5.21,
+      "mixed_grpo_tasks": 2,
+      "all_pass_tasks": 1,
+      "all_fail_tasks": 21,
+      "truncation_pct": 91.67,
+      "mean_prompt_tokens": 471.5,
+      "mean_completion_tokens": 6014.8,
+      "mean_reward": 0.0729
+    }
+  },
+  "by_family": {
+    "incident_timeline_lcr": {
+      "n_tasks": 8,
+      "n_rollouts": 32,
+      "pass_at_1": 93.75,
+      "pass_at_4": 100.0,
+      "headroom_pp": 6.25,
+      "mixed_grpo_tasks": 2,
+      "all_pass_tasks": 6,
+      "all_fail_tasks": 0,
+      "truncation_pct": 6.25,
+      "mean_prompt_tokens": 4558.8,
+      "mean_completion_tokens": 5209.5,
+      "mean_reward": 0.9375
+    },
+    "ledger_reconcile_lcr": {
+      "n_tasks": 8,
+      "n_rollouts": 32,
+      "pass_at_1": 90.62,
+      "pass_at_4": 100.0,
+      "headroom_pp": 9.38,
+      "mixed_grpo_tasks": 3,
+      "all_pass_tasks": 5,
+      "all_fail_tasks": 0,
+      "truncation_pct": 9.38,
+      "mean_prompt_tokens": 3768.1,
+      "mean_completion_tokens": 4764.6,
+      "mean_reward": 0.9062
+    },
+    "policy_amendment_lcr": {
+      "n_tasks": 8,
+      "n_rollouts": 32,
+      "pass_at_1": 9.38,
+      "pass_at_4": 37.5,
+      "headroom_pp": 28.12,
+      "mixed_grpo_tasks": 3,
+      "all_pass_tasks": 0,
+      "all_fail_tasks": 5,
+      "truncation_pct": 90.62,
+      "mean_prompt_tokens": 6265.1,
+      "mean_completion_tokens": 6079.3,
+      "mean_reward": 0.0938
+    },
+    "protocol_systems": {
+      "n_tasks": 8,
+      "n_rollouts": 32,
+      "pass_at_1": 0.0,
+      "pass_at_4": 0.0,
+      "headroom_pp": 0.0,
+      "mixed_grpo_tasks": 0,
+      "all_pass_tasks": 0,
+      "all_fail_tasks": 8,
+      "truncation_pct": 100.0,
+      "mean_prompt_tokens": 583.5,
+      "mean_completion_tokens": 6144.0,
+      "mean_reward": 0.0
+    },
+    "scicode_numeric": {
+      "n_tasks": 8,
+      "n_rollouts": 32,
+      "pass_at_1": 3.12,
+      "pass_at_4": 12.5,
+      "headroom_pp": 9.38,
+      "mixed_grpo_tasks": 1,
+      "all_pass_tasks": 0,
+      "all_fail_tasks": 7,
+      "truncation_pct": 96.88,
+      "mean_prompt_tokens": 401.9,
+      "mean_completion_tokens": 6096.6,
+      "mean_reward": 0.0312
+    },
+    "sql_analytics_hard": {
+      "n_tasks": 8,
+      "n_rollouts": 32,
+      "pass_at_1": 18.75,
+      "pass_at_4": 25.0,
+      "headroom_pp": 6.25,
+      "mixed_grpo_tasks": 1,
+      "all_pass_tasks": 1,
+      "all_fail_tasks": 6,
+      "truncation_pct": 78.12,
+      "mean_prompt_tokens": 429.0,
+      "mean_completion_tokens": 5803.9,
+      "mean_reward": 0.1875
+    }
+  },
+  "per_task": {
+    "lcr_inc_01": {
+      "track": "mamba_lcr",
+      "family": "incident_timeline_lcr",
+      "passes": 4,
+      "k": 4,
+      "trunc": 0,
+      "sample_errors": []
+    },
+    "lcr_inc_02": {
+      "track": "mamba_lcr",
+      "family": "incident_timeline_lcr",
+      "passes": 4,
+      "k": 4,
+      "trunc": 0,
+      "sample_errors": []
+    },
+    "lcr_inc_03": {
+      "track": "mamba_lcr",
+      "family": "incident_timeline_lcr",
+      "passes": 3,
+      "k": 4,
+      "trunc": 1,
+      "sample_errors": [
+        "no_valid_json_object"
+      ]
+    },
+    "lcr_inc_04": {
+      "track": "mamba_lcr",
+      "family": "incident_timeline_lcr",
+      "passes": 3,
+      "k": 4,
+      "trunc": 1,
+      "sample_errors": [
+        "no_valid_json_object"
+      ]
+    },
+    "lcr_inc_05": {
+      "track": "mamba_lcr",
+      "family": "incident_timeline_lcr",
+      "passes": 4,
+      "k": 4,
+      "trunc": 0,
+      "sample_errors": []
+    },
+    "lcr_inc_06": {
+      "track": "mamba_lcr",
+      "family": "incident_timeline_lcr",
+      "passes": 4,
+      "k": 4,
+      "trunc": 0,
+      "sample_errors": []
+    },
+    "lcr_inc_07": {
+      "track": "mamba_lcr",
+      "family": "incident_timeline_lcr",
+      "passes": 4,
+      "k": 4,
+      "trunc": 0,
+      "sample_errors": []
+    },
+    "lcr_inc_08": {
+      "track": "mamba_lcr",
+      "family": "incident_timeline_lcr",
+      "passes": 4,
+      "k": 4,
+      "trunc": 0,
+      "sample_errors": []
+    },
+    "lcr_led_01": {
+      "track": "mamba_lcr",
+      "family": "ledger_reconcile_lcr",
+      "passes": 4,
+      "k": 4,
+      "trunc": 0,
+      "sample_errors": []
+    },
+    "lcr_led_02": {
+      "track": "mamba_lcr",
+      "family": "ledger_reconcile_lcr",
+      "passes": 4,
+      "k": 4,
+      "trunc": 0,
+      "sample_errors": []
+    },
+    "lcr_led_03": {
+      "track": "mamba_lcr",
+      "family": "ledger_reconcile_lcr",
+      "passes": 4,
+      "k": 4,
+      "trunc": 0,
+      "sample_errors": []
+    },
+    "lcr_led_04": {
+      "track": "mamba_lcr",
+      "family": "ledger_reconcile_lcr",
+      "passes": 3,
+      "k": 4,
+      "trunc": 1,
+      "sample_errors": [
+        "no_valid_json_object"
+      ]
+    },
+    "lcr_led_05": {
+      "track": "mamba_lcr",
+      "family": "ledger_reconcile_lcr",
+      "passes": 3,
+      "k": 4,
+      "trunc": 1,
+      "sample_errors": [
+        "no_valid_json_object"
+      ]
+    },
+    "lcr_led_06": {
+      "track": "mamba_lcr",
+      "family": "ledger_reconcile_lcr",
+      "passes": 4,
+      "k": 4,
+      "trunc": 0,
+      "sample_errors": []
+    },
+    "lcr_led_07": {
+      "track": "mamba_lcr",
+      "family": "ledger_reconcile_lcr",
+      "passes": 3,
+      "k": 4,
+      "trunc": 1,
+      "sample_errors": [
+        "no_valid_json_object"
+      ]
+    },
+    "lcr_led_08": {
+      "track": "mamba_lcr",
+      "family": "ledger_reconcile_lcr",
+      "passes": 4,
+      "k": 4,
+      "trunc": 0,
+      "sample_errors": []
+    },
+    "lcr_pol_01": {
+      "track": "mamba_lcr",
+      "family": "policy_amendment_lcr",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_valid_json_object",
+        "no_valid_json_object"
+      ]
+    },
+    "lcr_pol_02": {
+      "track": "mamba_lcr",
+      "family": "policy_amendment_lcr",
+      "passes": 1,
+      "k": 4,
+      "trunc": 3,
+      "sample_errors": [
+        "no_valid_json_object",
+        "no_valid_json_object"
+      ]
+    },
+    "lcr_pol_03": {
+      "track": "mamba_lcr",
+      "family": "policy_amendment_lcr",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_valid_json_object",
+        "no_valid_json_object"
+      ]
+    },
+    "lcr_pol_04": {
+      "track": "mamba_lcr",
+      "family": "policy_amendment_lcr",
+      "passes": 1,
+      "k": 4,
+      "trunc": 3,
+      "sample_errors": [
+        "no_valid_json_object",
+        "no_valid_json_object"
+      ]
+    },
+    "lcr_pol_05": {
+      "track": "mamba_lcr",
+      "family": "policy_amendment_lcr",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_valid_json_object",
+        "no_valid_json_object"
+      ]
+    },
+    "lcr_pol_06": {
+      "track": "mamba_lcr",
+      "family": "policy_amendment_lcr",
+      "passes": 1,
+      "k": 4,
+      "trunc": 3,
+      "sample_errors": [
+        "no_valid_json_object",
+        "no_valid_json_object"
+      ]
+    },
+    "lcr_pol_07": {
+      "track": "mamba_lcr",
+      "family": "policy_amendment_lcr",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_valid_json_object",
+        "no_valid_json_object"
+      ]
+    },
+    "lcr_pol_08": {
+      "track": "mamba_lcr",
+      "family": "policy_amendment_lcr",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_valid_json_object",
+        "no_valid_json_object"
+      ]
+    },
+    "sci_brent_root": {
+      "track": "systems_code",
+      "family": "scicode_numeric",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_python_code_block",
+        "no_python_code_block"
+      ]
+    },
+    "sci_cyclic_tridiag": {
+      "track": "systems_code",
+      "family": "scicode_numeric",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_python_code_block",
+        "no_python_code_block"
+      ]
+    },
+    "sci_dopri5_ode": {
+      "track": "systems_code",
+      "family": "scicode_numeric",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_python_code_block",
+        "no_python_code_block"
+      ]
+    },
+    "sci_fft_poly_mul": {
+      "track": "systems_code",
+      "family": "scicode_numeric",
+      "passes": 1,
+      "k": 4,
+      "trunc": 3,
+      "sample_errors": [
+        "no_python_code_block",
+        "no_python_code_block"
+      ]
+    },
+    "sci_hmm_logspace": {
+      "track": "systems_code",
+      "family": "scicode_numeric",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_python_code_block",
+        "no_python_code_block"
+      ]
+    },
+    "sci_householder_qr": {
+      "track": "systems_code",
+      "family": "scicode_numeric",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_python_code_block",
+        "no_python_code_block"
+      ]
+    },
+    "sci_kalman_rts": {
+      "track": "systems_code",
+      "family": "scicode_numeric",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_python_code_block",
+        "no_python_code_block"
+      ]
+    },
+    "sci_mcmf_johnson": {
+      "track": "systems_code",
+      "family": "scicode_numeric",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_python_code_block",
+        "no_python_code_block"
+      ]
+    },
+    "sql_bom_rollup": {
+      "track": "systems_code",
+      "family": "sql_analytics_hard",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_sql_code_block",
+        "no_sql_code_block"
+      ]
+    },
+    "sql_cohort_reactivation": {
+      "track": "systems_code",
+      "family": "sql_analytics_hard",
+      "passes": 2,
+      "k": 4,
+      "trunc": 1,
+      "sample_errors": [
+        "no_sql_code_block",
+        "sql_error: OperationalError: ambiguous column name: cohort_month"
+      ]
+    },
+    "sql_dag_critical_path": {
+      "track": "systems_code",
+      "family": "sql_analytics_hard",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_sql_code_block",
+        "no_sql_code_block"
+      ]
+    },
+    "sql_fifo_lot_pnl": {
+      "track": "systems_code",
+      "family": "sql_analytics_hard",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_sql_code_block",
+        "no_sql_code_block"
+      ]
+    },
+    "sql_fx_ledger": {
+      "track": "systems_code",
+      "family": "sql_analytics_hard",
+      "passes": 4,
+      "k": 4,
+      "trunc": 0,
+      "sample_errors": []
+    },
+    "sql_interval_coalesce": {
+      "track": "systems_code",
+      "family": "sql_analytics_hard",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_sql_code_block",
+        "no_sql_code_block"
+      ]
+    },
+    "sql_org_budget_rollup": {
+      "track": "systems_code",
+      "family": "sql_analytics_hard",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_sql_code_block",
+        "no_sql_code_block"
+      ]
+    },
+    "sql_session_funnel": {
+      "track": "systems_code",
+      "family": "sql_analytics_hard",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_sql_code_block",
+        "no_sql_code_block"
+      ]
+    },
+    "sys_cron_dst": {
+      "track": "systems_code",
+      "family": "protocol_systems",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_python_code_block",
+        "no_python_code_block"
+      ]
+    },
+    "sys_dns_packet": {
+      "track": "systems_code",
+      "family": "protocol_systems",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_python_code_block",
+        "no_python_code_block"
+      ]
+    },
+    "sys_http_chunked": {
+      "track": "systems_code",
+      "family": "protocol_systems",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_python_code_block",
+        "no_python_code_block"
+      ]
+    },
+    "sys_lsm_compact": {
+      "track": "systems_code",
+      "family": "protocol_systems",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_python_code_block",
+        "no_python_code_block"
+      ]
+    },
+    "sys_rate_limiter": {
+      "track": "systems_code",
+      "family": "protocol_systems",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_python_code_block",
+        "no_python_code_block"
+      ]
+    },
+    "sys_semver_dag": {
+      "track": "systems_code",
+      "family": "protocol_systems",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_python_code_block",
+        "no_python_code_block"
+      ]
+    },
+    "sys_unified_diff": {
+      "track": "systems_code",
+      "family": "protocol_systems",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_python_code_block",
+        "no_python_code_block"
+      ]
+    },
+    "sys_wal_replay": {
+      "track": "systems_code",
+      "family": "protocol_systems",
+      "passes": 0,
+      "k": 4,
+      "trunc": 4,
+      "sample_errors": [
+        "no_python_code_block",
+        "no_python_code_block"
+      ]
+    }
+  }
+}

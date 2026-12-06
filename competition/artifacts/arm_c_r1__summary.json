@@ -1,0 +1,449 @@
+{
+  "2048": {
+    "arm": "arm_c_r1",
+    "budget": 2048,
+    "seeds": [
+      101,
+      202,
+      303
+    ],
+    "wall_s": 147.4,
+    "overall_72": {
+      "n_trials": 216,
+      "pass_pct": 4.17,
+      "pass_cnt": "9/216",
+      "trunc_pct": 95.83,
+      "non_trunc_pass_pct": 100.0,
+      "mean_comp_tok": 2036.9,
+      "med_comp_tok": 2048,
+      "mean_latency_s": 18.43,
+      "by_seed": {
+        "101": 5.56,
+        "202": 4.17,
+        "303": 2.78
+      }
+    },
+    "by_track": {
+      "mamba_lcr": {
+        "n_trials": 144,
+        "pass_pct": 5.56,
+        "pass_cnt": "8/144",
+        "trunc_pct": 94.44,
+        "non_trunc_pass_pct": 100.0,
+        "mean_comp_tok": 2031.6,
+        "med_comp_tok": 2048,
+        "mean_latency_s": 18.69,
+        "by_seed": {
+          "101": 6.25,
+          "202": 6.25,
+          "303": 4.17
+        }
+      },
+      "systems_code": {
+        "n_trials": 72,
+        "pass_pct": 1.39,
+        "pass_cnt": "1/72",
+        "trunc_pct": 98.61,
+        "non_trunc_pass_pct": 100.0,
+        "mean_comp_tok": 2047.5,
+        "med_comp_tok": 2048,
+        "mean_latency_s": 17.9,
+        "by_seed": {
+          "101": 4.17,
+          "202": 0.0,
+          "303": 0.0
+        }
+      }
+    },
+    "by_family": {
+      "incident_timeline_lcr": {
+        "n_trials": 48,
+        "pass_pct": 0.0,
+        "pass_cnt": "0/48",
+        "trunc_pct": 100.0,
+        "non_trunc_pass_pct": 0.0,
+        "mean_comp_tok": 2048.0,
+        "med_comp_tok": 2048,
+        "mean_latency_s": 18.86,
+        "by_seed": {
+          "101": 0.0,
+          "202": 0.0,
+          "303": 0.0
+        }
+      },
+      "ledger_reconcile_lcr": {
+        "n_trials": 48,
+        "pass_pct": 10.42,
+        "pass_cnt": "5/48",
+        "trunc_pct": 89.58,
+        "non_trunc_pass_pct": 100.0,
+        "mean_comp_tok": 2014.2,
+        "med_comp_tok": 2048,
+        "mean_latency_s": 18.33,
+        "by_seed": {
+          "101": 12.5,
+          "202": 12.5,
+          "303": 6.25
+        }
+      },
+      "policy_amendment_lcr": {
+        "n_trials": 48,
+        "pass_pct": 6.25,
+        "pass_cnt": "3/48",
+        "trunc_pct": 93.75,
+        "non_trunc_pass_pct": 100.0,
+        "mean_comp_tok": 2032.8,
+        "med_comp_tok": 2048,
+        "mean_latency_s": 18.89,
+        "by_seed": {
+          "101": 6.25,
+          "202": 6.25,
+          "303": 6.25
+        }
+      },
+      "protocol_systems": {
+        "n_trials": 24,
+        "pass_pct": 0.0,
+        "pass_cnt": "0/24",
+        "trunc_pct": 100.0,
+        "non_trunc_pass_pct": 0.0,
+        "mean_comp_tok": 2048.0,
+        "med_comp_tok": 2048,
+        "mean_latency_s": 18.48,
+        "by_seed": {
+          "101": 0.0,
+          "202": 0.0,
+          "303": 0.0
+        }
+      },
+      "scicode_numeric": {
+        "n_trials": 24,
+        "pass_pct": 0.0,
+        "pass_cnt": "0/24",
+        "trunc_pct": 100.0,
+        "non_trunc_pass_pct": 0.0,
+        "mean_comp_tok": 2048.0,
+        "med_comp_tok": 2048,
+        "mean_latency_s": 17.66,
+        "by_seed": {
+          "101": 0.0,
+          "202": 0.0,
+          "303": 0.0
+        }
+      },
+      "sql_analytics_hard": {
+        "n_trials": 24,
+        "pass_pct": 4.17,
+        "pass_cnt": "1/24",
+        "trunc_pct": 95.83,
+        "non_trunc_pass_pct": 100.0,
+        "mean_comp_tok": 2046.4,
+        "med_comp_tok": 2048,
+        "mean_latency_s": 17.58,
+        "by_seed": {
+          "101": 12.5,
+          "202": 0.0,
+          "303": 0.0
+        }
+      }
+    }
+  },
+  "4096": {
+    "arm": "arm_c_r1",
+    "budget": 4096,
+    "seeds": [
+      101,
+      202,
+      303
+    ],
+    "wall_s": 261.7,
+    "overall_72": {
+      "n_trials": 216,
+      "pass_pct": 42.59,
+      "pass_cnt": "92/216",
+      "trunc_pct": 54.63,
+      "non_trunc_pass_pct": 93.88,
+      "mean_comp_tok": 3645.2,
+      "med_comp_tok": 4096,
+      "mean_latency_s": 32.8,
+      "by_seed": {
+        "101": 44.44,
+        "202": 38.89,
+        "303": 44.44
+      }
+    },
+    "by_track": {
+      "mamba_lcr": {
+        "n_trials": 144,
+        "pass_pct": 61.81,
+        "pass_cnt": "89/144",
+        "trunc_pct": 34.72,
+        "non_trunc_pass_pct": 94.68,
+        "mean_comp_tok": 3460.8,
+        "med_comp_tok": 3621,
+        "mean_latency_s": 31.46,
+        "by_seed": {
+          "101": 64.58,
+          "202": 58.33,
+          "303": 62.5
+        }
+      },
+      "systems_code": {
+        "n_trials": 72,
+        "pass_pct": 4.17,
+        "pass_cnt": "3/72",
+        "trunc_pct": 94.44,
+        "non_trunc_pass_pct": 75.0,
+        "mean_comp_tok": 4014.1,
+        "med_comp_tok": 4096,
+        "mean_latency_s": 35.49,
+        "by_seed": {
+          "101": 4.17,
+          "202": 0.0,
+          "303": 8.33
+        }
+      }
+    },
+    "by_family": {
+      "incident_timeline_lcr": {
+        "n_trials": 48,
+        "pass_pct": 66.67,
+        "pass_cnt": "32/48",
+        "trunc_pct": 31.25,
+        "non_trunc_pass_pct": 96.97,
+        "mean_comp_tok": 3633.8,
+        "med_comp_tok": 3818,
+        "mean_latency_s": 32.93,
+        "by_seed": {
+          "101": 68.75,
+          "202": 68.75,
+          "303": 62.5
+        }
+      },
+      "ledger_reconcile_lcr": {
+        "n_trials": 48,
+        "pass_pct": 70.83,
+        "pass_cnt": "34/48",
+        "trunc_pct": 25.0,
+        "non_trunc_pass_pct": 94.44,
+        "mean_comp_tok": 3144.4,
+        "med_comp_tok": 3177,
+        "mean_latency_s": 28.6,
+        "by_seed": {
+          "101": 81.25,
+          "202": 56.25,
+          "303": 75.0
+        }
+      },
+      "policy_amendment_lcr": {
+        "n_trials": 48,
+        "pass_pct": 47.92,
+        "pass_cnt": "23/48",
+        "trunc_pct": 47.92,
+        "non_trunc_pass_pct": 92.0,
+        "mean_comp_tok": 3604.2,
+        "med_comp_tok": 4033,
+        "mean_latency_s": 32.86,
+        "by_seed": {
+          "101": 43.75,
+          "202": 50.0,
+          "303": 50.0
+        }
+      },
+      "protocol_systems": {
+        "n_trials": 24,
+        "pass_pct": 0.0,
+        "pass_cnt": "0/24",
+        "trunc_pct": 95.83,
+        "non_trunc_pass_pct": 0.0,
+        "mean_comp_tok": 4070.0,
+        "med_comp_tok": 4096,
+        "mean_latency_s": 36.53,
+        "by_seed": {
+          "101": 0.0,
+          "202": 0.0,
+          "303": 0.0
+        }
+      },
+      "scicode_numeric": {
+        "n_trials": 24,
+        "pass_pct": 4.17,
+        "pass_cnt": "1/24",
+        "trunc_pct": 95.83,
+        "non_trunc_pass_pct": 100.0,
+        "mean_comp_tok": 3999.4,
+        "med_comp_tok": 4096,
+        "mean_latency_s": 35.51,
+        "by_seed": {
+          "101": 0.0,
+          "202": 0.0,
+          "303": 12.5
+        }
+      },
+      "sql_analytics_hard": {
+        "n_trials": 24,
+        "pass_pct": 8.33,
+        "pass_cnt": "2/24",
+        "trunc_pct": 91.67,
+        "non_trunc_pass_pct": 100.0,
+        "mean_comp_tok": 3972.9,
+        "med_comp_tok": 4096,
+        "mean_latency_s": 34.42,
+        "by_seed": {
+          "101": 12.5,
+          "202": 0.0,
+          "303": 12.5
+        }
+      }
+    }
+  },
+  "6144": {
+    "arm": "arm_c_r1",
+    "budget": 6144,
+    "seeds": [
+      101,
+      202,
+      303
+    ],
+    "wall_s": 319.3,
+    "overall_72": {
+      "n_trials": 216,
+      "pass_pct": 63.43,
+      "pass_cnt": "137/216",
+      "trunc_pct": 28.24,
+      "non_trunc_pass_pct": 88.39,
+      "mean_comp_tok": 4431.2,
+      "med_comp_tok": 4357,
+      "mean_latency_s": 39.8,
+      "by_seed": {
+        "101": 61.11,
+        "202": 63.89,
+        "303": 65.28
+      }
+    },
+    "by_track": {
+      "mamba_lcr": {
+        "n_trials": 144,
+        "pass_pct": 88.19,
+        "pass_cnt": "127/144",
+        "trunc_pct": 4.17,
+        "non_trunc_pass_pct": 92.03,
+        "mean_comp_tok": 3743.5,
+        "med_comp_tok": 3622,
+        "mean_latency_s": 34.08,
+        "by_seed": {
+          "101": 85.42,
+          "202": 91.67,
+          "303": 87.5
+        }
+      },
+      "systems_code": {
+        "n_trials": 72,
+        "pass_pct": 13.89,
+        "pass_cnt": "10/72",
+        "trunc_pct": 76.39,
+        "non_trunc_pass_pct": 58.82,
+        "mean_comp_tok": 5806.7,
+        "med_comp_tok": 6144,
+        "mean_latency_s": 51.26,
+        "by_seed": {
+          "101": 12.5,
+          "202": 8.33,
+          "303": 20.83
+        }
+      }
+    },
+    "by_family": {
+      "incident_timeline_lcr": {
+        "n_trials": 48,
+        "pass_pct": 97.92,
+        "pass_cnt": "47/48",
+        "trunc_pct": 0.0,
+        "non_trunc_pass_pct": 97.92,
+        "mean_comp_tok": 3875.1,
+        "med_comp_tok": 3923,
+        "mean_latency_s": 35.17,
+        "by_seed": {
+          "101": 100.0,
+          "202": 93.75,
+          "303": 100.0
+        }
+      },
+      "ledger_reconcile_lcr": {
+        "n_trials": 48,
+        "pass_pct": 87.5,
+        "pass_cnt": "42/48",
+        "trunc_pct": 2.08,
+        "non_trunc_pass_pct": 89.36,
+        "mean_comp_tok": 3374.5,
+        "med_comp_tok": 3132,
+        "mean_latency_s": 30.78,
+        "by_seed": {
+          "101": 81.25,
+          "202": 93.75,
+          "303": 87.5
+        }
+      },
+      "policy_amendment_lcr": {
+        "n_trials": 48,
+        "pass_pct": 79.17,
+        "pass_cnt": "38/48",
+        "trunc_pct": 10.42,
+        "non_trunc_pass_pct": 88.37,
+        "mean_comp_tok": 3980.9,
+        "med_comp_tok": 3875,
+        "mean_latency_s": 36.28,
+        "by_seed": {
+          "101": 75.0,
+          "202": 87.5,
+          "303": 75.0
+        }
+      },
+      "protocol_systems": {
+        "n_trials": 24,
+        "pass_pct": 8.33,
+        "pass_cnt": "2/24",
+        "trunc_pct": 87.5,
+        "non_trunc_pass_pct": 66.67,
+        "mean_comp_tok": 5952.5,
+        "med_comp_tok": 6144,
+        "mean_latency_s": 53.14,
+        "by_seed": {
+          "101": 0.0,
+          "202": 12.5,
+          "303": 12.5
+        }
+      },
+      "scicode_numeric": {
+        "n_trials": 24,
+        "pass_pct": 8.33,
+        "pass_cnt": "2/24",
+        "trunc_pct": 91.67,
+        "non_trunc_pass_pct": 100.0,
+        "mean_comp_tok": 5920.0,
+        "med_comp_tok": 6144,
+        "mean_latency_s": 52.29,
+        "by_seed": {
+          "101": 12.5,
+          "202": 0.0,
+          "303": 12.5
+        }
+      },
+      "sql_analytics_hard": {
+        "n_trials": 24,
+        "pass_pct": 25.0,
+        "pass_cnt": "6/24",
+        "trunc_pct": 50.0,
+        "non_trunc_pass_pct": 50.0,
+        "mean_comp_tok": 5547.6,
+        "med_comp_tok": 6144,
+        "mean_latency_s": 48.34,
+        "by_seed": {
+          "101": 25.0,
+          "202": 12.5,
+          "303": 37.5
+        }
+      }
+    }
+  }
+}
