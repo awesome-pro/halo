@@ -3,6 +3,7 @@
 # Cures Base's 98.6% infinite-<think> collapse WITHOUT over-compressing deep algorithmic CoT.
 
 model_name_or_path: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+model_revision: a9904d24bcc1d289a1950fa9d2b978c47cf903b9
 moe_balancing: bias_update
 expert_parallel_size: 1
 fp32_grad_reduce: true

@@ -10,29 +10,34 @@ schema: 1
 track: "ft-nemotron"
 partner_tracks:
   - modal
-title: "Curing the Lightning Overthinking Paradox in Nemotron-3.5-Lightning via Calibrated SFT + Verifiable Offline GRPO"
+title: "Curing Budget-Cap Overthinking in Nemotron-3.5-Lightning via Calibrated SFT + Verifiable Offline GRPO"
 description: >-
-  Post-trains nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 (hybrid Mamba-2 + MoE + Attention, 31.6B total /
-  ~3B active) in White Circle Halo 1.3.0 on a single NVIDIA B200 via a two-stage budget-disciplined reasoning
-  recipe adapting all three block kinds (Attention q/k/v/o_proj, Mamba-2 in_proj/out_proj, and 128x23 routed MoE
-  experts via native grouped expert-LoRA r=32 alpha=64, folded cleanly via merge_expert_lora_on_save=true).
-  Gate 1/1B diagnostics uncover a severe deployment paradox: disabling thinking (enable_thinking=False) collapses
-  accuracy to 5.1% on our 72-task unseen suite (1.4% on disjoint-vocab long-context mamba_lcr_48), explicit
-  conciseness prompting is ignored (14.6% pass, 85.4% trunc at 4K), default thinking truncates 100.0%/98.6%/69.4%
-  at 2K/4K/6K (0.0%/1.4%/30.1% pass), and even 14,500 tokens truncates 83.3% of hard systems_code_24 (16.7% pass,
-  13,358 mean tokens) despite 98.8% (80/81) accuracy whenever Base finishes. A 5-arm causal ablation across 3 seeds
-  (216 paired trials/budget + 340 frozen 4-pillar public GenCap items, zero external teacher APIs) proves:
-  (1) Pure Offline GRPO from Base (Arm A) stalls on the zero-variance cold-start truncation wall (16/90 surviving
-  groups; 2.8% @ 4K, 28.7% @ 6K, 82.9% GenCap); (2) Aggressive 3-epoch short-CoT SFT (Arm B) cures truncation
-  (0.0%, 79.2% mamba_lcr_48 @ 4K in 338 tok) but over-compresses coding CoT to 111-350 chars (5.6% zero-shot
-  systems_code_24); (3) Calibrated 1.5-epoch Structured-CoT SFT (Arm B2) lifts 4K/6K to 30.1%/54.6% (97.0%
-  non-trunc accuracy) and unlocks 67 non-degenerate RLVR groups; (4) Stage-2 Verifiable Offline GRPO (Arm C-R1,
-  DAPO, kl_beta=0.05 ADAPTERS_OFF, anti-hackable length-disciplined reward) reaches 42.59% @ 4K (+41.20 pp vs Base,
-  p=8.83e-25; +12.50 pp vs Arm B2, p=0.00155; mamba_lcr_48 0.69% -> 61.81%, +61.11 pp, p=6.46e-27), 63.43% @ 6K
-  (+33.33 pp vs Base, p=1.21e-17; +8.80 pp vs Arm B2, p=0.0054; mamba_lcr_48 43.06% -> 88.19%, p=2.44e-16;
-  zero-shot systems_code_24 4.17% -> 13.89%, 3.33x Base, p=0.0391), and raises 4-pillar public GenCap (340 frozen
-  items @ 2K) from 83.24% -> 91.47% (+8.24 pp, p=1.94e-06; GSM8K 89%->97%, MMLU 76%->83%, HumanEval 82.5%->91.25%
-  at -40.8% tokens, IFEval 86.7%->96.7%, truncation -62.7% and 1.38x fewer tokens overall).
+  Post-trains nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 (rev a9904d24bcc1d289a1950fa9d2b978c47cf903b9;
+  hybrid 23 Mamba-2 + 23 MoE + 6 Attention layers, 31.6B total / ~3B active) in stock White Circle Halo 1.3.0
+  on a single NVIDIA B200 to cure its serving-budget overthinking collapse by adapting all three hybrid block
+  kinds (Attention q/k/v/o_proj, Mamba-2 in_proj/out_proj, and 128x23 routed MoE experts via native grouped
+  expert-LoRA r=32 alpha=64, folded cleanly via merge_expert_lora_on_save=true into a stock BF16 checkpoint).
+  Gate 1/1B diagnostics uncover a severe serving-budget paradox: disabling thinking (enable_thinking=False)
+  collapses accuracy to 5.1% on our 72-task suite (1.4% on disjoint-vocabulary mamba_lcr_48), explicit
+  <=800-token conciseness prompting is ignored (14.6% pass, 85.4% trunc @ 4K), default thinking truncates
+  100.0%/98.6%/69.4% at 2K/4K/6K (0.0%/1.4%/30.1% pass), and even 14,500 tokens truncates 83.3% of our
+  held-out systems_code_24 slice (16.7% pass, 13,358 mean tokens) -- whereas whenever Base finishes in pilot
+  thinking probes it achieves 98.8% (80/81). Across a 5-arm causal ablation (3 seeds x 72 tasks = 216 trials
+  per budget, exact two-sided task-level paired sign-flip permutation p-values + 10,000-resample cluster CIs,
+  zero external teacher APIs): (1) Pure Offline GRPO from Base (Arm A) stalls on the cold-start truncation wall
+  (16/90 surviving groups; 2.8% @ 4K, 28.7% @ 6K, 82.9% GenCap); (2) Aggressive 3-epoch short-CoT SFT (Arm B)
+  eliminates truncation (0.0%, 79.2% mamba_lcr_48 @ 4K in 339 tok) but over-compresses coding CoT to 111-350
+  chars (5.6% systems_code_24); (3) Calibrated 1.5-epoch Structured-CoT SFT (Arm B2) lifts 4K/6K to 30.1%/54.6%
+  and unlocks 67/140 non-degenerate RLVR groups; (4) Stage-2 Verifiable Offline GRPO (Arm C-R1, DAPO,
+  kl_beta=0.05 ADAPTERS_OFF, length-disciplined verifiable reward) reaches 42.59% @ 4K (+41.20 pp vs Base,
+  task-level p=7.39e-13; +12.50 pp vs Arm B2, p=0.0023; mamba_lcr_48 0.69% -> 61.81%, p=2.27e-13), 63.43% @ 6K
+  (+33.33 pp vs Base, task-level p=5.09e-11; +8.80 pp vs Arm B2, p=0.0166; +9.26 pp vs Arm B, p=0.0362;
+  mamba_lcr_48 43.06% -> 88.19%, p=7.57e-10, 1.54x fewer tokens, trunc 56.9% -> 4.2%; held-out systems_code_24
+  4.17% -> 13.89%, suggestive task-level p=0.125), and lifts our 340-item frozen capability suite @ 2K from
+  83.24% -> 91.47% (+8.24 pp, p=1.94e-06; GSM8K 89%->97%, MMLU 76%->83%, HumanEval 82.5%->91.25% at -40.8%
+  tokens, custom IFEval-style 86.7%->96.7%, 1.38x fewer tokens and -62.7% truncations). Crucially, these gains
+  are driven by curing truncation under practical serving budgets: among non-truncated completions Base remains
+  slightly higher or comparable (100.0% vs 92.0% on mamba_lcr_48 @ 6K; 97.6% vs 96.6% on 340-item GenCap @ 2K).
 base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 
 # ------------------------------------------------------------------------------------------------------------
@@ -51,7 +56,7 @@ run:
 # ------------------------------------------------------------------------------------------------------------
 
 result:
-  metric: "3-seed verified pass@1 on unseen 72-task suite (48 disjoint-vocab mamba_lcr + 24 zero-shot systems_code; 216 trials/budget) plus 340-item 4-pillar public GenCap @ 2,048 tokens"
+  metric: "3-seed verified pass@1 on 72-task held-out suite (48 disjoint-vocab mamba_lcr + 24 previously evaluated held-out systems_code; 216 trials/budget) plus 340-item frozen capability suite @ 2,048 tokens"
   unit: "fraction"
   baseline: 0.3009
   value: 0.6343
@@ -60,33 +65,38 @@ result:
   conditions: >-
     Unified stock halo:vllm-0.32.0 evaluation on Modal 1x NVIDIA B200 (180 GiB HBM3e, --dtype bfloat16,
     --max-model-len 16384, --mamba-ssm-cache-dtype float32, --reasoning-parser nemotron_v3, temperature=0.6,
-    top_p=0.95, seeds 101/202/303 across budgets 2048/4096/6144; 340-item public GenCap greedy temperature=0.0 @
-    2048 tokens; zero external API keys; exact two-sided McNemar binomial p-values and 10,000-resample task-cluster
-    bootstrap 95% CIs computed via projects/ft_nemotron/stats_eval.py).
-    Unseen 72-task suite @ 6,144 tokens (primary reasoning budget, n=216 trials/arm):
-    Base=30.09% (mamba_lcr_48=43.06%, systems_code_24=4.17%, 69.4% trunc, 5,860 tok, 51.8s);
+    top_p=0.95, seeds 101/202/303 across budgets 2048/4096/6144; 340-item frozen capability suite greedy
+    temperature=0.0 @ 2048 tokens; zero external API keys). Primary p-values are exact two-sided task-level
+    paired sign-flip permutation p-values (`p_task_exact`, treating each unique task as 1 independent cluster)
+    paired with 10,000-resample task-cluster bootstrap 95% CIs computed directly from committed per-trial logs
+    in competition/artifacts/trials/ via projects/ft_nemotron/stats_eval.py.
+    72-task held-out suite @ 6,144 tokens (primary serving budget, n=72 tasks x 3 seeds = 216 trials/arm):
+    Base=30.09% (mamba_lcr_48=43.06% [100.0% non-trunc], systems_code_24=4.17%, 69.4% trunc, 5,860 tok, 51.8s);
     Arm A (Pure Offline GRPO from Base)=28.70% (mamba_lcr_48=38.19%, systems_code_24=9.72%, 70.4% trunc, 5,849 tok);
     Arm B (Aggressive 3-ep SFT)=54.17% (mamba_lcr_48=78.47%, systems_code_24=5.56%, 0.0% trunc, 539 tok);
     Arm B2 (Calibrated 1.5-ep SFT)=54.63% (mamba_lcr_48=75.00%, systems_code_24=13.89%, 42.1% trunc, 4,915 tok);
-    Arm C-R1 (Shipped: Arm B2 + Verifiable Offline GRPO)=63.43% (+33.33 pp vs Base CI=[+25.0,+42.1] b=77/c=5
-    p=1.21e-17; +34.72 pp vs Arm A p=2.43e-17; +9.26 pp vs Arm B p=0.0045; +8.80 pp vs Arm B2 CI=[+2.3,+15.7]
-    b=31/c=12 p=0.0054; mamba_lcr_48=88.19% [+45.14 pp vs Base p=2.44e-16, +13.19 pp vs Arm B2 p=0.0026,
-    incident=97.9%, ledger=87.5%, policy=79.2%, 4.2% trunc, 3,744 tok]; zero-shot systems_code_24=13.89%
-    [+9.72 pp / 3.33x vs Base CI=[+1.4,+19.4] b=8/c=1 p=0.0391]).
-    Unseen 72-task suite @ 4,096 tokens (tight latency budget, n=216 trials/arm):
+    Arm C-R1 (Shipped: Arm B2 + Verifiable Offline GRPO)=63.43% (+33.33 pp vs Base CI=[+25.0,+42.1] tasks=+38/-1
+    task-level p=5.09e-11; +34.72 pp vs Arm A p=3.09e-11; +9.26 pp vs Arm B p=0.0362; +8.80 pp vs Arm B2
+    CI=[+2.3,+15.7] tasks=+21/-7 p=0.0166; mamba_lcr_48=88.19% [92.0% non-trunc, +45.14 pp vs Base p=7.57e-10,
+    +13.19 pp vs Arm B2 p=0.0125, incident=97.9%, ledger=87.5%, policy=79.2%, 4.2% trunc, 3,744 tok = 1.54x fewer];
+    held-out systems_code_24=13.89% [+9.72 pp / 3.33x vs Base CI=[+1.4,+19.4] tasks=+4/-0, suggestive task-level
+    p=0.125 n.s.]).
+    72-task held-out suite @ 4,096 tokens (tight serving budget, n=72 tasks x 3 seeds = 216 trials/arm):
     Base=1.39% (mamba_lcr_48=0.69%, 98.6% trunc, 4,087 tok, 35.9s);
     Arm A=2.78% (mamba_lcr_48=2.08%, 97.2% trunc);
     Arm B (over-compressed 3-ep SFT)=54.63% (mamba_lcr_48=79.17% in 339 tok, systems_code_24=5.56%);
     Arm B2=30.09% (mamba_lcr_48=41.67%, 97.0% non-trunc accuracy);
-    Arm C-R1=42.59% (+41.20 pp vs Base CI=[+32.4,+50.0] b=91/c=2 p=8.83e-25; +12.50 pp vs Arm B2 p=0.00155;
-    mamba_lcr_48=61.81% [+61.11 pp vs Base b=88/c=0 p=6.46e-27, +20.14 pp vs Arm B2 p=0.00052]).
+    Arm C-R1=42.59% (+41.20 pp vs Base CI=[+32.4,+50.0] tasks=+44/-1 task-level p=7.39e-13; +12.50 pp vs Arm B2
+    p=0.00230; mamba_lcr_48=61.81% [+61.11 pp vs Base tasks=+43/-0 p=2.27e-13, +20.14 pp vs Arm B2 p=0.00078]).
     Base non-thinking (enable_thinking=False @ 2,048): 5.09% overall (1.39% mamba_lcr_48, 12.50% systems_code_24).
-    4-Pillar Frozen Public GenCap (n=340 @ 2,048 tokens, 100% zero-shot public benchmarks):
-    Base=83.24% (913.1 tok, 15.0% trunc) -> Arm A=82.94% -> Arm B2=88.82% (763.1 tok, 7.9% trunc) ->
-    Arm C-R1=91.47% (+8.24 pp vs Base CI=[+5.0,+11.5] b=32/c=4 p=1.94e-06; 663.5 tok = 1.38x fewer, 5.6% trunc):
-    GSM8K (100) 89.0%->97.0% (+8.0 pp p=0.0078, 670->483 tok), MMLU (100, 19 subjects) 76.0%->83.0% (+7.0 pp
-    p=0.0391, 765->609 tok), HumanEval (80, live exec) 82.5%->91.25% (+8.75 pp p=0.0391, 1,200->711 tok = 1.69x
-    fewer), IFEval (60, programmatic) 86.67%->96.67% (+10.0 pp p=0.109, 1,183->992 tok).
+    340-Item Frozen Capability Suite (n=340 @ 2,048 tokens, greedy; 100 GSM8K + 100 MMLU + 80 HumanEval + 60 custom
+    IFEval-style; single-seed independent tasks so task-level p == exact McNemar p):
+    Base=83.24% (97.58% non-trunc, 913.1 tok, 15.0% trunc) -> Arm A=82.94% -> Arm B2=88.82% (96.49% non-trunc,
+    763.1 tok, 7.9% trunc) -> Arm C-R1=91.47% (96.57% non-trunc, +8.24 pp vs Base CI=[+5.0,+11.5] tasks=+32/-4
+    p=1.94e-06; 663.5 tok = 1.38x fewer, 5.6% trunc): GSM8K (100) 89.0%->97.0% (+8.0 pp p=0.0078, 670->483 tok),
+    MMLU (100, 19 subjects) 76.0%->83.0% (+7.0 pp p=0.0391, 765->609 tok), HumanEval (80, live exec) 82.5%->91.25%
+    (+8.75 pp p=0.0391, 1,200->711 tok = 1.69x fewer), custom IFEval-style (60) 86.67%->96.67% (+10.0 pp p=0.109,
+    1,183->992 tok).
   points: []
 
 # ------------------------------------------------------------------------------------------------------------
@@ -112,7 +122,7 @@ finetune:
   dataset_code: "projects/ft_nemotron/datasets_builder.py"
   generated_with:
     - "100% deterministic Python procedural generators and execution verifiers (mamba_lcr, 12-family Python/SQLite code_train, math_general) — zero external frontier teacher APIs"
-  eval_command: "python3 -m projects.ft_nemotron.eval_suite --arm arm_c_r1 --out-dir eval_out --model abhinandanbuilds/nemotron-3.5-lightning-budget-rlvr --budgets 2048,4096,6144 --seeds 101,202,303 && python3 -m projects.ft_nemotron.gencap_eval --arm arm_c_r1 --out-dir gencap_out --model abhinandanbuilds/nemotron-3.5-lightning-budget-rlvr --max-tokens 2048"
+  eval_command: 'bash projects/ft_nemotron/run_eval.sh --model abhinandanbuilds/nemotron-3.5-lightning-budget-rlvr --arm arm_c_r1 --budgets 2048,4096,6144 --seeds 101,202,303 --out-dir eval_out'
   eval_data: "projects/ft_nemotron/datasets_builder.py"
   post: ""
 
@@ -126,11 +136,11 @@ partner:
     projects/ft_nemotron/modal_orchestrator.py on serverless NVIDIA B200 (180 GiB) Sandboxes sharing one
     persistent Modal Volume (halo-ft-nemotron-vol) across stock White Circle Halo containers —
     public.ecr.aws/whitecircle/halo:blackwell-1.3.0 (FA4, causal_conv1d, native grouped MoE expert-LoRA,
-    ADAPTERS_OFF Offline GRPO KL, and merge_expert_lora_on_save folded 59 GiB exports across 4 trained checkpoints:
+    ADAPTERS_OFF Offline GRPO KL, and merge_expert_lora_on_save folded ~63 GB exports across 4 trained checkpoints:
     Arm A, Arm B, Arm B2, Arm C-R1) and public.ecr.aws/whitecircle/halo:vllm-0.32.0 (persistent /data/vllm_cache
     for torch.compile + FlashInfer TRTLLM MoE autotune, parallel 8-stream local staging cutting model load from
     305s to 16s, collecting 1,380 on-policy RLVR rollouts + 3,456 multi-seed unseen eval trials + 1,360 4-pillar
-    public GenCap trials) for ~$14 total personal Modal spend (~2.2 B200 GPU-hours).
+    capability trials) for ~$14 total personal Modal spend (~2.2 B200 GPU-hours).
   url: "https://github.com/awesome-pro/halo/blob/ft-nemotron/projects/ft_nemotron/modal_orchestrator.py"
   video: ""
 
@@ -159,29 +169,58 @@ artifacts:
   - "competition/artifacts/arm_a_base_offline_grpo.summary.json"
   - "competition/artifacts/arm_c_r1_offline_grpo.summary.json"
   - "competition/artifacts/stats_report.json"
+  - "competition/artifacts/trials/arm_c_r1__b2048.jsonl"
+  - "competition/artifacts/trials/arm_c_r1__b4096.jsonl"
+  - "competition/artifacts/trials/arm_c_r1__b6144.jsonl"
+  - "competition/artifacts/trials/base__b2048.jsonl"
+  - "competition/artifacts/trials/base__b4096.jsonl"
+  - "competition/artifacts/trials/base__b6144.jsonl"
+  - "competition/artifacts/trials/base_no_think__b2048.jsonl"
+  - "competition/artifacts/trials/arm_a_pure_grpo__b2048.jsonl"
+  - "competition/artifacts/trials/arm_a_pure_grpo__b4096.jsonl"
+  - "competition/artifacts/trials/arm_a_pure_grpo__b6144.jsonl"
+  - "competition/artifacts/trials/arm_b_sft__b2048.jsonl"
+  - "competition/artifacts/trials/arm_b_sft__b4096.jsonl"
+  - "competition/artifacts/trials/arm_b_sft__b6144.jsonl"
+  - "competition/artifacts/trials/arm_b2_sft__b2048.jsonl"
+  - "competition/artifacts/trials/arm_b2_sft__b4096.jsonl"
+  - "competition/artifacts/trials/arm_b2_sft__b6144.jsonl"
+  - "competition/artifacts/trials/gencap_base__b2048.jsonl"
+  - "competition/artifacts/trials/gencap_arm_a_pure_grpo__b2048.jsonl"
+  - "competition/artifacts/trials/gencap_arm_b2_sft__b2048.jsonl"
+  - "competition/artifacts/trials/gencap_arm_c_r1__b2048.jsonl"
 agents:
   - {name: "Antigravity", model: "gemini-3.1-pro"}
 notes: >-
   Complete two-stage post-training and 5-arm causal ablation on nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
   (rev a9904d24bcc1d289a1950fa9d2b978c47cf903b9) with zero Halo core edits (git diff db5cca3f2 -- halo/ scripts/
-  is 0 bytes). All 9 pytest suites pass locally verifying 48/48 Gate 1 oracles, 48/48 unseen mamba_lcr_eval_48
-  oracles, 12/12 parameterized code_train families, 90/90 math_general tasks, 0% vocabulary/family overlap between
-  train and eval, anti-hackable length-disciplined reward invariants, GenCap deterministic graders, and exact
-  McNemar binomial / cluster-bootstrap statistics.
+  is 0 bytes). Exact retrain provenance: Stage-1 Arm B2 trained on sft_train_300_cal.jsonl (sha256=596eb40d...)
+  produced checkpoint-23, which generated arm_c_r1_offline_grpo.jsonl (58 mamba_lcr + 67 code_train + 15
+  math_general = 140 prompts x k=6 = 840 rollouts, seed_offset=2000, sha256=5ff3363f..., archived on HF dataset
+  rev 36a84cc2b2016b47bafec015b50446cab710b0ad). run_pipeline.sh defaults to USE_ARCHIVED_ROLLOUTS=1 (exact
+  retrain against SHA-verified archived rollouts) and supports USE_ARCHIVED_ROLLOUTS=0 (fresh regeneration via
+  collect_offline_grpo.py with exact 58/67/15 quotas). run_eval.sh honors VLLM_SERVER_URL or auto-launches vLLM
+  with exact measured flags, evaluates frozen committed projects/ft_nemotron/data/gencap_340.jsonl (sha256=60242db8...),
+  and runs both systems_code and HumanEval under isolated bwrap/rlimit execution. All per-trial JSONLs are committed
+  under competition/artifacts/trials/ so every task-level p-value and CI reproduces directly from git.
 limitations: >-
-  1) Extreme zero-shot systems_code_24 headroom remains open: while Arm C-R1 triples Base on zero-shot
-  systems_code_24 at 6,144 tokens (4.17% -> 13.89%, p=0.0391) and delivers +8.75 pp on public live-execution
-  HumanEval (82.5% -> 91.25%, p=0.0391, -40.8% tokens), 76.4% of our extreme hand-crafted RFC/SciCode/SQL tasks
-  still truncate at 6K after 1 round of Offline GRPO (Base truncates 83.3% even at 14,500 tokens). Additional
-  iterative Offline GRPO rounds (R2/R3) with progressive length-target annealing are the clear next step.
-  2) SFT over-compression vs RLVR calibration tradeoff: aggressive 3-epoch short-CoT SFT (Arm B) outperforms
-  Arm C-R1 on in-domain mamba_lcr_48 at tight 2K/4K budgets (79.2% vs 61.8% @ 4K in 338 tok) because it heavily
-  compressed CoT length, but collapsed zero-shot systems_code_24 to 5.6% (thinking only 111-350 chars). Arm C-R1
-  strictly dominates Arm B at 6K (63.4% vs 54.2%, p=0.0045) while delivering +8.24 pp on public 4-pillar GenCap.
-  3) Single-GPU 1x B200 Offline GRPO was used because online/async GRPO weight sync is refused on nemotron_h in
-  Halo 1.3.0 (weight_sync_refusal).
-  4) Personal Modal workspace spend cap was reached right as optional Round-2 rollout collection launched, so the
-  shipped checkpoint is Arm C-R1 (fully evaluated across all 3 seeds, 3 budgets, and 340-item GenCap).
+  1) Serving-budget vs. unbounded capability scope: accuracy gains (+33.3 pp @ 6K, +41.2 pp @ 4K, +8.24 pp on
+  340-item GenCap @ 2K) are driven primarily by eliminating Base's truncation wall (69.4% / 98.6% / 15.0% trunc)
+  under practical serving budgets. Among completions that finish within budget, Base stays slightly higher or
+  comparable (100.0% vs 92.0% on mamba_lcr_48 @ 6K; 97.58% vs 96.57% on 340-item GenCap @ 2K), and unbounded
+  12K-16K comparisons were not run.
+  2) Task-level scope & benchmark boundaries: mamba_lcr_48 tests disjoint-vocabulary unseen-entity instances of the
+  same 3 structural reconciliation schemas used in training; systems_code_24 is a previously evaluated held-out
+  zero-shot coding slice (shared with Gate 1, never trained on) where the +9.72 pp gain at 6K is suggestive
+  (task-level p=0.125 n.s. at n=24) and 76.4% of trials still truncate at 6K after 1 RL round (Base truncates
+  83.3% even at 14.5K). Our 340-item capability suite covers GSM8K, MMLU, HumanEval, and 60 custom IFEval-style
+  programmatic constraints, and does not include a separate tool-calling pillar.
+  3) SFT over-compression tradeoff: aggressive 3-epoch short-CoT SFT (Arm B) outperforms Arm C-R1 on mamba_lcr_48
+  at 2K/4K (79.2% vs 61.8% @ 4K in 339 tok) by heavily compressing <think>, but collapsed systems_code_24 to 5.6%;
+  Arm C-R1 beats Arm B at 6K (+9.26 pp, task-level p=0.0362).
+  4) Offline GRPO & single round: Halo 1.3.0 refuses online/async GRPO weight sync on nemotron_h
+  (weight_sync_refusal), and personal Modal spend limit was reached before optional Round-2 launch, so Arm C-R1
+  is the shipped, fully audited checkpoint.
 extra:
   model: "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16"
   model_revision: "a9904d24bcc1d289a1950fa9d2b978c47cf903b9"
@@ -189,4 +228,5 @@ extra:
   grpo_config: "projects/ft_nemotron/configs/grpo_offline_nemotron.yaml"
   stats_script: "projects/ft_nemotron/stats_eval.py"
   gencap_script: "projects/ft_nemotron/gencap_eval.py"
+  eval_script: "projects/ft_nemotron/run_eval.sh"
   modal_orchestrator: "projects/ft_nemotron/modal_orchestrator.py"

@@ -13,6 +13,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import math
+import os
 from pathlib import Path
 import time
 from typing import Any
@@ -91,12 +92,15 @@ def collect_offline_grpo(
 ) -> dict[str, Any]:
     tasks = [json.loads(ln) for ln in prompts_jsonl.read_text(encoding="utf-8").splitlines() if ln.strip()]
     if max_prompts > 0 and len(tasks) > max_prompts:
-        # Focus RL budget on high-variance tracks (mamba_lcr + code_train) plus a small math anchor
+        # Exact task-4318 stratified split: 42% mamba_lcr (58) + 48% code_train (67) + 10% math_general (15) = 140
         by_tr: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for t in tasks:
             by_tr[t["track"]].append(t)
+        q_lcr = int(max_prompts * 0.42)
+        q_code = int(max_prompts * 0.48)
+        q_math = max(0, max_prompts - q_lcr - q_code)
+        quotas = {"mamba_lcr": q_lcr, "code_train": q_code, "math_general": q_math}
         chosen: list[dict[str, Any]] = []
-        quotas = {"mamba_lcr": int(max_prompts * 0.46), "code_train": max_prompts - int(max_prompts * 0.46)}
         for tr, q in quotas.items():
             chosen.extend(by_tr.get(tr, [])[:q])
         tasks = chosen[:max_prompts]
@@ -231,15 +235,16 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--prompts", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
+    ap.add_argument("--base-url", default=os.environ.get("VLLM_SERVER_URL", "http://127.0.0.1:8000/v1"))
     ap.add_argument("--model", default=DEFAULT_MODEL)
     ap.add_argument("--k", type=int, default=6)
     ap.add_argument("--temperature", type=float, default=0.85)
     ap.add_argument("--top-p", type=float, default=0.95)
     ap.add_argument("--max-tokens", type=int, default=4096)
     ap.add_argument("--workers", type=int, default=28)
-    ap.add_argument("--seed-offset", type=int, default=1000)
+    ap.add_argument("--seed-offset", type=int, default=2000)
     ap.add_argument("--max-prompts", type=int, default=0)
+    ap.add_argument("--isolation", choices=["auto", "bwrap", "none"], default=os.environ.get("FT_NEMOTRON_ISOLATION", "auto"))
     args = ap.parse_args()
 
     collect_offline_grpo(
@@ -254,6 +259,7 @@ def main() -> None:
         workers=args.workers,
         seed_offset=args.seed_offset,
         max_prompts=args.max_prompts,
+        isolation=args.isolation,
     )
 
 

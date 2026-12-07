@@ -1,5 +1,10 @@
-"""Exact paired statistical testing (McNemar exact binomial + 10,000-resample paired bootstrap CI)
-and full multi-arm comparison table builder for ft-nemotron.
+"""Exact paired statistical testing for ft-nemotron:
+  1. Primary: exact two-sided task-level paired sign-flip permutation p-value (`p_task_exact`),
+     computed via exact integer dynamic programming over per-task seed-sum differences
+     (treats each unique task as one independent cluster, avoiding correlated multi-seed inflation).
+  2. Secondary: 10,000-resample task-clustered paired bootstrap 95% CI (`boot_ci95_pp`) and
+     trial-level exact McNemar binomial p-value (`p_mcnemar`, identical to `p_task_exact`
+     on single-seed suites like 340-item GenCap).
 """
 
 from __future__ import annotations
@@ -19,9 +24,31 @@ def exact_mcnemar_p(b: int, c: int) -> float:
     if n == 0:
         return 1.0
     k_min = min(b, c)
-    # Sum_{i=0}^{k_min} C(n, i) * 2^(-n)
     tail = sum(math.comb(n, i) for i in range(k_min + 1)) / (2.0 ** n)
     return min(1.0, 2.0 * tail)
+
+
+def exact_task_sign_flip_p(task_diffs: list[int]) -> float:
+    """Exact two-sided paired sign-flip permutation p-value over independent integer task diffs.
+
+    Each entry `d_i = sum_seed(pass_B - pass_A)` is an integer in `[-S, +S]`.
+    Zero-diff tasks contribute symmetrically under sign flips and cancel out of the tail probability.
+    Uses exact integer DP (`O(m * sum(|d_i|))`), zero Monte Carlo error.
+    """
+    nz = [abs(d) for d in task_diffs if d != 0]
+    if not nz:
+        return 1.0
+    obs = abs(sum(task_diffs))
+    dp: dict[int, int] = {0: 1}
+    for v in nz:
+        nxt: dict[int, int] = defaultdict(int)
+        for s, cnt in dp.items():
+            nxt[s + v] += cnt
+            nxt[s - v] += cnt
+        dp = nxt
+    total = 1 << len(nz)
+    extreme = sum(cnt for s, cnt in dp.items() if abs(s) >= obs)
+    return min(1.0, extreme / total)
 
 
 def paired_comparison(
@@ -32,29 +59,33 @@ def paired_comparison(
     n_boot: int = 10000,
     seed: int = 42,
 ) -> dict[str, Any]:
-    """Compare arm B (treatment) against arm A (baseline) on exact paired trials."""
+    """Compare arm B (treatment) against arm A (baseline) on exact paired trials & task clusters."""
     map_a = {key_fn(r): r for r in rows_a}
     map_b = {key_fn(r): r for r in rows_b}
     common = sorted(set(map_a) & set(map_b))
     if not common:
-        return {"n_paired": 0, "delta_pp": 0.0, "p_mcnemar": 1.0}
+        return {"n_paired": 0, "n_tasks": 0, "delta_pp": 0.0, "p_task_exact": 1.0, "p_mcnemar": 1.0}
 
     pa = [1 if map_a[k]["strict_pass"] else 0 for k in common]
     pb = [1 if map_b[k]["strict_pass"] else 0 for k in common]
     n = len(common)
-    # b = A fail & B pass (improvements); c = A pass & B fail (regressions)
     b_imp = sum(1 for x, y in zip(pa, pb) if x == 0 and y == 1)
     c_reg = sum(1 for x, y in zip(pa, pb) if x == 1 and y == 0)
     rate_a = sum(pa) / n
     rate_b = sum(pb) / n
     delta = rate_b - rate_a
 
-    # Cluster bootstrap over unique task_ids (conservative vs trial-level!)
+    # Group by independent task_id for exact task-level sign-flip p-value & cluster bootstrap 95% CI
     by_task: dict[str, list[tuple[int, int]]] = defaultdict(list)
     for k, x, y in zip(common, pa, pb):
         tid = k[1] if isinstance(k, tuple) and len(k) > 1 else str(k)
         by_task[tid].append((x, y))
     tids = sorted(by_task)
+    task_diffs = [sum(y - x for x, y in by_task[tid]) for tid in tids]
+    tasks_improved = sum(1 for d in task_diffs if d > 0)
+    tasks_regressed = sum(1 for d in task_diffs if d < 0)
+    p_task = exact_task_sign_flip_p(task_diffs)
+
     rng = random.Random(seed)
     deltas = []
     for _ in range(n_boot):
@@ -82,6 +113,9 @@ def paired_comparison(
         "rate_b_pct": round(100.0 * rate_b, 2),
         "delta_pp": round(100.0 * delta, 2),
         "boot_ci95_pp": [round(100.0 * ci_lo, 2), round(100.0 * ci_hi, 2)],
+        "tasks_improved": tasks_improved,
+        "tasks_regressed": tasks_regressed,
+        "p_task_exact": p_task,
         "mcnemar_b_improved": b_imp,
         "mcnemar_c_regressed": c_reg,
         "p_mcnemar": exact_mcnemar_p(b_imp, c_reg),
@@ -100,7 +134,12 @@ def load_jsonl(path: Path) -> list[dict[str, Any]]:
 
 def build_full_stats_report(eval_dir: Path, gencap_dir: Path, shipped_arm: str) -> dict[str, Any]:
     arms = ["base", "base_no_think", "arm_a_pure_grpo", "arm_b_sft", "arm_b2_sft", shipped_arm]
-    report: dict[str, Any] = {"shipped_arm": shipped_arm, "comparisons": {}, "gencap_comparisons": {}}
+    report: dict[str, Any] = {
+        "shipped_arm": shipped_arm,
+        "primary_p_method": "exact_two_sided_task_level_paired_sign_flip_permutation",
+        "comparisons": {},
+        "gencap_comparisons": {},
+    }
 
     for budget in (2048, 4096, 6144):
         ship_p = eval_dir / f"{shipped_arm}__b{budget}.jsonl"
@@ -128,7 +167,7 @@ def build_full_stats_report(eval_dir: Path, gencap_dir: Path, shipped_arm: str) 
             }
         report["comparisons"][str(budget)] = b_comp
 
-    # GenCap paired comparisons
+    # GenCap paired comparisons (single-seed: 1 trial per independent task, so p_task_exact == p_mcnemar)
     ship_gc = gencap_dir / f"gencap_{shipped_arm}__b2048.jsonl"
     base_gc = gencap_dir / "gencap_base__b2048.jsonl"
     if ship_gc.is_file() and base_gc.is_file():

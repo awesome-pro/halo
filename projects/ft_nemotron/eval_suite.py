@@ -13,14 +13,35 @@ import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
+import os
 from pathlib import Path
 import time
 from typing import Any
+import urllib.request
 
 from projects.ft_nemotron.datasets_builder import build_mamba_lcr_eval_48
 from projects.ft_nemotron.mamba_lcr import verify_mamba_lcr
 from projects.ft_nemotron.rollout_and_eval import DEFAULT_MODEL, call_chat_completion
 from projects.ft_nemotron.systems_code import build_systems_code_pilot_24, verify_systems_code
+
+
+def _normalize_base_url(url: str) -> str:
+    u = (url or "http://127.0.0.1:8000/v1").strip().rstrip("/")
+    return u if u.endswith("/v1") else f"{u}/v1"
+
+
+def _assert_endpoint_ready(base_url: str, timeout_s: float = 10.0) -> None:
+    """Fail fast with an actionable error if the vLLM endpoint is unreachable."""
+    models_url = f"{_normalize_base_url(base_url)}/models"
+    try:
+        with urllib.request.urlopen(models_url, timeout=timeout_s) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"HTTP {resp.status} from {models_url}")
+    except Exception as exc:
+        raise RuntimeError(
+            f"vLLM endpoint unreachable at {models_url} ({type(exc).__name__}: {exc}). "
+            "Start vLLM via `bash projects/ft_nemotron/run_eval.sh` or set VLLM_SERVER_URL."
+        ) from exc
 
 
 def run_eval_suite(
@@ -35,7 +56,10 @@ def run_eval_suite(
     top_p: float = 0.95,
     workers: int = 24,
     enable_thinking: bool = True,
+    isolation: str = "auto",
 ) -> dict[str, Any]:
+    base_url = _normalize_base_url(base_url)
+    _assert_endpoint_ready(base_url)
     out_dir.mkdir(parents=True, exist_ok=True)
     eval_lcr = build_mamba_lcr_eval_48(seed=9001)
     eval_sys = build_systems_code_pilot_24()
@@ -68,7 +92,7 @@ def run_eval_suite(
                 ver = (
                     verify_mamba_lcr(task, gen["final_text"])
                     if task["track"] == "mamba_lcr"
-                    else verify_systems_code(task, gen["final_text"], isolation="auto")
+                    else verify_systems_code(task, gen["final_text"], isolation=isolation)
                 )
                 return {
                     "arm": arm_name,
@@ -171,12 +195,13 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--arm", required=True)
     ap.add_argument("--out-dir", required=True)
-    ap.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
+    ap.add_argument("--base-url", default=os.environ.get("VLLM_SERVER_URL", "http://127.0.0.1:8000/v1"))
     ap.add_argument("--model", default=DEFAULT_MODEL)
     ap.add_argument("--budgets", default="2048,4096,6144")
     ap.add_argument("--seeds", default="101,202,303")
     ap.add_argument("--temperature", type=float, default=0.6)
     ap.add_argument("--workers", type=int, default=24)
+    ap.add_argument("--isolation", choices=["auto", "bwrap", "none"], default=os.environ.get("FT_NEMOTRON_ISOLATION", "auto"))
     ap.add_argument("--no-thinking", action="store_true")
     args = ap.parse_args()
 
@@ -192,6 +217,7 @@ def main() -> None:
         temperature=args.temperature,
         workers=args.workers,
         enable_thinking=not args.no_thinking,
+        isolation=args.isolation,
     )
 
 

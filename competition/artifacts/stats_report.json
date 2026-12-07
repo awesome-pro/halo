@@ -1,5 +1,6 @@
 {
   "shipped_arm": "arm_c_r1",
+  "primary_p_method": "exact_two_sided_task_level_paired_sign_flip_permutation",
   "comparisons": {
     "2048": {
       "arm_c_r1_vs_base": {
@@ -13,6 +14,9 @@
             1.39,
             7.41
           ],
+          "tasks_improved": 7,
+          "tasks_regressed": 0,
+          "p_task_exact": 0.015625,
           "mcnemar_b_improved": 9,
           "mcnemar_c_regressed": 0,
           "p_mcnemar": 0.00390625,
@@ -33,6 +37,9 @@
             1.39,
             10.42
           ],
+          "tasks_improved": 6,
+          "tasks_regressed": 0,
+          "p_task_exact": 0.03125,
           "mcnemar_b_improved": 8,
           "mcnemar_c_regressed": 0,
           "p_mcnemar": 0.0078125,
@@ -53,6 +60,9 @@
             0.0,
             4.17
           ],
+          "tasks_improved": 1,
+          "tasks_regressed": 0,
+          "p_task_exact": 1.0,
           "mcnemar_b_improved": 1,
           "mcnemar_c_regressed": 0,
           "p_mcnemar": 1.0,
@@ -75,6 +85,9 @@
             -6.02,
             3.7
           ],
+          "tasks_improved": 6,
+          "tasks_regressed": 7,
+          "p_task_exact": 0.860595703125,
           "mcnemar_b_improved": 8,
           "mcnemar_c_regressed": 10,
           "p_mcnemar": 0.8145294189453125,
@@ -95,6 +108,9 @@
             -0.69,
             9.72
           ],
+          "tasks_improved": 6,
+          "tasks_regressed": 2,
+          "p_task_exact": 0.1875,
           "mcnemar_b_improved": 8,
           "mcnemar_c_regressed": 2,
           "p_mcnemar": 0.109375,
@@ -115,6 +131,9 @@
             -22.22,
             -2.78
           ],
+          "tasks_improved": 0,
+          "tasks_regressed": 5,
+          "p_task_exact": 0.0625,
           "mcnemar_b_improved": 0,
           "mcnemar_c_regressed": 8,
           "p_mcnemar": 0.0078125,
@@ -137,6 +156,9 @@
             1.39,
             7.41
           ],
+          "tasks_improved": 7,
+          "tasks_regressed": 0,
+          "p_task_exact": 0.015625,
           "mcnemar_b_improved": 9,
           "mcnemar_c_regressed": 0,
           "p_mcnemar": 0.00390625,
@@ -157,6 +179,9 @@
             1.39,
             10.42
           ],
+          "tasks_improved": 6,
+          "tasks_regressed": 0,
+          "p_task_exact": 0.03125,
           "mcnemar_b_improved": 8,
           "mcnemar_c_regressed": 0,
           "p_mcnemar": 0.0078125,
@@ -177,6 +202,9 @@
             0.0,
             4.17
           ],
+          "tasks_improved": 1,
+          "tasks_regressed": 0,
+          "p_task_exact": 1.0,
           "mcnemar_b_improved": 1,
           "mcnemar_c_regressed": 0,
           "p_mcnemar": 1.0,
@@ -199,6 +227,9 @@
             -61.57,
             -40.28
           ],
+          "tasks_improved": 1,
+          "tasks_regressed": 44,
+          "p_task_exact": 5.115907697472721e-13,
           "mcnemar_b_improved": 2,
           "mcnemar_c_regressed": 112,
           "p_mcnemar": 6.313198357701359e-31,
@@ -219,6 +250,9 @@
             -84.03,
             -61.81
           ],
+          "tasks_improved": 1,
+          "tasks_regressed": 41,
+          "p_task_exact": 3.183231456205249e-12,
           "mcnemar_b_improved": 2,
           "mcnemar_c_regressed": 108,
           "p_mcnemar": 9.40778259234277e-30,
@@ -239,6 +273,9 @@
             -12.5,
             0.0
           ],
+          "tasks_improved": 0,
+          "tasks_regressed": 3,
+          "p_task_exact": 0.25,
           "mcnemar_b_improved": 0,
           "mcnemar_c_regressed": 4,
           "p_mcnemar": 0.125,
@@ -261,6 +298,9 @@
             1.39,
             6.94
           ],
+          "tasks_improved": 7,
+          "tasks_regressed": 0,
+          "p_task_exact": 0.015625,
           "mcnemar_b_improved": 8,
           "mcnemar_c_regressed": 0,
           "p_mcnemar": 0.0078125,
@@ -281,6 +321,9 @@
             1.39,
             9.03
           ],
+          "tasks_improved": 6,
+          "tasks_regressed": 0,
+          "p_task_exact": 0.03125,
           "mcnemar_b_improved": 7,
           "mcnemar_c_regressed": 0,
           "p_mcnemar": 0.015625,
@@ -301,6 +344,9 @@
             0.0,
             4.17
           ],
+          "tasks_improved": 1,
+          "tasks_regressed": 0,
+          "p_task_exact": 1.0,
           "mcnemar_b_improved": 1,
           "mcnemar_c_regressed": 0,
           "p_mcnemar": 1.0,
@@ -325,6 +371,9 @@
             32.41,
             50.0
           ],
+          "tasks_improved": 44,
+          "tasks_regressed": 1,
+          "p_task_exact": 7.389644451905042e-13,
           "mcnemar_b_improved": 91,
           "mcnemar_c_regressed": 2,
           "p_mcnemar": 8.829183686723235e-25,
@@ -345,6 +394,9 @@
             52.08,
             70.14
           ],
+          "tasks_improved": 43,
+          "tasks_regressed": 0,
+          "p_task_exact": 2.2737367544323206e-13,
           "mcnemar_b_improved": 88,
           "mcnemar_c_regressed": 0,
           "p_mcnemar": 6.462348535570529e-27,
@@ -365,6 +417,9 @@
             -4.17,
             8.33
           ],
+          "tasks_improved": 1,
+          "tasks_regressed": 1,
+          "p_task_exact": 1.0,
           "mcnemar_b_improved": 3,
           "mcnemar_c_regressed": 2,
           "p_mcnemar": 1.0,
@@ -387,6 +442,9 @@
             31.02,
             48.61
           ],
+          "tasks_improved": 44,
+          "tasks_regressed": 1,
+          "p_task_exact": 7.958078640513122e-13,
           "mcnemar_b_improved": 88,
           "mcnemar_c_regressed": 2,
           "p_mcnemar": 6.617444900424222e-24,
@@ -407,6 +465,9 @@
             51.39,
             68.06
           ],
+          "tasks_improved": 43,
+          "tasks_regressed": 0,
+          "p_task_exact": 2.2737367544323206e-13,
           "mcnemar_b_improved": 87,
           "mcnemar_c_regressed": 1,
           "p_mcnemar": 5.751490196657771e-25,
@@ -427,6 +488,9 @@
             -4.17,
             4.17
           ],
+          "tasks_improved": 1,
+          "tasks_regressed": 1,
+          "p_task_exact": 1.0,
           "mcnemar_b_improved": 1,
           "mcnemar_c_regressed": 1,
           "p_mcnemar": 1.0,
@@ -449,6 +513,9 @@
             -20.37,
             -3.7
           ],
+          "tasks_improved": 9,
+          "tasks_regressed": 29,
+          "p_task_exact": 0.009508576491498388,
           "mcnemar_b_improved": 16,
           "mcnemar_c_regressed": 42,
           "p_mcnemar": 0.0008617822405421263,
@@ -469,6 +536,9 @@
             -29.17,
             -4.86
           ],
+          "tasks_improved": 8,
+          "tasks_regressed": 27,
+          "p_task_exact": 0.011466243886388838,
           "mcnemar_b_improved": 15,
           "mcnemar_c_regressed": 40,
           "p_mcnemar": 0.0010158471941252856,
@@ -489,6 +559,9 @@
             -5.56,
             2.78
           ],
+          "tasks_improved": 1,
+          "tasks_regressed": 2,
+          "p_task_exact": 1.0,
           "mcnemar_b_improved": 1,
           "mcnemar_c_regressed": 2,
           "p_mcnemar": 1.0,
@@ -511,6 +584,9 @@
             5.09,
             19.91
           ],
+          "tasks_improved": 28,
+          "tasks_regressed": 8,
+          "p_task_exact": 0.0022977138578426093,
           "mcnemar_b_improved": 48,
           "mcnemar_c_regressed": 21,
           "p_mcnemar": 0.0015503169494868645,
@@ -531,6 +607,9 @@
             9.03,
             29.86
           ],
+          "tasks_improved": 28,
+          "tasks_regressed": 6,
+          "p_task_exact": 0.0007755291881039739,
           "mcnemar_b_improved": 48,
           "mcnemar_c_regressed": 19,
           "p_mcnemar": 0.0005216127568115162,
@@ -551,6 +630,9 @@
             -6.94,
             0.0
           ],
+          "tasks_improved": 0,
+          "tasks_regressed": 2,
+          "p_task_exact": 0.5,
           "mcnemar_b_improved": 0,
           "mcnemar_c_regressed": 2,
           "p_mcnemar": 0.5,
@@ -575,6 +657,9 @@
             25.0,
             42.13
           ],
+          "tasks_improved": 38,
+          "tasks_regressed": 1,
+          "p_task_exact": 5.093170329928398e-11,
           "mcnemar_b_improved": 77,
           "mcnemar_c_regressed": 5,
           "p_mcnemar": 1.2046380153120002e-17,
@@ -595,6 +680,9 @@
             34.72,
             55.56
           ],
+          "tasks_improved": 34,
+          "tasks_regressed": 1,
+          "p_task_exact": 7.566995918750763e-10,
           "mcnemar_b_improved": 69,
           "mcnemar_c_regressed": 4,
           "p_mcnemar": 2.4422670374772693e-16,
@@ -615,6 +703,9 @@
             1.39,
             19.44
           ],
+          "tasks_improved": 4,
+          "tasks_regressed": 0,
+          "p_task_exact": 0.125,
           "mcnemar_b_improved": 8,
           "mcnemar_c_regressed": 1,
           "p_mcnemar": 0.0390625,
@@ -637,6 +728,9 @@
             25.93,
             43.98
           ],
+          "tasks_improved": 39,
+          "tasks_regressed": 1,
+          "p_task_exact": 3.092281986027956e-11,
           "mcnemar_b_improved": 82,
           "mcnemar_c_regressed": 7,
           "p_mcnemar": 2.428370408743998e-17,
@@ -657,6 +751,9 @@
             38.89,
             61.11
           ],
+          "tasks_improved": 37,
+          "tasks_regressed": 1,
+          "p_task_exact": 1.1641532182693481e-10,
           "mcnemar_b_improved": 76,
           "mcnemar_c_regressed": 4,
           "p_mcnemar": 2.7577887293885173e-18,
@@ -677,6 +774,9 @@
             0.0,
             11.11
           ],
+          "tasks_improved": 2,
+          "tasks_regressed": 0,
+          "p_task_exact": 0.5,
           "mcnemar_b_improved": 6,
           "mcnemar_c_regressed": 3,
           "p_mcnemar": 0.5078125,
@@ -699,6 +799,9 @@
             1.39,
             17.59
           ],
+          "tasks_improved": 18,
+          "tasks_regressed": 10,
+          "p_task_exact": 0.03623756766319275,
           "mcnemar_b_improved": 33,
           "mcnemar_c_regressed": 13,
           "p_mcnemar": 0.004533861582189047,
@@ -719,6 +822,9 @@
             -0.69,
             20.83
           ],
+          "tasks_improved": 13,
+          "tasks_regressed": 8,
+          "p_task_exact": 0.11554527282714844,
           "mcnemar_b_improved": 25,
           "mcnemar_c_regressed": 11,
           "p_mcnemar": 0.028816719655878842,
@@ -739,6 +845,9 @@
             -1.39,
             19.44
           ],
+          "tasks_improved": 5,
+          "tasks_regressed": 2,
+          "p_task_exact": 0.21875,
           "mcnemar_b_improved": 8,
           "mcnemar_c_regressed": 2,
           "p_mcnemar": 0.109375,
@@ -761,6 +870,9 @@
             2.31,
             15.74
           ],
+          "tasks_improved": 21,
+          "tasks_regressed": 7,
+          "p_task_exact": 0.016606390476226807,
           "mcnemar_b_improved": 31,
           "mcnemar_c_regressed": 12,
           "p_mcnemar": 0.005401572654591291,
@@ -781,6 +893,9 @@
             3.47,
             22.92
           ],
+          "tasks_improved": 19,
+          "tasks_regressed": 5,
+          "p_task_exact": 0.012488603591918945,
           "mcnemar_b_improved": 28,
           "mcnemar_c_regressed": 9,
           "p_mcnemar": 0.0025632079923525453,
@@ -801,6 +916,9 @@
             -5.56,
             5.56
           ],
+          "tasks_improved": 2,
+          "tasks_regressed": 2,
+          "p_task_exact": 1.0,
           "mcnemar_b_improved": 3,
           "mcnemar_c_regressed": 3,
           "p_mcnemar": 1.0,
@@ -825,6 +943,9 @@
         5.0,
         11.47
       ],
+      "tasks_improved": 32,
+      "tasks_regressed": 4,
+      "p_task_exact": 1.941574737429619e-06,
       "mcnemar_b_improved": 32,
       "mcnemar_c_regressed": 4,
       "p_mcnemar": 1.941574737429619e-06,
@@ -845,6 +966,9 @@
         3.0,
         14.0
       ],
+      "tasks_improved": 8,
+      "tasks_regressed": 0,
+      "p_task_exact": 0.0078125,
       "mcnemar_b_improved": 8,
       "mcnemar_c_regressed": 0,
       "p_mcnemar": 0.0078125,
@@ -865,6 +989,9 @@
         2.0,
         13.0
       ],
+      "tasks_improved": 8,
+      "tasks_regressed": 1,
+      "p_task_exact": 0.0390625,
       "mcnemar_b_improved": 8,
       "mcnemar_c_regressed": 1,
       "p_mcnemar": 0.0390625,
@@ -885,6 +1012,9 @@
         2.5,
         16.25
       ],
+      "tasks_improved": 8,
+      "tasks_regressed": 1,
+      "p_task_exact": 0.0390625,
       "mcnemar_b_improved": 8,
       "mcnemar_c_regressed": 1,
       "p_mcnemar": 0.0390625,
@@ -905,6 +1035,9 @@
         0.0,
         20.0
       ],
+      "tasks_improved": 8,
+      "tasks_regressed": 2,
+      "p_task_exact": 0.109375,
       "mcnemar_b_improved": 8,
       "mcnemar_c_regressed": 2,
       "p_mcnemar": 0.109375,

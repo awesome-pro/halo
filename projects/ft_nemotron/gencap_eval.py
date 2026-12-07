@@ -14,18 +14,29 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import hashlib
 import json
 import os
 from pathlib import Path
 import random
 import re
+import resource
 import subprocess
 import sys
 import tempfile
 import time
 from typing import Any
+import urllib.request
 
 from projects.ft_nemotron.rollout_and_eval import DEFAULT_MODEL, call_chat_completion
+from projects.ft_nemotron.systems_code import check_bwrap_available
+
+GENCAP_DEFAULT_JSONL = Path(__file__).resolve().parent / "data" / "gencap_340.jsonl"
+GENCAP_PINNED_SHA256 = "60242db8431aac6fea74b1ecee334539f88afcb03b3257de2fe30a7970fbed47"
+GENCAP_HUB_URL = (
+    "https://huggingface.co/datasets/abhinandanbuilds/ft-nemotron-budget-rlvr-dataset/"
+    "resolve/36a84cc2b2016b47bafec015b50446cab710b0ad/datasets/gencap_340.jsonl"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -126,7 +137,7 @@ def _load_humaneval(n: int = 80) -> list[dict[str, Any]]:
     return items
 
 
-def _grade_humaneval(item: dict[str, Any], text: str) -> bool:
+def _grade_humaneval(item: dict[str, Any], text: str, isolation: str = "auto") -> bool:
     matches = re.findall(r"```(?:python|py)?\s*\n([\s\S]*?)```", text or "", re.IGNORECASE)
     if not matches:
         return False
@@ -136,11 +147,46 @@ def _grade_humaneval(item: dict[str, Any], text: str) -> bool:
     # Also prepend imports from he_prompt if missing (e.g., from typing import List)
     preamble_lines = [ln for ln in item["he_prompt"].splitlines() if ln.startswith(("import ", "from "))]
     src = "\n".join(preamble_lines) + "\n\n" + full_src + "\n\n" + item["test"] + f"\n\ncheck({item['entry_point']})\nprint('HE_PASS')\n"
+
+    use_bwrap = False
+    if isolation == "bwrap":
+        if not check_bwrap_available():
+            raise RuntimeError("FT_NEMOTRON_ISOLATION=bwrap requested, but bwrap is unavailable in this environment.")
+        use_bwrap = True
+    elif isolation == "auto":
+        use_bwrap = check_bwrap_available()
+
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1",
+        "LC_ALL": "C.UTF-8",
+        "LANG": "C.UTF-8",
+    }
+
+    def _preexec() -> None:
+        try:
+            resource.setrlimit(resource.RLIMIT_CPU, (8, 8))
+        except Exception:
+            pass
+
     with tempfile.TemporaryDirectory(prefix="he_nem_") as td:
         p = Path(td) / "run_he.py"
         p.write_text(src, encoding="utf-8")
+        if use_bwrap:
+            cmd = [
+                "bwrap", "--ro-bind", "/", "/", "--bind", td, "/work", "--tmpfs", "/tmp",
+                "--unshare-net", "--unshare-pid", "--die-with-parent", "--chdir", "/work",
+                "--", sys.executable, "-I", "/work/run_he.py",
+            ]
+            cwd = None
+        else:
+            cmd = [sys.executable, "-I", str(p)]
+            cwd = td
         try:
-            proc = subprocess.run([sys.executable, "-I", str(p)], capture_output=True, text=True, timeout=6.0)
+            proc = subprocess.run(
+                cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=6.0, preexec_fn=_preexec
+            )
             return proc.returncode == 0 and "HE_PASS" in proc.stdout
         except Exception:
             return False
@@ -279,6 +325,46 @@ def _grade_ifeval(item: dict[str, Any], text: str) -> bool:
     return False
 
 
+def _normalize_base_url(url: str) -> str:
+    u = (url or "http://127.0.0.1:8000/v1").strip().rstrip("/")
+    return u if u.endswith("/v1") else f"{u}/v1"
+
+
+def _assert_endpoint_ready(base_url: str, timeout_s: float = 10.0) -> None:
+    models_url = f"{_normalize_base_url(base_url)}/models"
+    try:
+        with urllib.request.urlopen(models_url, timeout=timeout_s) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"HTTP {resp.status} from {models_url}")
+    except Exception as exc:
+        raise RuntimeError(
+            f"vLLM endpoint unreachable at {models_url} ({type(exc).__name__}: {exc}). "
+            "Start vLLM via `bash projects/ft_nemotron/run_eval.sh` or set VLLM_SERVER_URL."
+        ) from exc
+
+
+def _load_frozen_items(items_jsonl: Path | None) -> list[dict[str, Any]]:
+    candidates = [p for p in (items_jsonl, GENCAP_DEFAULT_JSONL) if p is not None]
+    for p in candidates:
+        if p.is_file():
+            raw = p.read_bytes()
+            sha = hashlib.sha256(raw).hexdigest()
+            if p == GENCAP_DEFAULT_JSONL and sha != GENCAP_PINNED_SHA256:
+                raise RuntimeError(f"Frozen {p} SHA-256 mismatch: {sha} != {GENCAP_PINNED_SHA256}")
+            return [json.loads(ln) for ln in raw.decode("utf-8").splitlines() if ln.strip()]
+    # Stdlib pinned Hub fallback (works inside halo:vllm-0.32.0 without `datasets` package!)
+    req = urllib.request.Request(GENCAP_HUB_URL, headers={"User-Agent": "ft-nemotron-eval/1.0"})
+    hf_tok = os.environ.get("HF_TOKEN")
+    if hf_tok:
+        req.add_header("Authorization", f"Bearer {hf_tok}")
+    with urllib.request.urlopen(req, timeout=60.0) as resp:
+        raw = resp.read()
+    sha = hashlib.sha256(raw).hexdigest()
+    if sha != GENCAP_PINNED_SHA256:
+        raise RuntimeError(f"Downloaded gencap_340.jsonl SHA-256 mismatch: {sha} != {GENCAP_PINNED_SHA256}")
+    return [json.loads(ln) for ln in raw.decode("utf-8").splitlines() if ln.strip()]
+
+
 def run_gencap(
     arm_name: str,
     out_dir: Path,
@@ -288,14 +374,13 @@ def run_gencap(
     max_tokens: int = 2048,
     workers: int = 28,
     items_jsonl: Path | None = None,
+    isolation: str = "auto",
 ) -> dict[str, Any]:
+    base_url = _normalize_base_url(base_url)
+    _assert_endpoint_ready(base_url)
     out_dir.mkdir(parents=True, exist_ok=True)
-    if items_jsonl is not None and items_jsonl.is_file():
-        items = [json.loads(ln) for ln in items_jsonl.read_text(encoding="utf-8").splitlines() if ln.strip()]
-    else:
-        os.environ.pop("HF_HUB_OFFLINE", None)
-        items = _load_gsm8k(100) + _load_mmlu(100) + _load_humaneval(80) + _build_ifeval_60()
-    print(f"[gencap:{arm_name}] running {len(items)} items @ max_tokens={max_tokens} (100 GSM8K + 100 MMLU + 80 HumanEval + 60 IFEval)", flush=True)
+    items = _load_frozen_items(items_jsonl)
+    print(f"[gencap:{arm_name}] running {len(items)} items @ max_tokens={max_tokens} (100 GSM8K + 100 MMLU + 80 HumanEval + 60 IFEval-style)", flush=True)
     t0 = time.monotonic()
     recs: list[dict[str, Any]] = []
 
@@ -318,7 +403,7 @@ def run_gencap(
             elif p == "mmlu":
                 ok = _grade_mmlu(it, gen["final_text"])
             elif p == "humaneval":
-                ok = _grade_humaneval(it, gen["final_text"])
+                ok = _grade_humaneval(it, gen["final_text"], isolation=isolation)
             else:
                 ok = _grade_ifeval(it, gen["final_text"])
             return {
@@ -383,11 +468,12 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--arm", required=True)
     ap.add_argument("--out-dir", required=True)
-    ap.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
+    ap.add_argument("--base-url", default=os.environ.get("VLLM_SERVER_URL", "http://127.0.0.1:8000/v1"))
     ap.add_argument("--model", default=DEFAULT_MODEL)
     ap.add_argument("--max-tokens", type=int, default=2048)
     ap.add_argument("--workers", type=int, default=28)
-    ap.add_argument("--items-jsonl", default="data/ft-nemotron/gencap_340.jsonl")
+    ap.add_argument("--items-jsonl", default=str(GENCAP_DEFAULT_JSONL))
+    ap.add_argument("--isolation", choices=["auto", "bwrap", "none"], default=os.environ.get("FT_NEMOTRON_ISOLATION", "auto"))
     args = ap.parse_args()
     run_gencap(
         args.arm,
@@ -397,6 +483,7 @@ def main() -> None:
         max_tokens=args.max_tokens,
         workers=args.workers,
         items_jsonl=Path(args.items_jsonl) if args.items_jsonl else None,
+        isolation=args.isolation,
     )
 
 

@@ -1,9 +1,9 @@
 """Reproducible Modal 1x B200 two-container orchestrator for ft-nemotron.
 
-Runs the complete two-stage post-training pipeline (Calibrated Structured-CoT SFT +
-Verifiable Offline GRPO) and 3-seed unseen + 4-pillar GenCap evaluation across stock
-White Circle Halo container images (`halo:blackwell-1.3.0` and `halo:vllm-0.32.0`)
-sharing one Modal Volume (`halo-ft-nemotron-vol`).
+Runs the complete two-stage post-training pipeline (Calibrated Structured-CoT SFT,
+Arm B2 on-policy rollout collection, Verifiable Offline GRPO, and 3-seed unseen +
+340-item GenCap evaluation) across stock White Circle Halo container images
+(`halo:blackwell-1.3.0` and `halo:vllm-0.32.0`) sharing one Modal Volume (`halo-ft-nemotron-vol`).
 """
 
 from __future__ import annotations
@@ -100,8 +100,27 @@ def main() -> None:
             image_uri=TRAIN_IMAGE_URI, app_name="halo-ft-nemotron-train", repo_root=repo_root,
             shell_cmd=(
                 "python3 -m projects.ft_nemotron.datasets_builder /data/datasets\n"
-                "cd /workspace && torchrun --nproc_per_node=1 scripts/training/sft.py "
-                "/tmp/ft-nemotron/projects/ft_nemotron/configs/sft_nemotron_calibrated.yaml\n"
+                "python3 -c 'import pathlib, yaml; c=yaml.safe_load(pathlib.Path(\"/tmp/ft-nemotron/projects/ft_nemotron/configs/sft_nemotron_calibrated.yaml\").read_text()); "
+                "c[\"dataset\"]=[\"/data/datasets/sft_train_300_cal.jsonl\"]; c[\"output_dir\"]=\"/data/checkpoints/arm_b2_sft\"; "
+                "pathlib.Path(\"/tmp/sft_cal.yaml\").write_text(yaml.safe_dump(c))'\n"
+                f"cd /workspace && torchrun --nproc_per_node=1 scripts/training/sft.py /tmp/sft_cal.yaml --model_name_or_path={MODEL_ID} --model_revision={MODEL_REV}\n"
+            ),
+        )
+        if rc != 0:
+            raise SystemExit(rc)
+    if args.phase in ("collect_r1", "all"):
+        rc = run_modal_sandbox(
+            image_uri=VLLM_IMAGE_URI, app_name="halo-ft-nemotron-vllm", repo_root=repo_root,
+            shell_cmd=(
+                "CKPT=$(ls -d /data/checkpoints/arm_b2_sft/checkpoint-* | sort -V | tail -n 1)\n"
+                "vllm serve \"$CKPT\" --served-model-name ft-nemotron-arm_b2 --host 127.0.0.1 --port 8000 "
+                "--tensor-parallel-size 1 --dtype bfloat16 --gpu-memory-utilization 0.85 --max-model-len 16384 "
+                "--mamba-ssm-cache-dtype float32 --reasoning-parser nemotron_v3 > /tmp/vllm.log 2>&1 &\n"
+                "PID=$!; trap 'pkill -9 -P $PID 2>/dev/null || true; kill -9 $PID 2>/dev/null || true' EXIT\n"
+                "until curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1; do sleep 2; done\n"
+                "python3 -m projects.ft_nemotron.collect_offline_grpo --prompts /data/datasets/rl_prompts_246.jsonl "
+                "--out /data/rollouts/arm_c_r1_offline_grpo.jsonl --model ft-nemotron-arm_b2 --k 6 --temperature 0.85 "
+                "--max-tokens 4096 --seed-offset 2000 --max-prompts 140\n"
             ),
         )
         if rc != 0:
@@ -110,8 +129,22 @@ def main() -> None:
         rc = run_modal_sandbox(
             image_uri=TRAIN_IMAGE_URI, app_name="halo-ft-nemotron-train", repo_root=repo_root,
             shell_cmd=(
-                "cd /workspace && torchrun --nproc_per_node=1 scripts/training/grpo/offline.py "
-                "/tmp/ft-nemotron/projects/ft_nemotron/configs/grpo_offline_nemotron.yaml\n"
+                "CKPT=$(ls -d /data/checkpoints/arm_b2_sft/checkpoint-* | sort -V | tail -n 1)\n"
+                "python3 -c 'import pathlib, yaml; c=yaml.safe_load(pathlib.Path(\"/tmp/ft-nemotron/projects/ft_nemotron/configs/grpo_offline_nemotron.yaml\").read_text()); "
+                "c[\"dataset\"]=[\"/data/rollouts/arm_c_r1_offline_grpo.jsonl\"]; c[\"output_dir\"]=\"/data/checkpoints/arm_c_r1\"; "
+                "pathlib.Path(\"/tmp/grpo_r1.yaml\").write_text(yaml.safe_dump(c))'\n"
+                "cd /workspace && torchrun --nproc_per_node=1 scripts/training/grpo/offline.py /tmp/grpo_r1.yaml --model_name_or_path=\"$CKPT\"\n"
+            ),
+        )
+        if rc != 0:
+            raise SystemExit(rc)
+    if args.phase in ("eval_shipped", "all"):
+        rc = run_modal_sandbox(
+            image_uri=VLLM_IMAGE_URI, app_name="halo-ft-nemotron-vllm", repo_root=repo_root,
+            shell_cmd=(
+                "CKPT=$(ls -d /data/checkpoints/arm_c_r1/checkpoint-* | sort -V | tail -n 1)\n"
+                "cd /tmp/ft-nemotron && bash projects/ft_nemotron/run_eval.sh --model \"$CKPT\" --arm arm_c_r1 "
+                "--budgets 2048,4096,6144 --seeds 101,202,303 --out-dir /data/evals\n"
             ),
         )
         if rc != 0:
