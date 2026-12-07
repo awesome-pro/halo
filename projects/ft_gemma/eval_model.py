@@ -8,7 +8,7 @@ Metric convention:
 
 Usage (against a running vLLM endpoint via `VLLM_SERVER_URL`, recommended per Halo Competition FAQ):
     VLLM_SERVER_URL=http://127.0.0.1:8000 python projects/ft_gemma/eval_model.py \
-      --model abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking \
+      --model abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code \
       --eval-data projects/ft_gemma/eval_data/eval_tasks.jsonl \
       --seeds 42,43,44 \
       --backend vllm \
@@ -17,7 +17,7 @@ Usage (against a running vLLM endpoint via `VLLM_SERVER_URL`, recommended per Ha
 
 Single-seed invocation (for automated judge sweeps changing `--model` and `--seed`):
     VLLM_SERVER_URL=http://127.0.0.1:8000 python projects/ft_gemma/eval_model.py \
-      --model abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking \
+      --model abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code \
       --eval-data projects/ft_gemma/eval_data/eval_tasks.jsonl \
       --seed 42 \
       --backend vllm \

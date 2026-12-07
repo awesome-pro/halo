@@ -1,5 +1,5 @@
 # Stage 2B Aligned Single-Turn Online GRPO — Arm B (Modal Strict Verifier + White Circle 17-Policy Integrity)
-# Reproduces the winning `abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking` checkpoint
+# Reproduces the winning `abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code` checkpoint
 # from the Stage 2A SFT v2 merged cold-start model on the 344-task zero-leak dataset (`data_v3`).
 #
 # Launch vLLM rollout server (GPU 0, public.ecr.aws/whitecircle/halo:vllm-0.32.0):

@@ -10,7 +10,7 @@ Supports `--backend vllm` (via `--vllm-url` / `VLLM_SERVER_URL`), `--backend hf`
 
 Usage:
     VLLM_SERVER_URL=http://127.0.0.1:8000 python projects/ft_gemma/eval_general_capability_hard.py \
-      --model abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking \
+      --model abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code \
       --backend vllm \
       --output general_cap_hard_report.json
 """

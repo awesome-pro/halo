@@ -3,7 +3,7 @@
 ## Track
 
 - Track: `ft-gemma`
-- Model: `google/gemma-4-26B-A4B-it` -> `abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking` (`arm_b_full_v5`)
+- Model: `google/gemma-4-26B-A4B-it` -> `abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code` (`arm_b_full_v5`)
 - Stage 2A SFT v2 Cold-Start LoRA Adapter: `abhinandanbuilds/gemma-4-26b-a4b-sft-v2-lora`
 - Best-use tracks: `white-circle`, `modal`, `firecrawl`, `baseten`, `openrouter`, `lovable`
 - Team lead: @awesome-pro
@@ -92,21 +92,21 @@ The 4-item stacked IFEval dip (`31/40 -> 27/40`) is **exact McNemar `p = 0.1250`
 
 ```bash
 # 1. Serve checkpoint on 1x B200/H200 with public.ecr.aws/whitecircle/halo:vllm-0.32.0
-vllm serve abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking \
+vllm serve abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code \
   --host 0.0.0.0 --port 8000 --tensor-parallel-size 1 \
   --gpu-memory-utilization 0.85 --dtype bfloat16 --moe-backend triton
 
 # 2. Offline 3-seed eval (~3 min total on 1x B200, OS-level bwrap isolation required, zero API tokens)
 FT_GEMMA_ISOLATION=bwrap VLLM_SERVER_URL=http://127.0.0.1:8000 python projects/ft_gemma/eval_model.py \
-  --model abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking \
+  --model abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code \
   --eval-data projects/ft_gemma/eval_data/eval_tasks.jsonl \
   --seeds 42,43,44 --backend vllm --max-new-tokens 2048 --output eval_dev72.json
 FT_GEMMA_ISOLATION=bwrap VLLM_SERVER_URL=http://127.0.0.1:8000 python projects/ft_gemma/eval_model.py \
-  --model abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking \
+  --model abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code \
   --eval-data projects/ft_gemma/eval_data/fresh_eval_tasks.jsonl \
   --seeds 42,43,44 --backend vllm --max-new-tokens 2048 --output eval_fresh24.json
 VLLM_SERVER_URL=http://127.0.0.1:8000 python projects/ft_gemma/eval_general_capability_hard.py \
-  --model abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking \
+  --model abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code \
   --backend vllm --output gencap_hard.json
 
 # 3. Retrain from scratch (Halo saves PEFT adapters under checkpoint-<step> subdirectories; Stage 2B uses 2x B200)
@@ -145,7 +145,7 @@ python scripts/after_training/merge_peft_adapters.py \
 - **Firecrawl (`firecrawl`):** [`projects/ft_gemma/corpus_crawl.py`](https://github.com/awesome-pro/halo/blob/ft-gemma/projects/ft_gemma/corpus_crawl.py) — scraped **20 authoritative OWASP, Python 3.12 stdlib, FastAPI, and SQLAlchemy security documents (16,337 words, 20 credits)** with SHA-256 provenance.
 - **Baseten (`baseten`):** [`projects/ft_gemma/generate_dataset.py`](https://github.com/awesome-pro/halo/blob/ft-gemma/projects/ft_gemma/generate_dataset.py) — primary teacher synthesis (`zai-org/GLM-5.4`) across **44 orthogonal blueprints** (`344` verified tasks / `78` traps; supplemented by Mistral `devstral-medium-latest` and HF Router `Qwen3-Coder-480B`).
 - **OpenRouter (`openrouter`):** [`projects/ft_gemma/generate_dataset.py`](https://github.com/awesome-pro/halo/blob/ft-gemma/projects/ft_gemma/generate_dataset.py) — cross-family adversarial critic (`anthropic/claude-sonnet-5.5`) pre-verification across 344 verified tasks, plus independent blind position-swapped security/integrity judge panel (`openai/gpt-4.1-mini`, **`742/768` calls** across 4 pairs × 96 tasks: beats Arm A `28W–8L` [`p=0.0012`] and Arm B-strict `27W–12L` [`p=0.0237`]).
-- **Hugging Face & Nebius GPU Compute:** Model/dataset/Space hosting (`abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking`, `abhinandanbuilds/gemma-4-26b-a4b-sft-v2-lora`, `abhinandanbuilds/ft-gemma-anti-reward-hacking`), H200/B200 GPU compute for SFT, 2x2 v5 Online GRPO (`2× B200` per arm), and `vllm-0.32.0` + `bwrap` offline evaluation.
+- **Hugging Face & Nebius GPU Compute:** Model/dataset/Space hosting (`abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code`, `abhinandanbuilds/gemma-4-26b-a4b-sft-v2-lora`, `abhinandanbuilds/ft-gemma-policy-aligned-code`), H200/B200 GPU compute for SFT, 2x2 v5 Online GRPO (`2× B200` per arm), and `vllm-0.32.0` + `bwrap` offline evaluation.
 - **Lovable (`lovable`):** Interactive FT-Gemma Benchmark Explorer live at [`https://ft-gemma-halo.lovable.app`](https://ft-gemma-halo.lovable.app) (source repo: [`https://github.com/awesome-pro/guide-to-first-build`](https://github.com/awesome-pro/guide-to-first-build)) presenting all 6 checkpoints (96 tasks / 288 trials), paired 95% CIs, 17-policy White Circle audit (`1,728` rollouts), hard general capability retention, and 6 real side-by-side verified code diffs.
 
 ## What it builds on

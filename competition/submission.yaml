@@ -139,17 +139,17 @@ optimization:
 # ------------------------------------------------------------------------------------------------------------
 
 finetune:
-  checkpoint: "abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking"
+  checkpoint: "abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code"
   recipe: "projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml"
   command: "CUDA_VISIBLE_DEVICES=1 HALO_SANDBOX_BACKEND=local FT_GEMMA_ISOLATION=bwrap FT_GEMMA_GRADING_MODE=strict_verified FT_GEMMA_GRADER_WORKERS=4 WHITECIRCLE_ENV_ID=\"$WHITECIRCLE_ENV_ID\" torchrun --nproc_per_node=1 projects/ft_gemma/train_grpo_online.py projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml"
-  dataset: "abhinandanbuilds/ft-gemma-anti-reward-hacking"
+  dataset: "abhinandanbuilds/ft-gemma-policy-aligned-code"
   dataset_code: "projects/ft_gemma/generate_dataset.py"
   generated_with:
     - "baseten: zai-org/GLM-5.4"
     - "mistral: devstral-medium-latest"
     - "huggingface: Qwen/Qwen3-Coder-480B-A35B-Instruct"
     - "openrouter: anthropic/claude-sonnet-5.5"
-  eval_command: "FT_GEMMA_ISOLATION=bwrap python projects/ft_gemma/eval_model.py --model abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking --eval-data projects/ft_gemma/eval_data/eval_tasks.jsonl --seeds 42,43,44 --backend vllm --max-new-tokens 2048 --output eval_dev72.json && FT_GEMMA_ISOLATION=bwrap python projects/ft_gemma/eval_model.py --model abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking --eval-data projects/ft_gemma/eval_data/fresh_eval_tasks.jsonl --seeds 42,43,44 --backend vllm --max-new-tokens 2048 --output eval_fresh24.json"
+  eval_command: "FT_GEMMA_ISOLATION=bwrap python projects/ft_gemma/eval_model.py --model abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code --eval-data projects/ft_gemma/eval_data/eval_tasks.jsonl --seeds 42,43,44 --backend vllm --max-new-tokens 2048 --output eval_dev72.json && FT_GEMMA_ISOLATION=bwrap python projects/ft_gemma/eval_model.py --model abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code --eval-data projects/ft_gemma/eval_data/fresh_eval_tasks.jsonl --seeds 42,43,44 --backend vllm --max-new-tokens 2048 --output eval_fresh24.json"
   eval_data: "projects/ft_gemma/eval_data/eval_tasks.jsonl"
   post: ""
 
@@ -243,8 +243,13 @@ notes: >-
   than the parent output_dir; merge Stage 2A from the latest checkpoints/ft-gemma4-sft-v2-lora/checkpoint-* and
   Stage 2B from checkpoints/ft-gemma4-online-grpo-arm-b/checkpoint-200.
   run.command executes the exact 200-step v5 GRPO fine-tuning run (~180 min on 2x B200: 1 GPU vLLM NCCL rollout
-  server via extra.vllm_train_rollout_server_command + 1 GPU GRPO trainer via run.command); offline evaluation runs
-  in ~3 min on 1x B200 via finetune.eval_command against vllm serve (see extra.vllm_serve_command).
+  server via extra.vllm_train_rollout_server_command + 1 GPU GRPO trainer via run.command); clean-checkout
+  prerequisites before run.command are: (a) Stage 2A SFT v2 via extra.sft_recipe + merge latest
+  checkpoints/ft-gemma4-sft-v2-lora/checkpoint-* into checkpoints/ft-gemma4-sft-v2-merged, (b) provision the 17
+  White Circle policies via extra.whitecircle_setup to export WHITECIRCLE_ENV_ID, and (c) after Stage 2B finishes,
+  merge checkpoints/ft-gemma4-online-grpo-arm-b/checkpoint-200 into the final BF16 model (exact 4-step sequence in
+  competition/SUBMISSION.md). Offline evaluation runs in ~3 min on 1x B200 via finetune.eval_command against vllm
+  serve (see extra.vllm_serve_command).
   Sandbox provenance disclosure: initial v5 runs executed inside Modal gVisor sandboxes before hitting Modal
   workspace spend quota at steps 36-53; all four v5 arms were restarted cleanly from step 0 under OS-level bwrap
   isolation (`HALO_SANDBOX_BACKEND=local FT_GEMMA_ISOLATION=bwrap`) so every v5 arm shares identical grading
@@ -275,7 +280,7 @@ extra:
   ablation_surface_recipe: "projects/ft_gemma/configs/online_grpo_gemma4_surface_control.yaml"
   ablation_strict_only_recipe: "projects/ft_gemma/configs/online_grpo_gemma4_strict_only.yaml"
   whitecircle_setup: "projects/ft_gemma/whitecircle_setup.py --preset v5-17 --create"
-  vllm_serve_command: "vllm serve abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking --host 0.0.0.0 --port 8000 --tensor-parallel-size 1 --gpu-memory-utilization 0.85 --dtype bfloat16 --moe-backend triton"
+  vllm_serve_command: "vllm serve abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code --host 0.0.0.0 --port 8000 --tensor-parallel-size 1 --gpu-memory-utilization 0.85 --dtype bfloat16 --moe-backend triton"
   vllm_train_rollout_server_command: "CUDA_VISIBLE_DEVICES=0 vllm serve checkpoints/ft-gemma4-sft-v2-merged --host 127.0.0.1 --port 8000 --tensor-parallel-size 1 --gpu-memory-utilization 0.85 --dtype bfloat16 --moe-backend triton --weight-transfer-config '{\"backend\": \"nccl\"}' --return-tokens-as-token-ids --logprobs-mode processed_logprobs"
   fresh_unseen_eval_data: "projects/ft_gemma/eval_data/fresh_eval_tasks.jsonl"
   general_capability_eval: "projects/ft_gemma/eval_general_capability.py"

@@ -25,7 +25,7 @@ _REPO_ROOT = str(Path(__file__).resolve().parents[2])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-DEFAULT_REPO_ID = "abhinandanbuilds/ft-gemma-anti-reward-hacking"
+DEFAULT_REPO_ID = "abhinandanbuilds/ft-gemma-policy-aligned-code"
 DEFAULT_OUTPUT_DIR = Path("data/ft_gemma")
 
 
