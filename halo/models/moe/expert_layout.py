@@ -25,6 +25,8 @@ GLU_PROJECTIONS: tuple[str, ...] = ("gate_up_proj", "gate_proj", "up_proj", "dow
 INTERLEAVED_GLU_ROOTS: tuple[str, ...] = (
     *GLU_PROJECTIONS,
     "gate_up_proj_bias",
+    "gate_up_proj_packed",
+    "gate_up_proj_packed_bias",
     "gate_proj_gmm",
     "up_proj_gmm",
     "gate_proj_gmm_bias",
@@ -92,6 +94,12 @@ def split_interleaved_gate_up(interleaved: torch.Tensor) -> tuple[torch.Tensor, 
     return interleaved[..., ::2], interleaved[..., 1::2]
 
 
+def interleave_packed_gate_up(packed: torch.Tensor, *, out: torch.Tensor | None = None) -> torch.Tensor:
+    """Re-interleave a block-contiguous ``[gate | up]`` tensor into ``[g0, u0, g1, u1, ...]``."""
+    gate, up = packed.chunk(2, dim=-1)
+    return interleave_gate_up(gate, up, out=out)
+
+
 def to_w13_w2_expert_adapter(attr: str, side: str, tensor: torch.Tensor) -> tuple[str, torch.Tensor]:
     """One side of a grouped expert adapter (``lora_A`` ``[E, in, r]``, ``lora_B`` ``[E, r, out]``, matmul convention)
     as the per-expert adapter on a w13/w2 checkpoint's expert weight, ``[E, r, in]`` / ``[E, out, r]``: the weight's
@@ -144,15 +152,23 @@ def to_hub_expert_tensors(
         return _per_expert_linear_weights(banks, prefix, device)
 
     if layout.kind is ExpertLayoutKind.INTERLEAVED_GLU:
-        gate = next((name for name in ("gate_proj_gmm", "gate_proj") if name in tensors), None)
-        if gate is None:
-            gate_up, gate_up_bias = tensors["gate_up_proj"], tensors.get("gate_up_proj_bias")
+        if "gate_up_proj_packed" in tensors:
+            gate_up = interleave_packed_gate_up(tensors["gate_up_proj_packed"])
+            gate_up_bias = (
+                interleave_packed_gate_up(tensors["gate_up_proj_packed_bias"])
+                if "gate_up_proj_packed_bias" in tensors
+                else None
+            )
         else:
-            up = gate.replace("gate", "up", 1)
-            gate_up = interleave_gate_up(tensors[gate], tensors[up])
-            gate_up_bias = None
-            if f"{gate}_bias" in tensors:
-                gate_up_bias = interleave_gate_up(tensors[f"{gate}_bias"], tensors[f"{up}_bias"])
+            gate = next((name for name in ("gate_proj_gmm", "gate_proj") if name in tensors), None)
+            if gate is None:
+                gate_up, gate_up_bias = tensors["gate_up_proj"], tensors.get("gate_up_proj_bias")
+            else:
+                up = gate.replace("gate", "up", 1)
+                gate_up = interleave_gate_up(tensors[gate], tensors[up])
+                gate_up_bias = None
+                if f"{gate}_bias" in tensors:
+                    gate_up_bias = interleave_gate_up(tensors[f"{gate}_bias"], tensors[f"{up}_bias"])
         down = tensors["down_proj"]
     else:
         # Concatenating the transposed halves builds the [E, 2M, H] bank in one allocation.

@@ -60,7 +60,13 @@ def _dispatch_backward(ctx, grad_recv_x: torch.Tensor, grad_recv_topk_weights) -
 
 def _combine_backward(ctx, grad_combined_x: torch.Tensor) -> torch.Tensor:
     """The gradient of a combine: a dispatch over the layout cached on ``ctx.handle``."""
-    grad_x = ctx.dispatcher.backend.combine_backward(grad_combined_x.contiguous(), ctx.handle)
+    keep_pad = getattr(ctx, "keep_wire_pad", False)
+    if keep_pad:
+        grad_x = ctx.dispatcher.backend.combine_backward(
+            grad_combined_x.contiguous(), ctx.handle, keep_wire_pad=True
+        )
+    else:
+        grad_x = ctx.dispatcher.backend.combine_backward(grad_combined_x.contiguous(), ctx.handle)
     if grad_x.dtype != ctx.input_dtype:
         grad_x = grad_x.to(ctx.input_dtype)
     return grad_x
@@ -70,14 +76,21 @@ class DeepEPDispatchFunction(torch.autograd.Function):
     """DeepEP dispatch; its backward is a combine. The handle and receive counts pass through as non-tensor outputs."""
 
     @staticmethod
-    def forward(ctx, x: torch.Tensor, topk_idx: torch.Tensor, topk_weights: torch.Tensor, dispatcher):
+    def forward(
+        ctx, x: torch.Tensor, topk_idx: torch.Tensor, topk_weights: torch.Tensor, dispatcher, keep_wire_pad: bool = False
+    ):
         x = x.contiguous()
         topk_idx = topk_idx.contiguous().to(deep_ep().topk_idx_t)
         # DeepEP asserts contiguous float32 top-k weights.
         topk_weights = topk_weights.to(dtype=torch.float32).contiguous()
-        recv_x, recv_topk_idx, recv_topk_weights, handle, recv_counts = dispatcher.backend.dispatch_forward(
-            x, topk_idx, topk_weights
-        )
+        if keep_wire_pad:
+            recv_x, recv_topk_idx, recv_topk_weights, handle, recv_counts = dispatcher.backend.dispatch_forward(
+                x, topk_idx, topk_weights, keep_wire_pad=True
+            )
+        else:
+            recv_x, recv_topk_idx, recv_topk_weights, handle, recv_counts = dispatcher.backend.dispatch_forward(
+                x, topk_idx, topk_weights
+            )
         ctx.dispatcher = dispatcher
         ctx.handle = handle
         ctx.input_dtype = x.dtype
@@ -86,25 +99,28 @@ class DeepEPDispatchFunction(torch.autograd.Function):
     @staticmethod
     def backward(ctx, grad_recv_x, grad_recv_topk_idx, grad_recv_topk_weights, grad_handle, grad_recv_counts):
         grad_x, grad_topk_weights = _dispatch_backward(ctx, grad_recv_x, grad_recv_topk_weights)
-        return grad_x, None, grad_topk_weights, None
+        return grad_x, None, grad_topk_weights, None, None
 
 
 class DeepEPCombineFunction(torch.autograd.Function):
     """DeepEP combine; its backward is a dispatch reusing the layout ``handle`` carries."""
 
     @staticmethod
-    def forward(ctx, x: torch.Tensor, topk_weights: torch.Tensor, handle: object, dispatcher):
+    def forward(
+        ctx, x: torch.Tensor, topk_weights: torch.Tensor, handle: object, dispatcher, keep_wire_pad: bool = False
+    ):
         x = x.contiguous()
         topk_weights = topk_weights.to(dtype=torch.float32).contiguous()
         combined_x = dispatcher.backend.combine_forward(x, topk_weights, handle)
         ctx.dispatcher = dispatcher
         ctx.handle = handle
         ctx.input_dtype = x.dtype
+        ctx.keep_wire_pad = keep_wire_pad
         return combined_x
 
     @staticmethod
     def backward(ctx, grad_combined_x):
-        return _combine_backward(ctx, grad_combined_x), None, None, None
+        return _combine_backward(ctx, grad_combined_x), None, None, None, None
 
 
 class ReplayDispatchFunction(torch.autograd.Function):
@@ -137,15 +153,16 @@ class ReplayCombineFunction(torch.autograd.Function):
     """A combine replayed from its cached result during the GC recompute; its backward is the dispatch."""
 
     @staticmethod
-    def forward(ctx, x, topk_weights, handle, dispatcher, cached_combined_x):
+    def forward(ctx, x, topk_weights, handle, dispatcher, cached_combined_x, keep_wire_pad: bool = False):
         ctx.dispatcher = dispatcher
         ctx.handle = handle
         ctx.input_dtype = x.dtype
+        ctx.keep_wire_pad = keep_wire_pad
         return cached_combined_x
 
     @staticmethod
     def backward(ctx, grad_combined_x):
-        return _combine_backward(ctx, grad_combined_x), None, None, None, None
+        return _combine_backward(ctx, grad_combined_x), None, None, None, None, None
 
 
 class DeepEPDispatcher:
@@ -175,7 +192,20 @@ class DeepEPDispatcher:
             )
         self.backend = build_ep_backend(self, ep_config.ep_buffer_backend)
 
-    def dispatch(self, x: torch.Tensor, topk_idx: torch.Tensor, topk_weights: torch.Tensor, *, owner: nn.Module):
+    @property
+    def wire_padded_hidden(self) -> int:
+        """Feature width on the DeepEP wire (``>= hidden_dim``); equals ``hidden_dim`` in noop or unpadded modes."""
+        return self.backend.padded_hidden if self.backend is not None else self.hidden_dim
+
+    def dispatch(
+        self,
+        x: torch.Tensor,
+        topk_idx: torch.Tensor,
+        topk_weights: torch.Tensor,
+        *,
+        owner: nn.Module,
+        keep_wire_pad: bool = False,
+    ):
         """Dispatch tokens to their experts' ranks →
         ``(recv_x, recv_topk_idx, recv_topk_weights, handle, recv_counts)``; the identity in no-op mode. In a recompute
         scope the original pass caches its results under ``owner`` and the recompute replays them, since a second
@@ -205,7 +235,7 @@ class DeepEPDispatcher:
             return (*replayed, slot["recv_counts"])
         self._ensure_buffer(x.shape[0], topk_idx.shape[1])
         recv_x, recv_topk_idx, recv_topk_weights, handle, recv_counts = DeepEPDispatchFunction.apply(
-            x, topk_idx, topk_weights, self
+            x, topk_idx, topk_weights, self, keep_wire_pad
         )
         if slot is not None:
             # Detached aliases, not clones: DeepEP's copy epilogue lands every result in an allocator-owned
@@ -228,7 +258,13 @@ class DeepEPDispatcher:
             self._live = True
 
     def combine(
-        self, x: torch.Tensor, topk_weights: torch.Tensor, handle: object, *, owner: nn.Module
+        self,
+        x: torch.Tensor,
+        topk_weights: torch.Tensor,
+        handle: object,
+        *,
+        owner: nn.Module,
+        keep_wire_pad: bool = False,
     ) -> torch.Tensor:
         """Combine expert outputs back to their tokens' positions; the identity in no-op mode. Replayed under
         ``owner`` in a recompute like :meth:`dispatch`, since the combine writes the same shared buffer."""
@@ -236,11 +272,11 @@ class DeepEPDispatcher:
             return x
         scope = active_recompute_scope()
         if scope is None:
-            return DeepEPCombineFunction.apply(x, topk_weights, handle, self)
+            return DeepEPCombineFunction.apply(x, topk_weights, handle, self, keep_wire_pad)
         slot = scope.slot(owner, "combine")
         if scope.is_recompute:
-            return ReplayCombineFunction.apply(x, topk_weights, handle, self, slot["combined"])
-        combined = DeepEPCombineFunction.apply(x, topk_weights, handle, self)
+            return ReplayCombineFunction.apply(x, topk_weights, handle, self, slot["combined"], keep_wire_pad)
+        combined = DeepEPCombineFunction.apply(x, topk_weights, handle, self, keep_wire_pad)
         slot["combined"] = combined.detach()
         return combined
 

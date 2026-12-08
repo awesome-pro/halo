@@ -156,7 +156,7 @@ class GradientSyncMixin:
         grads = [p.grad for p in agree_grad_presence(params)]
         reduce_grads_bucketed(grads, op=dist.ReduceOp.AVG, fp32=self.parallelism_config.fp32_grad_reduce)
 
-    def _run_deferred_grad_sweep(self) -> None:
+    def _run_deferred_grad_sweep(self, *, defer_expert_div: bool = False) -> None:
         """COLLECTIVE, once per optimizer step. Deferred because in-backward hooks would race the EP group's DeepEP
         combine, re-fire per microbatch (PP), or re-fire per nested backward of a reentrant recompute, which the expert
         divide cannot absorb."""
@@ -176,10 +176,31 @@ class GradientSyncMixin:
         fp32 = ep_cfg.fp32_grad_reduce
 
         if not ep_cfg.sweep_reduces_across_replicas:
-            # One EP group, its router averaged by the in-backward hook: the combine already summed every rank's
-            # tokens, so the experts take only the divide, with no collective. Per-tensor div_, whose CUDA kernel
-            # multiplies by the reciprocal unlike _foreach_div_'s true divide, is the rounding single-group expert
-            # grads train with.
+            # Coalesced post-backward router/replicated reduction: replaces 48 tiny per-layer in-backward all_reduces
+            # with 1 bucketed SUM/stage_world_size collective when detached by _install_ep_clip.
+            if getattr(self, "_router_grad_sync_deferred", False):
+                dp_params = [
+                    p
+                    for layer in self._ep_layers()
+                    for _n, p in layer.dp_averaged_named_params()
+                    if p.requires_grad
+                ]
+                dp_grads = [p.grad for p in agree_grad_presence(dp_params, ep_cfg.dp_scope_group)]
+                reduce_grads_bucketed(
+                    dp_grads,
+                    op=dist.ReduceOp.SUM,
+                    divisor=ep_cfg.stage_world_size,
+                    group=ep_cfg.dp_scope_group,
+                    fp32=fp32,
+                )
+            if defer_expert_div and expert_divisor > 1:
+                # Fold / expert_divisor into AdamWBF16's deferred scale and scale expert norm² by 1/d²,
+                # eliminating the full HBM read+write sweep over all local expert gradients.
+                self._pending_deferred_expert_divisor = expert_divisor
+                return
+            # One EP group: the combine already summed every rank's tokens, so the experts take only the divide,
+            # with no collective. Per-tensor div_, whose CUDA kernel multiplies by the reciprocal unlike
+            # _foreach_div_'s true divide, is the rounding single-group expert grads train with.
             for grad in (param.grad for param in expert_params if param.grad is not None):
                 grad.div_(expert_divisor)
             return

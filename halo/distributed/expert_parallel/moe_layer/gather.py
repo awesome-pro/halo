@@ -14,7 +14,13 @@ import torch.distributed as dist
 
 from halo.distributed.expert_parallel.config import EPConfig
 from halo.models.introspection.param_roles import persistent_buffers
-from halo.models.moe.expert_layout import ExpertLayout, ExpertLayoutKind, interleave_gate_up, to_hub_expert_tensors
+from halo.models.moe.expert_layout import (
+    ExpertLayout,
+    ExpertLayoutKind,
+    interleave_gate_up,
+    interleave_packed_gate_up,
+    to_hub_expert_tensors,
+)
 from halo.models.moe.expert_lora_spec import expert_lora_delta
 from halo.models.moe.family_specs import MoEFamilySpec
 from halo.runtime.collectives import all_gather_cat, gather_cat_to_rank, group_holds_rank
@@ -90,7 +96,19 @@ class EPGatherMixin:
         is_dst = dst is not None and get_global_rank() == dst
         dst_ready: set[str] = set()
         ordered: dict[str, torch.Tensor] = {}
-        if "gate_proj_gmm" in local:
+        if "gate_up_proj_packed" in local:
+            packed = local.pop("gate_up_proj_packed")
+            target = out_targets.get("gate_up_proj") if (out_targets and is_dst and retain) else None
+            if target is not None:
+                pos = dist.get_rank(self.ep_config.dispatch_ep_group) if self.ep_config.ep_size > 1 else 0
+                dst_slice = target[pos * packed.shape[0] : (pos + 1) * packed.shape[0]]
+                interleave_packed_gate_up(packed, out=dst_slice)
+                ordered["gate_up_proj"] = dst_slice
+                dst_ready.add("gate_up_proj")
+            else:
+                ordered["gate_up_proj"] = interleave_packed_gate_up(packed)
+            del packed
+        elif "gate_proj_gmm" in local:
             gate, up = local.pop("gate_proj_gmm"), local.pop("up_proj_gmm")
             target = out_targets.get("gate_up_proj") if (out_targets and is_dst and retain) else None
             if target is not None:
@@ -102,7 +120,11 @@ class EPGatherMixin:
             else:
                 ordered["gate_up_proj"] = interleave_gate_up(gate, up)
             del gate, up
-        if "gate_proj_gmm_bias" in local:
+        if "gate_up_proj_packed_bias" in local:
+            pb = local.pop("gate_up_proj_packed_bias")
+            local["gate_up_proj_bias"] = interleave_packed_gate_up(pb)
+            del pb
+        elif "gate_proj_gmm_bias" in local:
             gb, ub = local.pop("gate_proj_gmm_bias"), local.pop("up_proj_gmm_bias")
             local["gate_up_proj_bias"] = interleave_gate_up(gb, ub)
             del gb, ub

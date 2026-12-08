@@ -171,7 +171,18 @@ class EPExpertComputeMixin:
                 if grouped:
                     self._warm_expert_gemm(device, dtype, hidden)
                     warm_route_sort_kernels(top_k, self.experts_per_rank, device)
-                    warm_permute_kernels(_WARMUP_TOKENS, hidden, top_k, device, dtype)
+                    down_bias = self._grouped_down_bias()
+                    wire_pad = self._wire_padded_hidden() if self._use_wire_pad_fusion() else 0
+                    warm_permute_kernels(
+                        _WARMUP_TOKENS,
+                        hidden,
+                        top_k,
+                        device,
+                        dtype,
+                        num_experts=self.experts_per_rank if down_bias is not None else 0,
+                        bias_dtype=down_bias.dtype if down_bias is not None else None,
+                        padded_width=wire_pad,
+                    )
                 if dispatched:
                     gate_up = torch.zeros((_WARMUP_TOKENS, width), device=device, dtype=dtype, requires_grad=True)
                     torch.autograd.grad(self._warm_expert_activation(gate_up).sum(), gate_up)
@@ -218,6 +229,19 @@ class EPExpertComputeMixin:
         gate, up = gate_up.chunk(2, dim=-1)
         return self._glu_combine(gate.contiguous(), up.contiguous())
 
+    def _grouped_down_bias(self) -> torch.Tensor | None:
+        """Optional ``[E_local, H]`` down-projection bias fused directly into ``MoEWeightedUnpermute``."""
+        return None
+
+    def _wire_padded_hidden(self) -> int:
+        dispatcher = getattr(self, "dispatcher", None)
+        return dispatcher.wire_padded_hidden if dispatcher is not None else getattr(self, "hidden_dim", 0)
+
+    def _use_wire_pad_fusion(self) -> bool:
+        """Fuse DeepEP wire padding (e.g. ``2880 -> 3072``) into ``MoEGatherPermute`` / ``MoEWeightedUnpermute``."""
+        hidden = getattr(self, "hidden_dim", 0)
+        return self._use_grouped_mm and self.ep_size > 1 and self._wire_padded_hidden() > hidden > 0
+
     def _compute_experts(
         self,
         tokens: torch.Tensor,
@@ -244,6 +268,8 @@ class EPExpertComputeMixin:
     ) -> torch.Tensor:
         """Sort -> :meth:`_grouped_expert_ffn` under autocast -> weighted unpermute. ``F.grouped_mm`` does not autocast,
         so the FFN casts its weights to ``output_dtype``."""
+        hidden = getattr(self, "hidden_dim", 0) or tokens.shape[-1]
+        padded_width = tokens.shape[-1] if tokens.shape[-1] > hidden else 0
         sorted_tokens, offs, sorted_token_idx, sorted_weights, sorted_expert_ids, inv_map = (
             self._sort_tokens_for_grouped_mm(tokens, experts, weights, recv_counts=recv_counts)
         )
@@ -251,8 +277,16 @@ class EPExpertComputeMixin:
         with torch.amp.autocast("cuda", dtype=output_dtype):
             expert_out = self._grouped_expert_ffn(sorted_tokens, offs, sorted_expert_ids, output_dtype)
 
+        down_bias = self._grouped_down_bias()
         return MoEWeightedUnpermute.apply(
-            expert_out.to(output_dtype).contiguous(), sorted_weights.to(output_dtype), sorted_token_idx, inv_map
+            expert_out.to(output_dtype).contiguous(),
+            sorted_weights.to(output_dtype),
+            sorted_token_idx,
+            inv_map,
+            down_bias,
+            sorted_expert_ids if down_bias is not None else None,
+            offs if down_bias is not None else None,
+            padded_width,
         )
 
     def _grouped_expert_ffn(
@@ -291,7 +325,8 @@ class EPExpertComputeMixin:
         )
         # Atomic-free in both directions: the bf16 ``index_add_`` of the default gather backward and the
         # scatter-back is a CAS-loop atomic, ~1.5 ms per call on the gpt-oss-20b ep8 shape.
-        sorted_tokens = MoEGatherPermute.apply(tokens, sorted_token_idx, inv_map)
+        hidden = getattr(self, "hidden_dim", 0)
+        sorted_tokens = MoEGatherPermute.apply(tokens, sorted_token_idx, inv_map, hidden)
         return sorted_tokens, offs, sorted_token_idx, sorted_weights, sorted_expert_ids, inv_map
 
     def _expert_proj(

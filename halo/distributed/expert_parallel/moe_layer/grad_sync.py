@@ -40,7 +40,23 @@ class EPGradSyncMixin:
     def reattach_dp_average_grad_hooks(self) -> int:
         """Hook the trainable router/replicated params again for PEFT ``modules_to_save``, which trains a copy the
         construction hooks never saw; returns how many."""
+        if getattr(self, "_dp_hooks_deferred", False):
+            return 0
         return self._hook_dp_averaged_params()
+
+    def defer_dp_average_grad_hooks(self) -> int:
+        """Detach per-param in-backward router/replicated hooks so the trainer's post-backward sweep reduces all of
+        them in one bucketed collective instead of dozens of tiny per-layer ``all_reduce`` calls."""
+        removed = len(self._grad_sync_hooks)
+        for handle in self._grad_sync_hooks:
+            handle.remove()
+        self._grad_sync_hooks.clear()
+        self._dp_hooks_deferred = True
+        return removed
+
+    def dp_averaged_named_params(self) -> list:
+        """Public accessor for the router and replicated params whose grads are DP-averaged."""
+        return self._dp_averaged_named_params()
 
     def synced_trainable_param_ids(self) -> set:
         """Ids of the trainable params this layer keeps DP/EP-consistent: all under the FSDP-sharded or deferred sweep,

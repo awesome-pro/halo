@@ -33,7 +33,7 @@ N_LAYERS = TINY_GPTOSS_CONFIG["num_hidden_layers"]
 # The grouped expert weights vLLM's fused loader expects, per MoE layer.
 EXPERT_KEYS = ("experts.gate_up_proj", "experts.down_proj")
 # EP-internal attribute names that must never reach vLLM (they hung it at ep1).
-FORBIDDEN_NAME_SUBSTRINGS = ("gate_proj_gmm", "up_proj_gmm")
+FORBIDDEN_NAME_SUBSTRINGS = ("gate_proj_gmm", "up_proj_gmm", "gate_up_proj_packed")
 
 
 def build_model() -> GptOssForCausalLM:
@@ -59,8 +59,16 @@ def _materialize(tensor: torch.Tensor) -> torch.Tensor:
 
 
 def _local_fused_gate_up(module) -> torch.Tensor | None:
-    """Re-interleave the grouped-mm pair. On SM90+ the EP layer never sets ``gate_up_proj``, so probing it alone
-    silently narrows the order contract to ``down_proj``."""
+    """Re-interleave the grouped-mm packed or split weights. On SM90+ the EP layer never sets ``gate_up_proj``, so
+    probing it alone silently narrows the order contract to ``down_proj``."""
+    packed = getattr(module, "gate_up_proj_packed", None)
+    if packed is not None:
+        packed_data = _materialize(packed.data)
+        gate, up = packed_data.chunk(2, dim=-1)
+        fused = torch.empty_like(packed_data)
+        fused[..., ::2] = gate
+        fused[..., 1::2] = up
+        return fused
     gate = getattr(module, "gate_proj_gmm", None)
     up = getattr(module, "up_proj_gmm", None)
     if gate is None or up is None:

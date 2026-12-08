@@ -99,13 +99,18 @@ def build_vllm_manifest(
         def hub(key: str, ln: str = layer_name, ly: EPMoELayerBase = layer) -> str:
             return f"{ln}.{ly.FAMILY.to_hub_key(f'experts.{key}')}"
 
-        gu = _ep_entry(params, ep_size, "gate_proj_gmm", "gate_up_proj", hub("gate_up_proj"))
+        gu = _ep_entry(params, ep_size, "gate_proj_gmm", "gate_up_proj_packed", hub("gate_up_proj")) or _ep_entry(
+            params, ep_size, "", "gate_up_proj", hub("gate_up_proj")
+        )
         dn = _ep_entry(params, ep_size, "", "down_proj", hub("down_proj"))
         assert gu is not None and dn is not None
         manifest.extend((gu, dn))
         ep_plan.append((layer_name, layer, gu, dn))
+        gu_bias = _ep_entry(
+            params, ep_size, "gate_proj_gmm_bias", "gate_up_proj_packed_bias", hub("gate_up_proj_bias")
+        ) or _ep_entry(params, ep_size, "", "gate_up_proj_bias", hub("gate_up_proj_bias"))
         for bias in (
-            _ep_entry(params, ep_size, "gate_proj_gmm_bias", "gate_up_proj_bias", hub("gate_up_proj_bias")),
+            gu_bias,
             _ep_entry(params, ep_size, "", "down_proj_bias", hub("down_proj_bias")),
         ):
             if bias is not None:

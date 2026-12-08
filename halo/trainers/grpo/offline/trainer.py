@@ -48,7 +48,13 @@ from halo.kernels.logprobs import LABEL_IGNORE_INDEX, loss_token_counts_per_row
 from halo.model_loading.parallel.frozen_models import place_and_freeze
 from halo.model_loading.parallel.peft_setup import peft_bf16_autocast, prepare_policy_model
 from halo.model_loading.parallel.whole_model import resolve_trainer_model
+from halo.models.attention.gpt_oss_sinks import has_live_attention_sinks
+from halo.models.attention.layout import compressed_layer_types, has_gated_delta_net_layers
+from halo.models.attention.selection import effective_attn_implementation, is_document_isolating_attn_implementation
 from halo.models.introspection.context_window import is_bounded_length
+from halo.models.introspection.modality import config_declares_multimodality
+from halo.models.moe.family_specs import attention_reads_row_positions
+from halo.models.segment_markers import GDN_SEGMENT_AWARE_BACKENDS, find_unmarked_sequence_mixer
 from halo.runtime.collectives import all_gather_cat
 from halo.runtime.ranks import is_global_main_process
 from halo.trainers.construction.training_args_overrides import keep_all_dataset_columns
@@ -288,6 +294,7 @@ class OfflineGRPOTrainer(
                 self.ref_model = self.accelerator.prepare_model(self.ref_model, evaluation_mode=True)
         self._cache_group_ids(train_dataset, eval_dataset)
         self._configure_distributed_modes()
+        self._enable_packed_offline_scoring_if_safe()
         self._reject_unreproducible_chunked_head()
         self._verify_full_logits_fit(self._loss_logits_width())
         if self._precompute_reference:
@@ -297,6 +304,44 @@ class OfflineGRPOTrainer(
             if self.ref_model is not None:
                 self.ref_model.to("cpu")
                 self.ref_model = None
+
+    def _can_auto_pack_offline_rows(self) -> bool:
+        """Whether this offline GRPO run can safely pack each micro-batch into one varlen flash forward with chunked
+        log-probs, eliminating prompt/completion padding, serial per-row forwards, and the full logits plane."""
+        if self._pp_runner is not None or self.parallelism_config.is_cp_mode:
+            return False
+        unwrapped = self.accelerator.unwrap_model(self.model)
+        config = getattr(unwrapped, "config", None)
+        if config is None or config_declares_multimodality(config):
+            return False
+        attn_impl = effective_attn_implementation(config)
+        if not is_document_isolating_attn_implementation(attn_impl):
+            return False
+        if attention_reads_row_positions(config):
+            return False
+        if has_live_attention_sinks(unwrapped) and attn_impl != "flash_attention_4":
+            return False
+        if find_unmarked_sequence_mixer(config) is not None or compressed_layer_types(config):
+            return False
+        if has_gated_delta_net_layers(config) and not all(avail() for _, avail in GDN_SEGMENT_AWARE_BACKENDS):
+            return False
+        try:
+            self._resolve_output_embedding(unwrapped)
+        except Exception:
+            return False
+        return True
+
+    def _enable_packed_offline_scoring_if_safe(self) -> None:
+        if not self._can_auto_pack_offline_rows():
+            return
+        self._use_chunked_grpo_logprobs = True
+        self._packs_microbatches = True
+        if is_global_main_process():
+            attn_impl = effective_attn_implementation(getattr(self.accelerator.unwrap_model(self.model), "config", None))
+            logger.info(
+                f"OfflineGRPOTrainer: enabled varlen packed chunked log-probs (attn_implementation={attn_impl!r}; "
+                f"eliminates padding compute, per-row dispatch loops, and full logits materialization)"
+            )
 
     def _loss_logits_width(self) -> LogitsWidth | None:
         """One logit past the completion is kept for the next-token shift. ``None`` under PP, where the last stage's

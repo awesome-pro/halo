@@ -22,7 +22,7 @@ from tests.common.weight_sync import RecordingSender
 MODEL_NAME = GPT_OSS_20B
 
 # Must never reach vLLM.
-FORBIDDEN_NAME_SUBSTRINGS = ("gate_proj_gmm", "up_proj_gmm")
+FORBIDDEN_NAME_SUBSTRINGS = ("gate_proj_gmm", "up_proj_gmm", "gate_up_proj_packed")
 
 
 def run(ctx):

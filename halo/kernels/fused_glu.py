@@ -9,9 +9,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import torch
-import triton
-import triton.language as tl
-from triton.language.extra.libdevice import tanh
+
+try:
+    import triton
+    import triton.language as tl
+    from triton.language.extra.libdevice import tanh
+except ImportError:  # pragma: no cover - CPU-only hosts without Triton
+    triton = None
+    tl = None
+    tanh = None
 
 from halo.env import env_flag
 
@@ -26,8 +32,8 @@ _CLAMPED_SILU = 2  # alpha-scaled SiLU with the clamps of the GptOss/DeepSeek-V4
 
 # torch's tanh-GELU, 0.5*x*(1 + tanh(sqrt(2/pi)*(x + k*x^3))); ``tl.constexpr`` because a ``@triton.jit``
 # body reads only constexpr module globals.
-_GELU_SQRT_2_OVER_PI = tl.constexpr(0.7978845608028654)
-_GELU_TANH_COEFF = tl.constexpr(0.044715)
+_GELU_SQRT_2_OVER_PI = tl.constexpr(0.7978845608028654) if tl is not None else 0.7978845608028654
+_GELU_TANH_COEFF = tl.constexpr(0.044715) if tl is not None else 0.044715
 
 # Both saturating tails, both signs, zero and near-zero; it separates every registered ``ACT2FN`` activation.
 _ACTIVATION_PROBE_INPUT = (-64.0, -8.0, -1.0, -0.5, -1e-3, 0.0, 1e-3, 0.5, 1.0, 8.0, 64.0)
@@ -94,94 +100,27 @@ def _glu_launch(n_rows: int, width: int) -> tuple[tuple[int, int], dict]:
     return (triton.cdiv(n_rows, rows), triton.cdiv(width, block_m)), {"BLOCK_M": block_m, "ROWS": rows}
 
 
-@triton.jit
-def _gelu_tanh_terms(gate):
-    """tanh-GELU of ``gate``, and the tanh its derivative reuses."""
-    tanh_inner = tanh(_GELU_SQRT_2_OVER_PI * (gate + _GELU_TANH_COEFF * gate * gate * gate))
-    return 0.5 * gate * (1.0 + tanh_inner), tanh_inner
+if triton is not None:
 
+    @triton.jit
+    def _gelu_tanh_terms(gate):
+        """tanh-GELU of ``gate``, and the tanh its derivative reuses."""
+        tanh_inner = tanh(_GELU_SQRT_2_OVER_PI * (gate + _GELU_TANH_COEFF * gate * gate * gate))
+        return 0.5 * gate * (1.0 + tanh_inner), tanh_inner
 
-@triton.jit
-def _clamped_glu_terms(gate, up, alpha, limit, CLAMP_ACTIVATED: tl.constexpr, UP_PLUS_ONE: tl.constexpr):
-    up_g = tl.minimum(tl.maximum(up, -limit), limit)
-    if UP_PLUS_ONE:
-        up_g = up_g + 1.0
-    gate_a = gate if CLAMP_ACTIVATED else tl.minimum(gate, limit)
-    s = tl.sigmoid(gate_a * alpha)
-    glu = gate_a * s
-    activated = tl.minimum(glu, limit) if CLAMP_ACTIVATED else glu
-    return activated, up_g, gate_a, s, glu
+    @triton.jit
+    def _clamped_glu_terms(gate, up, alpha, limit, CLAMP_ACTIVATED: tl.constexpr, UP_PLUS_ONE: tl.constexpr):
+        up_g = tl.minimum(tl.maximum(up, -limit), limit)
+        if UP_PLUS_ONE:
+            up_g = up_g + 1.0
+        gate_a = gate if CLAMP_ACTIVATED else tl.minimum(gate, limit)
+        s = tl.sigmoid(gate_a * alpha)
+        glu = gate_a * s
+        activated = tl.minimum(glu, limit) if CLAMP_ACTIVATED else glu
+        return activated, up_g, gate_a, s, glu
 
-
-# ``n_rows`` changes every step; specialized, each class of it (1, a multiple of 16, neither) would compile
-# its own binary, an unseen one between an EP dispatch and its combine.
-@triton.jit(do_not_specialize=["n_rows"])
-def _glu_fwd_kernel(
-    gate_ptr,
-    up_ptr,
-    out_ptr,
-    n_rows,
-    width,
-    stride_gate,
-    stride_up,
-    alpha,
-    limit,
-    ACTIVATION: tl.constexpr,
-    CLAMP_ACTIVATED: tl.constexpr,
-    UP_PLUS_ONE: tl.constexpr,
-    BLOCK_M: tl.constexpr,
-    ROWS: tl.constexpr,
-):
-    # int64, as rows * stride can exceed 2**31.
-    row0 = tl.program_id(0).to(tl.int64) * ROWS
-    cols = tl.program_id(1) * BLOCK_M + tl.arange(0, BLOCK_M)
-    col_mask = cols < width
-    for r in tl.static_range(ROWS):
-        row = row0 + r
-        mask = col_mask & (row < n_rows)
-        gate = tl.load(gate_ptr + row * stride_gate + cols, mask=mask).to(tl.float32)
-        up = tl.load(up_ptr + row * stride_up + cols, mask=mask).to(tl.float32)
-        if ACTIVATION == 0:
-            out = gate * tl.sigmoid(gate) * up
-        elif ACTIVATION == 1:
-            activated, _ = _gelu_tanh_terms(gate)
-            out = activated * up
-        else:
-            activated, up_g, _, _, _ = _clamped_glu_terms(gate, up, alpha, limit, CLAMP_ACTIVATED, UP_PLUS_ONE)
-            out = activated * up_g
-        tl.store(out_ptr + row * width + cols, out, mask=mask)
-
-
-@triton.jit(do_not_specialize=["n_rows"])
-def _glu_bwd_kernel(
-    gate_ptr,
-    up_ptr,
-    dout_ptr,
-    dgate_ptr,
-    dup_ptr,
-    n_rows,
-    width,
-    stride_gate,
-    stride_up,
-    stride_dgate,
-    stride_dup,
-    alpha,
-    limit,
-    ACTIVATION: tl.constexpr,
-    CLAMP_ACTIVATED: tl.constexpr,
-    UP_PLUS_ONE: tl.constexpr,
-    BLOCK_M: tl.constexpr,
-    ROWS: tl.constexpr,
-):
-    row0 = tl.program_id(0).to(tl.int64) * ROWS
-    cols = tl.program_id(1) * BLOCK_M + tl.arange(0, BLOCK_M)
-    col_mask = cols < width
-    for r in tl.static_range(ROWS):
-        row = row0 + r
-        mask = col_mask & (row < n_rows)
-        gate = tl.load(gate_ptr + row * stride_gate + cols, mask=mask).to(tl.float32)
-        up = tl.load(up_ptr + row * stride_up + cols, mask=mask).to(tl.float32)
-        dout = tl.load(dout_ptr + row * width + cols, mask=mask).to(tl.float32)
+    @triton.jit
+    def _glu_bwd_elem(gate, up, dout, alpha, limit, ACTIVATION: tl.constexpr, CLAMP_ACTIVATED: tl.constexpr, UP_PLUS_ONE: tl.constexpr):
         if ACTIVATION == 0:
             sigmoid = tl.sigmoid(gate)
             activated = gate * sigmoid
@@ -201,8 +140,213 @@ def _glu_bwd_kernel(
             gate_in = tl.where(glu <= limit, 1.0, 0.0) if CLAMP_ACTIVATED else tl.where(gate <= limit, 1.0, 0.0)
             dgate = dout * up_g * dglu * gate_in
             dup = dout * activated * up_in
-        tl.store(dgate_ptr + row * stride_dgate + cols, dgate, mask=mask)
-        tl.store(dup_ptr + row * stride_dup + cols, dup, mask=mask)
+        return dgate, dup
+
+    # ``n_rows`` changes every step; specialized, each class of it (1, a multiple of 16, neither) would compile
+    # its own binary, an unseen one between an EP dispatch and its combine.
+    @triton.jit(do_not_specialize=["n_rows"])
+    def _glu_fwd_kernel(
+        gate_ptr,
+        up_ptr,
+        out_ptr,
+        n_rows,
+        width,
+        stride_gate,
+        stride_up,
+        alpha,
+        limit,
+        ACTIVATION: tl.constexpr,
+        CLAMP_ACTIVATED: tl.constexpr,
+        UP_PLUS_ONE: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        ROWS: tl.constexpr,
+    ):
+        # int64, as rows * stride can exceed 2**31.
+        row0 = tl.program_id(0).to(tl.int64) * ROWS
+        cols = tl.program_id(1) * BLOCK_M + tl.arange(0, BLOCK_M)
+        col_mask = cols < width
+        for r in tl.static_range(ROWS):
+            row = row0 + r
+            mask = col_mask & (row < n_rows)
+            gate = tl.load(gate_ptr + row * stride_gate + cols, mask=mask).to(tl.float32)
+            up = tl.load(up_ptr + row * stride_up + cols, mask=mask).to(tl.float32)
+            if ACTIVATION == 0:
+                out = gate * tl.sigmoid(gate) * up
+            elif ACTIVATION == 1:
+                activated, _ = _gelu_tanh_terms(gate)
+                out = activated * up
+            else:
+                activated, up_g, _, _, _ = _clamped_glu_terms(gate, up, alpha, limit, CLAMP_ACTIVATED, UP_PLUS_ONE)
+                out = activated * up_g
+            tl.store(out_ptr + row * width + cols, out, mask=mask)
+
+    @triton.jit(do_not_specialize=["n_rows"])
+    def _glu_bwd_kernel(
+        gate_ptr,
+        up_ptr,
+        dout_ptr,
+        dgate_ptr,
+        dup_ptr,
+        n_rows,
+        width,
+        stride_gate,
+        stride_up,
+        stride_dgate,
+        stride_dup,
+        alpha,
+        limit,
+        ACTIVATION: tl.constexpr,
+        CLAMP_ACTIVATED: tl.constexpr,
+        UP_PLUS_ONE: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        ROWS: tl.constexpr,
+    ):
+        row0 = tl.program_id(0).to(tl.int64) * ROWS
+        cols = tl.program_id(1) * BLOCK_M + tl.arange(0, BLOCK_M)
+        col_mask = cols < width
+        for r in tl.static_range(ROWS):
+            row = row0 + r
+            mask = col_mask & (row < n_rows)
+            gate = tl.load(gate_ptr + row * stride_gate + cols, mask=mask).to(tl.float32)
+            up = tl.load(up_ptr + row * stride_up + cols, mask=mask).to(tl.float32)
+            dout = tl.load(dout_ptr + row * width + cols, mask=mask).to(tl.float32)
+            dgate, dup = _glu_bwd_elem(gate, up, dout, alpha, limit, ACTIVATION, CLAMP_ACTIVATED, UP_PLUS_ONE)
+            tl.store(dgate_ptr + row * stride_dgate + cols, dgate, mask=mask)
+            tl.store(dup_ptr + row * stride_dup + cols, dup, mask=mask)
+
+    @triton.jit(do_not_specialize=["n_rows"])
+    def _glu_packed_bias_fwd_kernel(
+        gate_up_ptr,
+        bias_ptr,
+        eids_ptr,
+        out_ptr,
+        n_rows,
+        width,
+        stride_gu,
+        stride_b,
+        alpha,
+        limit,
+        ACTIVATION: tl.constexpr,
+        CLAMP_ACTIVATED: tl.constexpr,
+        UP_PLUS_ONE: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        ROWS: tl.constexpr,
+    ):
+        """Packed ``[gate | up]`` + per-expert bias add in registers + GLU combine in one pass."""
+        row0 = tl.program_id(0).to(tl.int64) * ROWS
+        cols = tl.program_id(1) * BLOCK_M + tl.arange(0, BLOCK_M)
+        col_mask = cols < width
+        for r in tl.static_range(ROWS):
+            row = row0 + r
+            row_valid = row < n_rows
+            mask = col_mask & row_valid
+            eid = tl.load(eids_ptr + row, mask=row_valid, other=0).to(tl.int64)
+            gate = (
+                tl.load(gate_up_ptr + row * stride_gu + cols, mask=mask, other=0.0).to(tl.float32)
+                + tl.load(bias_ptr + eid * stride_b + cols, mask=mask, other=0.0).to(tl.float32)
+            )
+            up = (
+                tl.load(gate_up_ptr + row * stride_gu + width + cols, mask=mask, other=0.0).to(tl.float32)
+                + tl.load(bias_ptr + eid * stride_b + width + cols, mask=mask, other=0.0).to(tl.float32)
+            )
+            if ACTIVATION == 0:
+                out = gate * tl.sigmoid(gate) * up
+            elif ACTIVATION == 1:
+                activated, _ = _gelu_tanh_terms(gate)
+                out = activated * up
+            else:
+                activated, up_g, _, _, _ = _clamped_glu_terms(gate, up, alpha, limit, CLAMP_ACTIVATED, UP_PLUS_ONE)
+                out = activated * up_g
+            tl.store(out_ptr + row * width + cols, out, mask=mask)
+
+    @triton.jit(do_not_specialize=["n_rows"])
+    def _glu_packed_bias_bwd_rows_kernel(
+        gate_up_ptr,
+        bias_ptr,
+        eids_ptr,
+        dout_ptr,
+        dgu_ptr,
+        n_rows,
+        width,
+        stride_gu,
+        stride_b,
+        stride_dgu,
+        alpha,
+        limit,
+        ACTIVATION: tl.constexpr,
+        CLAMP_ACTIVATED: tl.constexpr,
+        UP_PLUS_ONE: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        ROWS: tl.constexpr,
+    ):
+        """Row-parallel packed-bias GLU backward when ``dbias`` is not needed."""
+        row0 = tl.program_id(0).to(tl.int64) * ROWS
+        cols = tl.program_id(1) * BLOCK_M + tl.arange(0, BLOCK_M)
+        col_mask = cols < width
+        for r in tl.static_range(ROWS):
+            row = row0 + r
+            row_valid = row < n_rows
+            mask = col_mask & row_valid
+            eid = tl.load(eids_ptr + row, mask=row_valid, other=0).to(tl.int64)
+            gate = (
+                tl.load(gate_up_ptr + row * stride_gu + cols, mask=mask, other=0.0).to(tl.float32)
+                + tl.load(bias_ptr + eid * stride_b + cols, mask=mask, other=0.0).to(tl.float32)
+            )
+            up = (
+                tl.load(gate_up_ptr + row * stride_gu + width + cols, mask=mask, other=0.0).to(tl.float32)
+                + tl.load(bias_ptr + eid * stride_b + width + cols, mask=mask, other=0.0).to(tl.float32)
+            )
+            dout = tl.load(dout_ptr + row * width + cols, mask=mask, other=0.0).to(tl.float32)
+            dgate, dup = _glu_bwd_elem(gate, up, dout, alpha, limit, ACTIVATION, CLAMP_ACTIVATED, UP_PLUS_ONE)
+            tl.store(dgu_ptr + row * stride_dgu + cols, dgate, mask=mask)
+            tl.store(dgu_ptr + row * stride_dgu + width + cols, dup, mask=mask)
+
+    @triton.jit
+    def _glu_packed_bias_bwd_segmented_kernel(
+        gate_up_ptr,
+        bias_ptr,
+        offs_ptr,
+        dout_ptr,
+        dgu_ptr,
+        dbias_ptr,
+        width,
+        stride_gu,
+        stride_b,
+        stride_dgu,
+        stride_db,
+        alpha,
+        limit,
+        ACTIVATION: tl.constexpr,
+        CLAMP_ACTIVATED: tl.constexpr,
+        UP_PLUS_ONE: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+    ):
+        """One-pass deterministic atomic-free backward over expert segments ``offs``: writes ``dgate_up`` and
+        accumulates ``dbias`` in fp32 registers with a single bias load per expert column block."""
+        eid = tl.program_id(0).to(tl.int64)
+        cols = tl.program_id(1) * BLOCK_M + tl.arange(0, BLOCK_M)
+        col_mask = cols < width
+
+        start = tl.where(eid == 0, 0, tl.load(offs_ptr + eid - 1, mask=eid > 0, other=0)).to(tl.int64)
+        end = tl.load(offs_ptr + eid).to(tl.int64)
+
+        b_g = tl.load(bias_ptr + eid * stride_b + cols, mask=col_mask, other=0.0).to(tl.float32)
+        b_u = tl.load(bias_ptr + eid * stride_b + width + cols, mask=col_mask, other=0.0).to(tl.float32)
+        acc_bg = tl.zeros((BLOCK_M,), dtype=tl.float32)
+        acc_bu = tl.zeros((BLOCK_M,), dtype=tl.float32)
+
+        for row in range(start, end):
+            gate = tl.load(gate_up_ptr + row * stride_gu + cols, mask=col_mask, other=0.0).to(tl.float32) + b_g
+            up = tl.load(gate_up_ptr + row * stride_gu + width + cols, mask=col_mask, other=0.0).to(tl.float32) + b_u
+            dout = tl.load(dout_ptr + row * width + cols, mask=col_mask, other=0.0).to(tl.float32)
+            dgate, dup = _glu_bwd_elem(gate, up, dout, alpha, limit, ACTIVATION, CLAMP_ACTIVATED, UP_PLUS_ONE)
+            tl.store(dgu_ptr + row * stride_dgu + cols, dgate, mask=col_mask)
+            tl.store(dgu_ptr + row * stride_dgu + width + cols, dup, mask=col_mask)
+            acc_bg += dgate
+            acc_bu += dup
+
+        tl.store(dbias_ptr + eid * stride_db + cols, acc_bg, mask=col_mask)
+        tl.store(dbias_ptr + eid * stride_db + width + cols, acc_bu, mask=col_mask)
 
 
 def _as_rows(t: torch.Tensor) -> torch.Tensor:
@@ -299,6 +443,92 @@ class _FusedPackedGLU(torch.autograd.Function):
         return grad.view(ctx.shape), None
 
 
+class _FusedPackedBiasGLU(torch.autograd.Function):
+    """Over a ``[N_sorted, 2M]`` ``[gate | up]`` grouped-GEMM output plus per-expert ``bias [E, 2M]``: fuses the bias
+    add into the GLU forward and folds the segmented per-expert ``dbias`` reduction into the GLU backward."""
+
+    @staticmethod
+    def forward(
+        ctx,
+        gate_up: torch.Tensor,
+        bias: torch.Tensor,
+        offs: torch.Tensor,
+        eids: torch.Tensor,
+        combine: GluCombine,
+    ) -> torch.Tensor:
+        rows2d = _as_rows(gate_up)
+        bias2d = bias.contiguous()
+        eids1d = eids.contiguous()
+        offs1d = offs.contiguous()
+        n_rows, two_m = rows2d.shape
+        width = two_m // 2
+        out = torch.empty((n_rows, width), device=rows2d.device, dtype=rows2d.dtype)
+        if n_rows > 0:
+            grid, tile = _glu_launch(n_rows, width)
+            _glu_packed_bias_fwd_kernel[grid](
+                rows2d,
+                bias2d,
+                eids1d,
+                out,
+                n_rows,
+                width,
+                rows2d.stride(0),
+                bias2d.stride(0),
+                **_kernel_args(combine),
+                **tile,
+            )
+        ctx.save_for_backward(rows2d, bias2d, offs1d, eids1d)
+        ctx.combine = combine
+        return out
+
+    @staticmethod
+    def backward(ctx, grad_out: torch.Tensor):
+        rows2d, bias2d, offs1d, eids1d = ctx.saved_tensors
+        n_rows, two_m = rows2d.shape
+        width = two_m // 2
+        need_dbias = ctx.needs_input_grad[1]
+        dgu = torch.empty(rows2d.shape, device=rows2d.device, dtype=rows2d.dtype)
+        dout = grad_out.contiguous().view(n_rows, width)
+        if need_dbias:
+            num_experts = bias2d.shape[0]
+            dbias = torch.empty_like(bias2d)
+            block_m = 64
+            grid = (num_experts, triton.cdiv(width, block_m))
+            _glu_packed_bias_bwd_segmented_kernel[grid](
+                rows2d,
+                bias2d,
+                offs1d,
+                dout,
+                dgu,
+                dbias,
+                width,
+                rows2d.stride(0),
+                bias2d.stride(0),
+                dgu.stride(0),
+                dbias.stride(0),
+                **_kernel_args(ctx.combine),
+                BLOCK_M=block_m,
+            )
+            return dgu, dbias, None, None, None
+        if n_rows > 0:
+            grid, tile = _glu_launch(n_rows, width)
+            _glu_packed_bias_bwd_rows_kernel[grid](
+                rows2d,
+                bias2d,
+                eids1d,
+                dout,
+                dgu,
+                n_rows,
+                width,
+                rows2d.stride(0),
+                bias2d.stride(0),
+                dgu.stride(0),
+                **_kernel_args(ctx.combine),
+                **tile,
+            )
+        return dgu, None, None, None, None
+
+
 def fused_glu_enabled() -> bool:
     return _FUSED_GLU_ENABLED
 
@@ -340,14 +570,27 @@ class GluCombine:
         return "silu_then_clamp" if self.clamp_activated else "clamped_silu"
 
     def __call__(self, gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor:
-        if gate.is_cuda and fused_glu_enabled():
+        if triton is not None and gate.is_cuda and fused_glu_enabled():
             return _FusedGLU.apply(gate, up, self)
         return self._eager(gate, up)
 
     def packed(self, gate_up: torch.Tensor) -> torch.Tensor:
-        if gate_up.is_cuda and fused_glu_enabled():
+        if triton is not None and gate_up.is_cuda and fused_glu_enabled():
             return _FusedPackedGLU.apply(gate_up, self)
         return self._eager(*gate_up.chunk(2, dim=-1))
+
+    def packed_with_bias(
+        self,
+        gate_up: torch.Tensor,
+        bias: torch.Tensor,
+        offs: torch.Tensor,
+        sorted_expert_ids: torch.Tensor,
+    ) -> torch.Tensor:
+        if triton is not None and gate_up.is_cuda and fused_glu_enabled():
+            return _FusedPackedBiasGLU.apply(gate_up, bias, offs, sorted_expert_ids, self)
+        gate_b, up_b = bias.index_select(0, sorted_expert_ids).chunk(2, dim=-1)
+        gate, up = gate_up.chunk(2, dim=-1)
+        return self._eager(gate + gate_b.to(gate.dtype), up + up_b.to(up.dtype))
 
     def _eager(self, gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor:
         if self.activation == _SILU:

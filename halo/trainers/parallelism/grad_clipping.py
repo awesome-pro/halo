@@ -93,11 +93,17 @@ class GradientClippingMixin:
                 "diverge. Load the model with EP patching (via load_distributed_model), or drop "
                 "expert_parallel_size for a dense model."
             )
-        require_ep_config(self._ep_config)
+        ep_cfg = require_ep_config(self._ep_config)
+        # Detach per-param in-backward router hooks so _run_deferred_grad_sweep reduces them in one bucketed collective.
+        if ep_cfg.uses_backward_grad_hooks and ep_cfg.has_grad_sync_peers:
+            detached = sum(layer.defer_dp_average_grad_hooks() for layer in self._ep_layers())
+            if detached > 0:
+                self._router_grad_sync_deferred = True
 
         def sync(params: list) -> None:
             # Before the norm, so the clip runs on fully-synced grads and matches on every rank.
-            self._run_deferred_grad_sweep()
+            can_defer_div = self._can_defer_expert_divisor(params)
+            self._run_deferred_grad_sweep(defer_expert_div=can_defer_div)
             # EP+TP: TP-average replicated grads first, else norms / the shared expert drift across the TP axis.
             if self.parallelism_config.is_tp_mode:
                 self._sync_tp_replicated_grads(self._non_expert_params(params))
@@ -134,10 +140,29 @@ class GradientClippingMixin:
                 return torch.tensor(0.0, device=current_device())
             sync(params)
             global_norm = self._compute_global_grad_norm(params)
+            expert_divisor = getattr(self, "_pending_deferred_expert_divisor", 1)
+            self._pending_deferred_expert_divisor = 1
             # Device-resident: reading the norm back stalls the launch queue.
-            if not is_clipping_enabled(max_norm):
+            clip_on = is_clipping_enabled(max_norm)
+            if not clip_on and expert_divisor <= 1:
                 return global_norm
             deferred = self._grad_scale_deferring_optimizer(params) if defer_to_optimizer else None
+            if expert_divisor > 1:
+                expert_ids = frozenset(self._get_sharded_expert_param_ids())
+                if deferred is not None and hasattr(deferred, "defer_group_grad_scales"):
+                    if clip_on:
+                        coeff = clip_coefficient(float(max_norm), global_norm)
+                        deferred.defer_group_grad_scales(coeff, ((expert_ids, coeff / float(expert_divisor)),))
+                    else:
+                        inv_d = torch.full((), 1.0 / float(expert_divisor), device=global_norm.device, dtype=torch.float32)
+                        deferred.defer_group_grad_scales(None, ((expert_ids, inv_d),))
+                    return global_norm
+                # Fallback if optimizer cannot accept per-group deferred scales: divide expert grads now.
+                for p in params:
+                    if p.grad is not None and id(p) in expert_ids:
+                        p.grad.div_(expert_divisor)
+            if not clip_on:
+                return global_norm
             if deferred is not None:
                 deferred.defer_grad_scale(clip_coefficient(float(max_norm), global_norm))
             else:
@@ -145,6 +170,16 @@ class GradientClippingMixin:
             return global_norm
 
         return clip_grad_norm_
+
+    def _can_defer_expert_divisor(self, params: list) -> bool:
+        """Whether ``AdamWBF16`` can fold ``/ expert_divisor`` directly into its per-step scale."""
+        ep_cfg = getattr(self, "_ep_config", None)
+        if ep_cfg is None or ep_cfg.sweep_reduces_across_replicas:
+            return False
+        if (ep_cfg.stage_world_size // ep_cfg.expert_tp_size) <= 1:
+            return False
+        deferred = self._grad_scale_deferring_optimizer(params)
+        return deferred is not None and hasattr(deferred, "defer_group_grad_scales")
 
     def _grad_scale_deferring_optimizer(self, params: list):
         """Only an optimizer exposing ``defer_grad_scale`` (AdamWBF16) whose parameters with gradients are exactly the
@@ -167,6 +202,10 @@ class GradientClippingMixin:
             for name, shards in self._bucket_grad_shards(params).items()
         }
         total_norm_sq = norm_sq["other"]
+        # The EP config holds the expert groups; a dense TP run has none and no expert bucket.
+        ep_cfg = self._ep_config
+        expert_divisor = getattr(self, "_pending_deferred_expert_divisor", 1)
+        fsdp_group = None
         if self._device_mesh is not None:
             total_norm_sq = total_norm_sq + self._reduce_shard_norm_buckets(
                 norm_sq["tp1d"], norm_sq["tp2d"], norm_sq["dp"]
@@ -183,19 +222,35 @@ class GradientClippingMixin:
                 ),
                 None,
             )
-            group = self._pp_stage_group if sharded is None else self._fsdp_shard_group(sharded.device_mesh)
-            dist.all_reduce(norm_sq["fsdp_full"], op=dist.ReduceOp.SUM, group=group)
-            total_norm_sq = total_norm_sq + norm_sq["fsdp_full"]
+            fsdp_group = self._pp_stage_group if sharded is None else self._fsdp_shard_group(sharded.device_mesh)
 
-        # The EP config holds the expert groups; a dense TP run has none and no expert bucket.
-        ep_cfg = self._ep_config
         if ep_cfg is not None:
             expert_norm_sq = norm_sq["expert"]
-            if ep_cfg.expert_tp_size > 1 and ep_cfg.expert_tp_group is not None:
-                dist.all_reduce(expert_norm_sq, op=dist.ReduceOp.SUM, group=ep_cfg.expert_tp_group)
-            if ep_cfg.dispatch_ep_group is not None:
-                dist.all_reduce(expert_norm_sq, op=dist.ReduceOp.SUM, group=ep_cfg.dispatch_ep_group)
-            total_norm_sq = total_norm_sq + expert_norm_sq
+            if expert_divisor > 1:
+                expert_norm_sq = expert_norm_sq * (1.0 / float(expert_divisor * expert_divisor))
+            if (
+                self._device_mesh is None
+                and self._fsdp_wrapped
+                and ep_cfg.expert_tp_size == 1
+                and ep_cfg.dispatch_ep_group is not None
+                and self._groups_share_ranks(fsdp_group, ep_cfg.dispatch_ep_group)
+            ):
+                # Coalesce the FSDP and EP norm-squared scalar reductions into one collective.
+                pair = torch.stack([norm_sq["fsdp_full"], expert_norm_sq])
+                dist.all_reduce(pair, op=dist.ReduceOp.SUM, group=ep_cfg.dispatch_ep_group)
+                total_norm_sq = total_norm_sq + pair[0] + pair[1]
+            else:
+                if self._device_mesh is None and self._fsdp_wrapped:
+                    dist.all_reduce(norm_sq["fsdp_full"], op=dist.ReduceOp.SUM, group=fsdp_group)
+                    total_norm_sq = total_norm_sq + norm_sq["fsdp_full"]
+                if ep_cfg.expert_tp_size > 1 and ep_cfg.expert_tp_group is not None:
+                    dist.all_reduce(expert_norm_sq, op=dist.ReduceOp.SUM, group=ep_cfg.expert_tp_group)
+                if ep_cfg.dispatch_ep_group is not None:
+                    dist.all_reduce(expert_norm_sq, op=dist.ReduceOp.SUM, group=ep_cfg.dispatch_ep_group)
+                total_norm_sq = total_norm_sq + expert_norm_sq
+        elif self._device_mesh is None and self._fsdp_wrapped:
+            dist.all_reduce(norm_sq["fsdp_full"], op=dist.ReduceOp.SUM, group=fsdp_group)
+            total_norm_sq = total_norm_sq + norm_sq["fsdp_full"]
 
         if self._pp_chain_group is not None:
             dist.all_reduce(total_norm_sq, op=dist.ReduceOp.SUM, group=self._pp_chain_group)
@@ -250,6 +305,22 @@ class GradientClippingMixin:
             dist.all_reduce(tp2d_sq, op=dist.ReduceOp.SUM, group=self._pp_stage_group)
             dist.all_reduce(dp_sq, op=dist.ReduceOp.SUM, group=group)
         return tp1d_sq + tp2d_sq + dp_sq
+
+    @staticmethod
+    def _groups_share_ranks(group_a, group_b) -> bool:
+        """True when two process groups cover the exact same rank set (enabling scalar norm all-reduce coalescing)."""
+        if group_a is group_b:
+            return True
+        if group_a is None or group_b is None:
+            try:
+                other = group_b if group_a is None else group_a
+                return dist.get_world_size(other) == dist.get_world_size()
+            except Exception:
+                return False
+        try:
+            return dist.get_process_group_ranks(group_a) == dist.get_process_group_ranks(group_b)
+        except Exception:
+            return False
 
     @staticmethod
     def _fsdp_shard_group(mesh) -> dist.ProcessGroup:

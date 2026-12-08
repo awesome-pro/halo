@@ -40,12 +40,12 @@ class EPGptOssMoELayer(EPMoELayerBase):
         local_gate_up = experts.gate_up_proj.data[start:end]
         if self._use_grouped_mm:
             gate, up = split_interleaved_gate_up(local_gate_up)
-            self.gate_proj_gmm = nn.Parameter(gate.contiguous())
-            self.up_proj_gmm = nn.Parameter(up.contiguous())
+            # Block-contiguous [gate | up] [E, H, 2M]: 1 grouped GEMM instead of 2, single read of sorted_tokens,
+            # and 2x wider N tiles; re-interleaved on export/weight-sync by expert_layout & gather.
+            self.gate_up_proj_packed = nn.Parameter(torch.cat((gate, up), dim=-1).contiguous())
             if getattr(experts, "gate_up_proj_bias", None) is not None:
                 gate_bias, up_bias = split_interleaved_gate_up(experts.gate_up_proj_bias.data[start:end])
-                self.gate_proj_gmm_bias = nn.Parameter(gate_bias.contiguous())
-                self.up_proj_gmm_bias = nn.Parameter(up_bias.contiguous())
+                self.gate_up_proj_packed_bias = nn.Parameter(torch.cat((gate_bias, up_bias), dim=-1).contiguous())
         else:
             self.gate_up_proj = nn.Parameter(local_gate_up.clone())
             if getattr(experts, "gate_up_proj_bias", None) is not None:
@@ -136,6 +136,10 @@ class EPGptOssMoELayer(EPMoELayerBase):
     def _deinterleaved_gate_up_attrs(self) -> tuple[str, str]:
         return ("gate_proj_gmm", "up_proj_gmm") if hasattr(self, "gate_proj_gmm") else ("gate_proj", "up_proj")
 
+    def _grouped_down_bias(self) -> torch.Tensor | None:
+        """Fused into ``MoEWeightedUnpermute`` (register add before routing-weight multiply + segmented bwd)."""
+        return getattr(self, "down_proj_bias", None)
+
     def _grouped_expert_ffn(
         self,
         sorted_tokens: torch.Tensor,
@@ -143,12 +147,21 @@ class EPGptOssMoELayer(EPMoELayerBase):
         sorted_expert_ids: torch.Tensor,
         output_dtype: torch.dtype,
     ) -> torch.Tensor:
-        """Three grouped GEMM calls (gate, up, down) with de-interleaved weights, each plus its expert bias."""
+        """Packed ``[gate | up]`` grouped GEMM + fused bias-SwiGLU + down grouped GEMM (``down_proj_bias`` fuses into
+        ``MoEWeightedUnpermute``). ETP and legacy split layouts fall back to separate gate/up GEMMs."""
+        if hasattr(self, "gate_up_proj_packed"):
+            gate_up = self._expert_proj(sorted_tokens, "gate_up_proj_packed", offs, output_dtype)
+            bias = getattr(self, "gate_up_proj_packed_bias", None)
+            if bias is not None:
+                gated = self._gptoss_glu.packed_with_bias(gate_up, bias, offs, sorted_expert_ids)
+            else:
+                gated = self._gptoss_glu.packed(gate_up)
+            return self._expert_proj(gated.to(output_dtype), "down_proj", offs, output_dtype)
         gate_attr, up_attr = self._deinterleaved_gate_up_attrs()
         gate = self._grouped_proj_with_bias(sorted_tokens, gate_attr, offs, output_dtype, sorted_expert_ids)
         up = self._grouped_proj_with_bias(sorted_tokens, up_attr, offs, output_dtype, sorted_expert_ids)
         gated = self._gptoss_glu(gate, up)
-        return self._grouped_proj_with_bias(gated.to(output_dtype), "down_proj", offs, output_dtype, sorted_expert_ids)
+        return self._expert_proj(gated.to(output_dtype), "down_proj", offs, output_dtype)
 
     def _grouped_proj_with_bias(
         self, x: torch.Tensor, weight_attr: str, offs: torch.Tensor, out_dtype: torch.dtype, eids: torch.Tensor
@@ -159,8 +172,9 @@ class EPGptOssMoELayer(EPMoELayerBase):
         return out if bias is None else out + MoEExpertBiasGather.apply(bias, eids)
 
     def _warm_expert_activation(self, gate_up: torch.Tensor) -> torch.Tensor:
-        """Every path runs the same Triton kernel and differs only in how the halves reach it: grouped-GEMM and ETP
-        store them contiguous, the per-expert loop splits one interleaved output."""
+        """Match the operand layout the compute path hands to the GLU kernel."""
+        if hasattr(self, "gate_up_proj_packed"):
+            return self._gptoss_glu.packed(gate_up)
         if self._use_grouped_mm or self.expert_tp_size > 1:
             gate, up = (half.contiguous() for half in gate_up.chunk(2, dim=-1))
         else:

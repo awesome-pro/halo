@@ -329,9 +329,10 @@ class EPMoELayerBase(
 
         flat = self._rank_uniform_dispatch_input(flat, weights)
 
+        keep_wire_pad = self._use_wire_pad_fusion()
         with self._perf("ep.dispatch"):
             recv_x, recv_topk_idx, recv_topk_weights, handle, recv_counts = self.dispatcher.dispatch(
-                flat, experts, weights, owner=self
+                flat, experts, weights, owner=self, keep_wire_pad=keep_wire_pad
             )
 
         with self._perf("ep.expert_compute"):
@@ -340,7 +341,9 @@ class EPMoELayerBase(
             )
 
         with self._perf("ep.combine"):
-            combined = self.dispatcher.combine(output, recv_topk_weights, handle, owner=self)
+            combined = self.dispatcher.combine(
+                output, recv_topk_weights, handle, owner=self, keep_wire_pad=keep_wire_pad
+            )
 
         if self.expert_tp_size > 1:
             # The partners' partial outputs summed in token space: exact because the combine is linear, and the
