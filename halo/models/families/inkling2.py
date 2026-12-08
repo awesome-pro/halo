@@ -888,12 +888,12 @@ def _selective_gc_skip_calls(model, inputs_embeds: torch.Tensor) -> frozenset[in
         param_bytes = sum(p.numel() * p.element_size() for p in model.parameters())
         model._halo_param_bytes = param_bytes
 
-    # Cap peak below 74% of device VRAM (leaving ~26% for LM head, allocator fragmentation, CG buffers, peak bwd).
-    # With grouped_mm frozen-weight save fix, an uncheckpointed non-message call holds ~125 KB/tok and a
-    # message-passing call holds ~165 KB/tok; use conservative budgets so H200 (141 GiB), B200 (180 GiB), and
-    # B300 (270 GiB) never OOM even on 32k/48k sweeps.
-    target_bytes = int(total_bytes * 0.74)
-    fixed_bytes = int(param_bytes) + int(14 * (1024**3))
+    # Empirically calibrated active-frame budget (H200/B200/B300): full-GC active working set scales linearly at
+    # ~1.05 MB/tok (block_states + residual stream + active checkpointed layer + chunked softcap CE) on top of
+    # param_bytes + ~10 GiB (optimizer/LoRA/allocator headroom). Cap total planned allocation at 80% of device VRAM
+    # so 1k..32k uncheckpoint maximally while 48k..64k max-batch probes gracefully drop to full GC and never OOM.
+    target_bytes = int(total_bytes * 0.80)
+    fixed_bytes = int(param_bytes) + int(10 * (1024**3)) + num_tokens * 1_050_000
     avail_bytes = max(0, target_bytes - fixed_bytes)
 
     loop_start = model.config.loop_layer_index_start
