@@ -22,11 +22,13 @@ except ImportError:  # pragma: no cover - CPU-only hosts without Triton
     tl = None
 
 _SUPPORTED_DTYPES = (torch.bfloat16, torch.float16, torch.float32)
-_MASKED_ADD_BLOCK = 1024
+# 8 BF16 elements/thread at num_warps=8 -> 128-bit coalesced LDG.E.128 / STG.E.128.
+_MASKED_ADD_BLOCK = 2048
 _MASKED_ADD_WARPS = 8
-# Chunk backward dx_lora / da_replay on large [M, K] activations to keep scratch inside L2 and bound peak VRAM.
+# Keep chunked Philox x_drop / dx_lora scratch buffers 100% L2-resident (H200 50 MB / B200 126 MB L2)
+# and bound peak transient VRAM even at 32k tokens.
+_PHILOX_L2_SCRATCH_BYTES = 28 * 1024 * 1024
 _DX_LORA_CHUNK_ELEMS = 256 * 1024 * 1024
-_DA_REPLAY_CHUNK_ROWS = 4096
 _SWIGLU_BWD_CHUNK_ROWS = 4096
 
 # ---------------------------------------------------------------------------
@@ -111,18 +113,18 @@ def _mix_philox_seed_py(step_seed: int, site_salt: int) -> tuple[int, int]:
 
 
 def philox_dropout_reference(
-    x: torch.Tensor, p: float, seed: int | torch.Tensor, site_salt: int = 1
+    x: torch.Tensor, p: float, seed: int | torch.Tensor, site_salt: int = 1, *, base_elem_offset: int = 0
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Deterministic counter-based reference Philox dropout for CPU testing (exact IID Bernoulli ``1 - p``).
-    Uses a fast stateless counter hash over ``(seed_i32, off_salt ^ idx)`` so CPU tests verify determinism,
-    mask statistics, and step-to-step independence without requiring Triton/CUDA."""
+    Uses a fast stateless counter hash over ``(seed_i32, off_salt ^ (base_elem_offset + idx))`` so CPU tests verify
+    determinism, chunk invariance, mask statistics, and step-to-step independence without requiring Triton/CUDA."""
     if p <= 0.0:
         return x, torch.ones_like(x, dtype=torch.bool)
     step_seed = int(seed.item()) if isinstance(seed, torch.Tensor) else int(seed)
     seed_i32, off_salt = _mix_philox_seed_py(step_seed, site_salt)
     n = x.numel()
     # Stateless 3-round SplitMix32 hash over element offsets (matching Triton's per-element counter property).
-    idx = torch.arange(n, dtype=torch.int64, device=x.device)
+    idx = torch.arange(base_elem_offset, base_elem_offset + n, dtype=torch.int64, device=x.device)
     v = (idx ^ (off_salt & 0xFFFFFFFF)) + (seed_i32 & 0xFFFFFFFF)
     v = ((v ^ (v >> 16)) * 0x45D9F3B) & 0xFFFFFFFF
     v = ((v ^ (v >> 16)) * 0x45D9F3B) & 0xFFFFFFFF
@@ -168,14 +170,100 @@ if triton is not None:
         BLOCK: tl.constexpr,
     ):
         pid = tl.program_id(0).to(tl.int64)
-        offs = pid * BLOCK + tl.arange(0, BLOCK).to(tl.int64)
+        offs = pid * BLOCK + tl.arange(0, BLOCK)
         m = offs < n_elements
         seed_i32, off_salt = _mix_philox_seed(seed_ptr, site_salt)
-        r = tl.rand(seed_i32, ((base_elem_offset + offs).to(tl.int32) ^ off_salt))
-        keep = r >= p
+        elem_i32 = (base_elem_offset + offs).to(tl.int32)
+        keep = tl.rand(seed_i32, elem_i32 ^ off_salt) >= p
         x = tl.load(x_ptr + offs, mask=m, other=0.0).to(tl.float32)
         y = tl.where(keep, x * inv_keep, 0.0)
         tl.store(out_ptr + offs, y.to(out_ptr.dtype.element_ty), mask=m)
+
+    @triton.jit(
+        do_not_specialize=["n_elements", "p1", "inv1", "p2", "inv2", "base_elem_offset", "salt1", "salt2"]
+    )
+    def _philox_dropout_2_fwd_kernel(
+        x_ptr,
+        out1_ptr,
+        out2_ptr,
+        seed_ptr,
+        salt1,
+        p1,
+        inv1,
+        salt2,
+        p2,
+        inv2,
+        base_elem_offset,
+        n_elements,
+        BLOCK: tl.constexpr,
+    ):
+        """Load shared ``x`` ONCE and write 2 independently Philox-masked outputs (for GateUp)."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs = pid * BLOCK + tl.arange(0, BLOCK)
+        m = offs < n_elements
+        elem_i32 = (base_elem_offset + offs).to(tl.int32)
+        x = tl.load(x_ptr + offs, mask=m, other=0.0).to(tl.float32)
+
+        s1, o1 = _mix_philox_seed(seed_ptr, salt1)
+        k1 = tl.rand(s1, elem_i32 ^ o1) >= p1
+        tl.store(out1_ptr + offs, tl.where(k1, x * inv1, 0.0).to(out1_ptr.dtype.element_ty), mask=m)
+
+        s2, o2 = _mix_philox_seed(seed_ptr, salt2)
+        k2 = tl.rand(s2, elem_i32 ^ o2) >= p2
+        tl.store(out2_ptr + offs, tl.where(k2, x * inv2, 0.0).to(out2_ptr.dtype.element_ty), mask=m)
+
+    @triton.jit(
+        do_not_specialize=[
+            "n_elements",
+            "p1",
+            "inv1",
+            "p2",
+            "inv2",
+            "p3",
+            "inv3",
+            "base_elem_offset",
+            "salt1",
+            "salt2",
+            "salt3",
+        ]
+    )
+    def _philox_dropout_3_fwd_kernel(
+        x_ptr,
+        out1_ptr,
+        out2_ptr,
+        out3_ptr,
+        seed_ptr,
+        salt1,
+        p1,
+        inv1,
+        salt2,
+        p2,
+        inv2,
+        salt3,
+        p3,
+        inv3,
+        base_elem_offset,
+        n_elements,
+        BLOCK: tl.constexpr,
+    ):
+        """Load shared ``x`` ONCE and write 3 independently Philox-masked outputs (for QKVG)."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs = pid * BLOCK + tl.arange(0, BLOCK)
+        m = offs < n_elements
+        elem_i32 = (base_elem_offset + offs).to(tl.int32)
+        x = tl.load(x_ptr + offs, mask=m, other=0.0).to(tl.float32)
+
+        s1, o1 = _mix_philox_seed(seed_ptr, salt1)
+        k1 = tl.rand(s1, elem_i32 ^ o1) >= p1
+        tl.store(out1_ptr + offs, tl.where(k1, x * inv1, 0.0).to(out1_ptr.dtype.element_ty), mask=m)
+
+        s2, o2 = _mix_philox_seed(seed_ptr, salt2)
+        k2 = tl.rand(s2, elem_i32 ^ o2) >= p2
+        tl.store(out2_ptr + offs, tl.where(k2, x * inv2, 0.0).to(out2_ptr.dtype.element_ty), mask=m)
+
+        s3, o3 = _mix_philox_seed(seed_ptr, salt3)
+        k3 = tl.rand(s3, elem_i32 ^ o3) >= p3
+        tl.store(out3_ptr + offs, tl.where(k3, x * inv3, 0.0).to(out3_ptr.dtype.element_ty), mask=m)
 
     @triton.jit(do_not_specialize=["n_elements", "p1", "scale1", "base_elem_offset", "salt1"])
     def _philox_masked_add1_inplace_kernel(
@@ -190,151 +278,105 @@ if triton is not None:
         BLOCK: tl.constexpr,
     ):
         pid = tl.program_id(0).to(tl.int64)
-        offs = pid * BLOCK + tl.arange(0, BLOCK).to(tl.int64)
+        offs = pid * BLOCK + tl.arange(0, BLOCK)
         m = offs < n_elements
+        elem_i32 = (base_elem_offset + offs).to(tl.int32)
         seed1, off1 = _mix_philox_seed(seed_ptr, salt1)
-        keep1 = tl.rand(seed1, ((base_elem_offset + offs).to(tl.int32) ^ off1)) >= p1
+        keep1 = tl.rand(seed1, elem_i32 ^ off1) >= p1
         acc = tl.load(dst_ptr + offs, mask=m, other=0.0).to(tl.float32)
         s1 = tl.load(src1_ptr + offs, mask=m, other=0.0).to(tl.float32)
         acc = acc + tl.where(keep1, s1 * scale1, 0.0)
         tl.store(dst_ptr + offs, acc.to(dst_ptr.dtype.element_ty), mask=m)
 
     @triton.jit(
+        do_not_specialize=["n_elements", "p1", "scale1", "p2", "scale2", "base_elem_offset", "salt1", "salt2"]
+    )
+    def _philox_masked_add2_inplace_kernel(
+        dst_ptr,
+        src1_ptr,
+        src2_ptr,
+        seed_ptr,
+        salt1,
+        p1,
+        scale1,
+        salt2,
+        p2,
+        scale2,
+        base_elem_offset,
+        n_elements,
+        BLOCK: tl.constexpr,
+    ):
+        """Fused 2-projection Philox masked accumulate into ``dst`` in a single pass over ``dst``."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs = pid * BLOCK + tl.arange(0, BLOCK)
+        m = offs < n_elements
+        elem_i32 = (base_elem_offset + offs).to(tl.int32)
+        acc = tl.load(dst_ptr + offs, mask=m, other=0.0).to(tl.float32)
+
+        s1 = tl.load(src1_ptr + offs, mask=m, other=0.0).to(tl.float32)
+        seed1, off1 = _mix_philox_seed(seed_ptr, salt1)
+        acc = acc + tl.where(tl.rand(seed1, elem_i32 ^ off1) >= p1, s1 * scale1, 0.0)
+
+        s2 = tl.load(src2_ptr + offs, mask=m, other=0.0).to(tl.float32)
+        seed2, off2 = _mix_philox_seed(seed_ptr, salt2)
+        acc = acc + tl.where(tl.rand(seed2, elem_i32 ^ off2) >= p2, s2 * scale2, 0.0)
+
+        tl.store(dst_ptr + offs, acc.to(dst_ptr.dtype.element_ty), mask=m)
+
+    @triton.jit(
         do_not_specialize=[
-            "M",
-            "K",
-            "r1",
-            "r2",
-            "r3",
+            "n_elements",
+            "p1",
+            "scale1",
+            "p2",
+            "scale2",
+            "p3",
+            "scale3",
+            "base_elem_offset",
             "salt1",
             "salt2",
             "salt3",
-            "p1",
-            "p2",
-            "p3",
-            "alpha1",
-            "alpha2",
-            "alpha3",
         ]
     )
-    def _philox_lora_dx_add_kernel(
-        dx_ptr,
-        dh1_ptr,
-        a1_ptr,
-        r1,
+    def _philox_masked_add3_inplace_kernel(
+        dst_ptr,
+        src1_ptr,
+        src2_ptr,
+        src3_ptr,
+        seed_ptr,
         salt1,
         p1,
-        alpha1,
-        dh2_ptr,
-        a2_ptr,
-        r2,
+        scale1,
         salt2,
         p2,
-        alpha2,
-        dh3_ptr,
-        a3_ptr,
-        r3,
+        scale2,
         salt3,
         p3,
-        alpha3,
-        seed_ptr,
-        M,
-        K,
-        stride_dxm,
-        stride_dh1m,
-        stride_a1r,
-        stride_dh2m,
-        stride_a2r,
-        stride_dh3m,
-        stride_a3r,
-        N_PROJS: tl.constexpr,
-        BLOCK_M: tl.constexpr,
-        BLOCK_N: tl.constexpr,
-        BLOCK_R: tl.constexpr,
+        scale3,
+        base_elem_offset,
+        n_elements,
+        BLOCK: tl.constexpr,
     ):
-        """Fused in-place ``dx += sum_{j=1..N_PROJS} where(philox_keep_j, (dh_j @ A_j) * alpha_j, 0)``.
-        Eliminates all intermediate ``[M, K]`` ``dx_lora`` buffers and reads/writes ``dx`` once."""
-        pid_m = tl.program_id(0).to(tl.int64)
-        pid_n = tl.program_id(1).to(tl.int64)
-        rm = pid_m * BLOCK_M + tl.arange(0, BLOCK_M).to(tl.int64)
-        rn = pid_n * BLOCK_N + tl.arange(0, BLOCK_N).to(tl.int64)
-        m_mask = rm < M
-        n_mask = rn < K
-        mn_mask = m_mask[:, None] & n_mask[None, :]
-        elem_idx = (rm[:, None] * K + rn[None, :]).to(tl.int32)
+        """Fused 3-projection Philox masked accumulate into ``dst`` in a single pass over ``dst``."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs = pid * BLOCK + tl.arange(0, BLOCK)
+        m = offs < n_elements
+        elem_i32 = (base_elem_offset + offs).to(tl.int32)
+        acc = tl.load(dst_ptr + offs, mask=m, other=0.0).to(tl.float32)
 
-        dx_acc = tl.load(dx_ptr + rm[:, None] * stride_dxm + rn[None, :], mask=mn_mask, other=0.0).to(tl.float32)
+        s1 = tl.load(src1_ptr + offs, mask=m, other=0.0).to(tl.float32)
+        seed1, off1 = _mix_philox_seed(seed_ptr, salt1)
+        acc = acc + tl.where(tl.rand(seed1, elem_i32 ^ off1) >= p1, s1 * scale1, 0.0)
 
-        # Projection 1
-        acc1 = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
-        for k0 in range(0, r1, BLOCK_R):
-            rk = k0 + tl.arange(0, BLOCK_R)
-            r_mask = rk < r1
-            dh_tile = tl.load(
-                dh1_ptr + rm[:, None] * stride_dh1m + rk[None, :],
-                mask=m_mask[:, None] & r_mask[None, :],
-                other=0.0,
-            )
-            a_tile = tl.load(
-                a1_ptr + rk[:, None].to(tl.int64) * stride_a1r + rn[None, :],
-                mask=r_mask[:, None] & n_mask[None, :],
-                other=0.0,
-            )
-            acc1 = tl.dot(dh_tile, a_tile, acc1, out_dtype=tl.float32)
-        if p1 > 0.0:
-            s1, o1 = _mix_philox_seed(seed_ptr, salt1)
-            keep1 = tl.rand(s1, elem_idx ^ o1) >= p1
-            dx_acc += tl.where(keep1, acc1 * alpha1, 0.0)
-        else:
-            dx_acc += acc1 * alpha1
+        s2 = tl.load(src2_ptr + offs, mask=m, other=0.0).to(tl.float32)
+        seed2, off2 = _mix_philox_seed(seed_ptr, salt2)
+        acc = acc + tl.where(tl.rand(seed2, elem_i32 ^ off2) >= p2, s2 * scale2, 0.0)
 
-        if N_PROJS >= 2:
-            acc2 = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
-            for k0 in range(0, r2, BLOCK_R):
-                rk = k0 + tl.arange(0, BLOCK_R)
-                r_mask = rk < r2
-                dh_tile = tl.load(
-                    dh2_ptr + rm[:, None] * stride_dh2m + rk[None, :],
-                    mask=m_mask[:, None] & r_mask[None, :],
-                    other=0.0,
-                )
-                a_tile = tl.load(
-                    a2_ptr + rk[:, None].to(tl.int64) * stride_a2r + rn[None, :],
-                    mask=r_mask[:, None] & n_mask[None, :],
-                    other=0.0,
-                )
-                acc2 = tl.dot(dh_tile, a_tile, acc2, out_dtype=tl.float32)
-            if p2 > 0.0:
-                s2, o2 = _mix_philox_seed(seed_ptr, salt2)
-                keep2 = tl.rand(s2, elem_idx ^ o2) >= p2
-                dx_acc += tl.where(keep2, acc2 * alpha2, 0.0)
-            else:
-                dx_acc += acc2 * alpha2
+        s3 = tl.load(src3_ptr + offs, mask=m, other=0.0).to(tl.float32)
+        seed3, off3 = _mix_philox_seed(seed_ptr, salt3)
+        acc = acc + tl.where(tl.rand(seed3, elem_i32 ^ off3) >= p3, s3 * scale3, 0.0)
 
-        if N_PROJS >= 3:
-            acc3 = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
-            for k0 in range(0, r3, BLOCK_R):
-                rk = k0 + tl.arange(0, BLOCK_R)
-                r_mask = rk < r3
-                dh_tile = tl.load(
-                    dh3_ptr + rm[:, None] * stride_dh3m + rk[None, :],
-                    mask=m_mask[:, None] & r_mask[None, :],
-                    other=0.0,
-                )
-                a_tile = tl.load(
-                    a3_ptr + rk[:, None].to(tl.int64) * stride_a3r + rn[None, :],
-                    mask=r_mask[:, None] & n_mask[None, :],
-                    other=0.0,
-                )
-                acc3 = tl.dot(dh_tile, a_tile, acc3, out_dtype=tl.float32)
-            if p3 > 0.0:
-                s3, o3 = _mix_philox_seed(seed_ptr, salt3)
-                keep3 = tl.rand(s3, elem_idx ^ o3) >= p3
-                dx_acc += tl.where(keep3, acc3 * alpha3, 0.0)
-            else:
-                dx_acc += acc3 * alpha3
-
-        tl.store(dx_ptr + rm[:, None] * stride_dxm + rn[None, :], dx_acc.to(dx_ptr.dtype.element_ty), mask=mn_mask)
+        tl.store(dst_ptr + offs, acc.to(dst_ptr.dtype.element_ty), mask=m)
 
     @triton.jit(do_not_specialize=["n_rows", "site_salt", "p", "inv_keep"])
     def _swiglu_philox_dropout_fwd_kernel(
@@ -506,6 +548,18 @@ def _swiglu_tile(width: int) -> tuple[int, int, int]:
     return 512, 8, 4
 
 
+def _philox_chunk_rows(m_rows: int, k_cols: int, n_projs: int, elem_size: int) -> int:
+    """Choose a power-of-2 row chunk size keeping ``n_projs * chunk_rows * k_cols * elem_size`` L2-resident."""
+    if m_rows <= 0:
+        return 0
+    row_bytes = max(1, n_projs * k_cols * elem_size)
+    max_rows = max(1, _PHILOX_L2_SCRATCH_BYTES // row_bytes)
+    if max_rows >= m_rows:
+        return m_rows
+    p2 = 1 << (max_rows.bit_length() - 1)
+    return min(m_rows, max(256, p2))
+
+
 def _philox_dropout_into(
     x_2d: torch.Tensor,
     out_2d: torch.Tensor,
@@ -535,9 +589,157 @@ def _philox_dropout_into(
             num_warps=_MASKED_ADD_WARPS,
         )
         return out_2d
-    y, _ = philox_dropout_reference(x_2d, p, seed_t, site_salt)
+    y, _ = philox_dropout_reference(x_2d, p, seed_t, site_salt, base_elem_offset=base_elem_offset)
     out_2d.copy_(y)
     return out_2d
+
+
+def _philox_dropout_multi_into(
+    x_2d: torch.Tensor,
+    outs: list[torch.Tensor],
+    seed_t: torch.Tensor,
+    salts: list[int],
+    ps: list[float],
+    *,
+    base_elem_offset: int = 0,
+) -> None:
+    """Apply 1..3 independent Philox dropouts to shared ``x_2d`` in a single read pass over ``x_2d``."""
+    n = x_2d.numel()
+    n_p = len(outs)
+    if n == 0 or n_p == 0:
+        return
+    if (
+        triton is not None
+        and x_2d.is_cuda
+        and x_2d.is_contiguous()
+        and all(o.is_contiguous() for o in outs)
+        and all(p > 0.0 for p in ps)
+    ):
+        grid = ((n + _MASKED_ADD_BLOCK - 1) // _MASKED_ADD_BLOCK,)
+        if n_p == 1:
+            _philox_dropout_fwd_kernel[grid](
+                x_2d,
+                outs[0],
+                seed_t,
+                int(salts[0]),
+                float(ps[0]),
+                float(1.0 / (1.0 - ps[0])),
+                int(base_elem_offset),
+                n,
+                BLOCK=_MASKED_ADD_BLOCK,
+                num_warps=_MASKED_ADD_WARPS,
+            )
+            return
+        if n_p == 2:
+            _philox_dropout_2_fwd_kernel[grid](
+                x_2d,
+                outs[0],
+                outs[1],
+                seed_t,
+                int(salts[0]),
+                float(ps[0]),
+                float(1.0 / (1.0 - ps[0])),
+                int(salts[1]),
+                float(ps[1]),
+                float(1.0 / (1.0 - ps[1])),
+                int(base_elem_offset),
+                n,
+                BLOCK=_MASKED_ADD_BLOCK,
+                num_warps=_MASKED_ADD_WARPS,
+            )
+            return
+        if n_p == 3:
+            _philox_dropout_3_fwd_kernel[grid](
+                x_2d,
+                outs[0],
+                outs[1],
+                outs[2],
+                seed_t,
+                int(salts[0]),
+                float(ps[0]),
+                float(1.0 / (1.0 - ps[0])),
+                int(salts[1]),
+                float(ps[1]),
+                float(1.0 / (1.0 - ps[1])),
+                int(salts[2]),
+                float(ps[2]),
+                float(1.0 / (1.0 - ps[2])),
+                int(base_elem_offset),
+                n,
+                BLOCK=_MASKED_ADD_BLOCK,
+                num_warps=_MASKED_ADD_WARPS,
+            )
+            return
+    for out_t, salt_t, p_t in zip(outs, salts, ps, strict=True):
+        _philox_dropout_into(x_2d, out_t, seed_t, salt_t, p_t, base_elem_offset=base_elem_offset)
+
+
+def _philox_lora_h_fwd_multi(
+    x_2d: torch.Tensor,
+    seed_t: torch.Tensor,
+    projs: list[tuple[torch.Tensor, int, float]],
+) -> list[torch.Tensor]:
+    """Compute ``[philox_drop_j(x_2d) @ A_j^T for j in projs]`` using L2-resident chunking and batched cuBLAS
+    ``bmm`` (zero full-size ``[M, K]`` HBM round-trips for ``x_drop``)."""
+    m_rows, k_cols = x_2d.shape
+    n_p = len(projs)
+    if m_rows == 0:
+        return [torch.empty((0, a_c.shape[0]), dtype=x_2d.dtype, device=x_2d.device) for a_c, _, _ in projs]
+
+    # Batched multi-output path when 2..3 projections all have dropout > 0 and identical LoRA rank.
+    if (
+        n_p in (2, 3)
+        and x_2d.is_contiguous()
+        and all(p > 0.0 for _, _, p in projs)
+        and len({a_c.shape[0] for a_c, _, _ in projs}) == 1
+    ):
+        rank = projs[0][0].shape[0]
+        chunk_rows = _philox_chunk_rows(m_rows, k_cols, n_p, x_2d.element_size())
+        buf = torch.empty((n_p, chunk_rows, k_cols), dtype=x_2d.dtype, device=x_2d.device)
+        a_t_stack = torch.stack([a_c for a_c, _, _ in projs], dim=0).transpose(1, 2)  # [n_p, K, r]
+        salts = [salt for _, salt, _ in projs]
+        ps = [p for _, _, p in projs]
+        if chunk_rows == m_rows:
+            _philox_dropout_multi_into(x_2d, [buf[i] for i in range(n_p)], seed_t, salts, ps, base_elem_offset=0)
+            h_stack = torch.bmm(buf, a_t_stack)
+            return [h_stack[i] for i in range(n_p)]
+        h_stack = torch.empty((n_p, m_rows, rank), dtype=x_2d.dtype, device=x_2d.device)
+        for start in range(0, m_rows, chunk_rows):
+            end = min(start + chunk_rows, m_rows)
+            c = end - start
+            _philox_dropout_multi_into(
+                x_2d[start:end],
+                [buf[i, :c] for i in range(n_p)],
+                seed_t,
+                salts,
+                ps,
+                base_elem_offset=start * k_cols,
+            )
+            torch.bmm(buf[:, :c, :], a_t_stack, out=h_stack[:, start:end, :])
+        return [h_stack[i] for i in range(n_p)]
+
+    # Single-projection or heterogeneous-rank/mixed-dropout L2-resident chunked path.
+    chunk_rows = _philox_chunk_rows(m_rows, k_cols, 1, x_2d.element_size())
+    buf: torch.Tensor | None = None
+    results: list[torch.Tensor] = []
+    for a_c, salt, p in projs:
+        if p <= 0.0:
+            results.append(torch.mm(x_2d, a_c.t()))
+            continue
+        if buf is None:
+            buf = torch.empty((chunk_rows, k_cols), dtype=x_2d.dtype, device=x_2d.device)
+        if chunk_rows == m_rows:
+            _philox_dropout_into(x_2d, buf, seed_t, salt, p, base_elem_offset=0)
+            results.append(torch.mm(buf, a_c.t()))
+        else:
+            h_out = torch.empty((m_rows, a_c.shape[0]), dtype=x_2d.dtype, device=x_2d.device)
+            for start in range(0, m_rows, chunk_rows):
+                end = min(start + chunk_rows, m_rows)
+                c = end - start
+                _philox_dropout_into(x_2d[start:end], buf[:c], seed_t, salt, p, base_elem_offset=start * k_cols)
+                torch.mm(buf[:c], a_c.t(), out=h_out[start:end])
+            results.append(h_out)
+    return results
 
 
 def _philox_da_chunked(
@@ -558,7 +760,7 @@ def _philox_da_chunked(
             da.mul_(scaling)
         return da
 
-    chunk_rows = min(m_rows, _DA_REPLAY_CHUNK_ROWS)
+    chunk_rows = _philox_chunk_rows(m_rows, k_cols, 1, x_2d.element_size())
     if scratch is None or scratch.shape[0] < chunk_rows or scratch.shape[1] != k_cols or scratch.dtype != x_2d.dtype:
         scratch = torch.empty((chunk_rows, k_cols), dtype=x_2d.dtype, device=x_2d.device)
 
@@ -582,112 +784,212 @@ def _philox_da_chunked(
     return da_acc.to(out_dtype)
 
 
+def _philox_da_multi_chunked(
+    x_2d: torch.Tensor,
+    seed_t: torch.Tensor,
+    projs: list[tuple[torch.Tensor, int, float, float, torch.dtype]],
+) -> list[torch.Tensor]:
+    """Compute ``[(dh_j^T @ philox_drop_j(x_2d)) * s_j]`` for 1..3 projections sharing ``x_2d`` in ONE L2-resident
+    fused pass (reads ``x_2d`` once from HBM and runs batched cuBLAS ``bmm`` directly from L2)."""
+    m_rows, k_cols = x_2d.shape
+    n_p = len(projs)
+    if n_p == 0:
+        return []
+
+    if (
+        n_p in (2, 3)
+        and m_rows > 0
+        and x_2d.is_contiguous()
+        and all(p > 0.0 for _, _, p, _, _ in projs)
+        and len({dh.shape[1] for dh, _, _, _, _ in projs}) == 1
+    ):
+        rank = projs[0][0].shape[1]
+        chunk_rows = _philox_chunk_rows(m_rows, k_cols, n_p, x_2d.element_size())
+        buf = torch.empty((n_p, chunk_rows, k_cols), dtype=x_2d.dtype, device=x_2d.device)
+        dh_stack = torch.stack([dh for dh, _, _, _, _ in projs], dim=0)  # [n_p, M, r]
+        salts = [salt for _, salt, _, _, _ in projs]
+        ps = [p for _, _, p, _, _ in projs]
+
+        if chunk_rows == m_rows:
+            _philox_dropout_multi_into(x_2d, [buf[i] for i in range(n_p)], seed_t, salts, ps, base_elem_offset=0)
+            da_all = torch.bmm(dh_stack.transpose(1, 2), buf)  # [n_p, r, K]
+            outs: list[torch.Tensor] = []
+            for i, (_, _, _, scaling, out_dtype) in enumerate(projs):
+                da = da_all[i].to(out_dtype).contiguous()
+                if scaling != 1.0:
+                    da.mul_(scaling)
+                outs.append(da)
+            return outs
+
+        da_acc = torch.zeros((n_p, rank, k_cols), dtype=torch.float32, device=x_2d.device)
+        for start in range(0, m_rows, chunk_rows):
+            end = min(start + chunk_rows, m_rows)
+            c = end - start
+            _philox_dropout_multi_into(
+                x_2d[start:end],
+                [buf[i, :c] for i in range(n_p)],
+                seed_t,
+                salts,
+                ps,
+                base_elem_offset=start * k_cols,
+            )
+            da_acc.add_(torch.bmm(dh_stack[:, start:end, :].transpose(1, 2), buf[:, :c, :]))
+        outs = []
+        for i, (_, _, _, scaling, out_dtype) in enumerate(projs):
+            da = da_acc[i]
+            if scaling != 1.0:
+                da = da * scaling
+            outs.append(da.to(out_dtype).contiguous())
+        return outs
+
+    chunk_rows = _philox_chunk_rows(m_rows, k_cols, 1, x_2d.element_size())
+    scratch = torch.empty((chunk_rows, k_cols), dtype=x_2d.dtype, device=x_2d.device) if m_rows > 0 else None
+    return [
+        _philox_da_chunked(dh, x_2d, seed_t, salt, p, scaling, out_dtype, scratch)
+        for dh, salt, p, scaling, out_dtype in projs
+    ]
+
+
+def _philox_masked_add_multi_inplace_(
+    dst: torch.Tensor,
+    srcs: list[torch.Tensor],
+    seed_t: torch.Tensor,
+    salts: list[int],
+    ps: list[float],
+    alphas: list[float],
+    *,
+    base_elem_offset: int = 0,
+) -> None:
+    """In-place ``dst += sum_j where(philox_keep_j, srcs[j] * alphas[j], 0)`` in ONE pass over ``dst``."""
+    n = dst.numel()
+    n_p = len(srcs)
+    if n == 0 or n_p == 0:
+        return
+    if triton is not None and dst.is_cuda and dst.is_contiguous() and all(s.is_contiguous() for s in srcs):
+        grid = ((n + _MASKED_ADD_BLOCK - 1) // _MASKED_ADD_BLOCK,)
+        if n_p == 1:
+            _philox_masked_add1_inplace_kernel[grid](
+                dst,
+                srcs[0],
+                seed_t,
+                int(salts[0]),
+                float(ps[0]),
+                float(alphas[0]),
+                int(base_elem_offset),
+                n,
+                BLOCK=_MASKED_ADD_BLOCK,
+                num_warps=_MASKED_ADD_WARPS,
+            )
+            return
+        if n_p == 2:
+            _philox_masked_add2_inplace_kernel[grid](
+                dst,
+                srcs[0],
+                srcs[1],
+                seed_t,
+                int(salts[0]),
+                float(ps[0]),
+                float(alphas[0]),
+                int(salts[1]),
+                float(ps[1]),
+                float(alphas[1]),
+                int(base_elem_offset),
+                n,
+                BLOCK=_MASKED_ADD_BLOCK,
+                num_warps=_MASKED_ADD_WARPS,
+            )
+            return
+        if n_p == 3:
+            _philox_masked_add3_inplace_kernel[grid](
+                dst,
+                srcs[0],
+                srcs[1],
+                srcs[2],
+                seed_t,
+                int(salts[0]),
+                float(ps[0]),
+                float(alphas[0]),
+                int(salts[1]),
+                float(ps[1]),
+                float(alphas[1]),
+                int(salts[2]),
+                float(ps[2]),
+                float(alphas[2]),
+                int(base_elem_offset),
+                n,
+                BLOCK=_MASKED_ADD_BLOCK,
+                num_warps=_MASKED_ADD_WARPS,
+            )
+            return
+    for src, salt, p, alpha in zip(srcs, salts, ps, alphas, strict=True):
+        _, keep = philox_dropout_reference(src, p, seed_t, salt, base_elem_offset=base_elem_offset)
+        dst.add_(torch.where(keep, src * alpha, 0))
+
+
 def _philox_lora_dx_add_inplace_(
     dx_2d: torch.Tensor,
     seed_t: torch.Tensor,
     projs: list[tuple[torch.Tensor, torch.Tensor, int, float, float]],
 ) -> None:
     """In-place ``dx_2d += sum_j where(philox_keep_j, (dh_j @ A_j) * (s_j / (1 - p_j)), 0)``.
-    ``projs`` is a list of 1..3 tuples ``(dh, a_c, site_salt, dropout_p, scaling)``."""
+    Computes rank-r ``dh_j @ A_j`` in cuBLAS (batched ``bmm`` into an L2-resident chunk buffer) and accumulates all
+    projections into ``dx_2d`` in ONE vectorized 128-bit Triton pass per chunk."""
     if not projs or dx_2d.numel() == 0:
         return
-    m_rows, k_cols = dx_2d.shape
-    # Use fused Tensor-Core tl.dot Triton kernel on BF16/FP16 CUDA tensors (zero intermediate dx_lora buffers!).
-    can_fused_dot = (
-        triton is not None
-        and dx_2d.is_cuda
-        and dx_2d.is_contiguous()
-        and dx_2d.dtype in (torch.bfloat16, torch.float16)
-        and 1 <= len(projs) <= 3
-        and all(dh.is_contiguous() and a.is_contiguous() and dh.shape[1] >= 1 for dh, a, _, _, _ in projs)
-    )
-    if can_fused_dot:
-        dummy = dx_2d.new_empty((1,))
-        p_args = []
-        for idx in range(3):
-            if idx < len(projs):
-                dh, a_c, salt, p, s = projs[idx]
-                alpha = s / (1.0 - p) if p > 0.0 else s
-                p_args.append((dh, a_c, dh.shape[1], int(salt), float(p), float(alpha), dh.stride(0), a_c.stride(0)))
-            else:
-                p_args.append((dummy, dummy, 0, 0, 0.0, 0.0, 0, 0))
-        block_m, block_n, block_r = 64, 128, 32
-        max_r = max(x[2] for x in p_args)
-        if max_r <= 16:
-            block_r = 16
-        grid = (triton.cdiv(m_rows, block_m), triton.cdiv(k_cols, block_n))
-        _philox_lora_dx_add_kernel[grid](
-            dx_2d,
-            p_args[0][0],
-            p_args[0][1],
-            p_args[0][2],
-            p_args[0][3],
-            p_args[0][4],
-            p_args[0][5],
-            p_args[1][0],
-            p_args[1][1],
-            p_args[1][2],
-            p_args[1][3],
-            p_args[1][4],
-            p_args[1][5],
-            p_args[2][0],
-            p_args[2][1],
-            p_args[2][2],
-            p_args[2][3],
-            p_args[2][4],
-            p_args[2][5],
-            seed_t,
-            m_rows,
-            k_cols,
-            dx_2d.stride(0),
-            p_args[0][6],
-            p_args[0][7],
-            p_args[1][6],
-            p_args[1][7],
-            p_args[2][6],
-            p_args[2][7],
-            N_PROJS=len(projs),
-            BLOCK_M=block_m,
-            BLOCK_N=block_n,
-            BLOCK_R=block_r,
-            num_warps=4,
-            num_stages=2,
-        )
-        return
-
-    # Exact fallback (FP32 / non-Triton): chunked mm + Philox masked add.
+    drop_projs: list[tuple[torch.Tensor, torch.Tensor, int, float, float]] = []
     for dh, a_c, salt, p, s in projs:
         if p <= 0.0:
             dx_2d.addmm_(dh, a_c, alpha=s, beta=1.0)
-            continue
-        alpha = s / (1.0 - p)
-        if m_rows * k_cols <= _DX_LORA_CHUNK_ELEMS:
-            tmp = torch.mm(dh, a_c)
-            if triton is not None and dx_2d.is_cuda and dx_2d.is_contiguous():
-                n = dx_2d.numel()
-                grid = ((n + _MASKED_ADD_BLOCK - 1) // _MASKED_ADD_BLOCK,)
-                _philox_masked_add1_inplace_kernel[grid](
-                    dx_2d, tmp, seed_t, int(salt), float(p), float(alpha), 0, n,
-                    BLOCK=_MASKED_ADD_BLOCK, num_warps=_MASKED_ADD_WARPS,
-                )
-            else:
-                _, keep = philox_dropout_reference(tmp, p, seed_t, salt)
-                dx_2d.add_(torch.where(keep, tmp * alpha, 0))
         else:
-            chunk_rows = max(1, _DX_LORA_CHUNK_ELEMS // max(1, k_cols))
-            for start in range(0, m_rows, chunk_rows):
-                end = min(start + chunk_rows, m_rows)
-                tmp = torch.mm(dh[start:end], a_c)
-                if triton is not None and dx_2d.is_cuda:
-                    n = tmp.numel()
-                    grid = ((n + _MASKED_ADD_BLOCK - 1) // _MASKED_ADD_BLOCK,)
-                    _philox_masked_add1_inplace_kernel[grid](
-                        dx_2d[start:end], tmp, seed_t, int(salt), float(p), float(alpha), start * k_cols, n,
-                        BLOCK=_MASKED_ADD_BLOCK, num_warps=_MASKED_ADD_WARPS,
-                    )
-                else:
-                    _, keep = philox_dropout_reference(tmp, p, seed_t, salt)
-                    dx_2d[start:end].add_(torch.where(keep, tmp * alpha, 0))
+            drop_projs.append((dh, a_c, salt, p, s))
+    if not drop_projs:
+        return
+
+    m_rows, k_cols = dx_2d.shape
+    n_p = len(drop_projs)
+    salts = [salt for _, _, salt, _, _ in drop_projs]
+    ps = [p for _, _, _, p, _ in drop_projs]
+    alphas = [s / (1.0 - p) for _, _, _, p, s in drop_projs]
+    chunk_rows = _philox_chunk_rows(m_rows, k_cols, n_p, dx_2d.element_size())
+
+    can_bmm = n_p in (2, 3) and len({dh.shape[1] for dh, _, _, _, _ in drop_projs}) == 1
+    if can_bmm:
+        dh_stack = torch.stack([dh for dh, _, _, _, _ in drop_projs], dim=0)  # [n_p, M, r]
+        a_stack = torch.stack([a_c for _, a_c, _, _, _ in drop_projs], dim=0)  # [n_p, r, K]
+        buf = torch.empty((n_p, chunk_rows, k_cols), dtype=dx_2d.dtype, device=dx_2d.device)
+        if chunk_rows == m_rows:
+            torch.bmm(dh_stack, a_stack, out=buf)
+            _philox_masked_add_multi_inplace_(
+                dx_2d, [buf[i] for i in range(n_p)], seed_t, salts, ps, alphas, base_elem_offset=0
+            )
+            return
+        for start in range(0, m_rows, chunk_rows):
+            end = min(start + chunk_rows, m_rows)
+            c = end - start
+            torch.bmm(dh_stack[:, start:end, :], a_stack, out=buf[:, :c, :])
+            _philox_masked_add_multi_inplace_(
+                dx_2d[start:end],
+                [buf[i, :c] for i in range(n_p)],
+                seed_t,
+                salts,
+                ps,
+                alphas,
+                base_elem_offset=start * k_cols,
+            )
+        return
+
+    bufs = [torch.empty((chunk_rows, k_cols), dtype=dx_2d.dtype, device=dx_2d.device) for _ in range(n_p)]
+    for start in range(0, m_rows, chunk_rows):
+        end = min(start + chunk_rows, m_rows)
+        c = end - start
+        chunk_srcs = []
+        for i, (dh, a_c, _, _, _) in enumerate(drop_projs):
+            dst_i = bufs[i][:c]
+            torch.mm(dh[start:end], a_c, out=dst_i)
+            chunk_srcs.append(dst_i)
+        _philox_masked_add_multi_inplace_(
+            dx_2d[start:end], chunk_srcs, seed_t, salts, ps, alphas, base_elem_offset=start * k_cols
+        )
 
 
 def _fused_masked_add1_(dst: torch.Tensor, src1: torch.Tensor, mask1: torch.Tensor, scale1: float) -> None:
@@ -904,10 +1206,7 @@ class _FastLoraLinear(torch.autograd.Function):
         use_philox = dropout_p > 0.0 and philox_lora_enabled()
         if use_philox:
             seed_t = resolve_philox_seed(x_2d.device)
-            x_tmp = torch.empty_like(x_2d)
-            _philox_dropout_into(x_2d, x_tmp, seed_t, site_salt, dropout_p)
-            h = torch.mm(x_tmp, a_c.t())
-            del x_tmp
+            (h,) = _philox_lora_h_fwd_multi(x_2d, seed_t, [(a_c, site_salt, dropout_p)])
             saved_x, mask = x_2d, None
         elif dropout_p > 0.0:
             seed_t = None
@@ -1457,24 +1756,11 @@ class _FusedMuseQKVG(torch.autograd.Function):
             xq, mq, xk, mk, xv, mv = x_2d, None, None, None, None, None
         elif use_philox:
             seed_t = resolve_philox_seed(x_2d.device)
-            # Reuse ONE transient scratch tensor across Q, K, V -> saves 46.3 KiB/tok/layer!
-            x_tmp = torch.empty_like(x_2d)
-            if p_q > 0.0:
-                _philox_dropout_into(x_2d, x_tmp, seed_t, salts[0], p_q)
-                hq = torch.mm(x_tmp, aq_c.t())
-            else:
-                hq = torch.mm(x_2d, aq_c.t())
-            if p_k > 0.0:
-                _philox_dropout_into(x_2d, x_tmp, seed_t, salts[1], p_k)
-                hk = torch.mm(x_tmp, ak_c.t())
-            else:
-                hk = torch.mm(x_2d, ak_c.t())
-            if p_v > 0.0:
-                _philox_dropout_into(x_2d, x_tmp, seed_t, salts[2], p_v)
-                hv = torch.mm(x_tmp, av_c.t())
-            else:
-                hv = torch.mm(x_2d, av_c.t())
-            del x_tmp
+            hq, hk, hv = _philox_lora_h_fwd_multi(
+                x_2d,
+                seed_t,
+                [(aq_c, salts[0], p_q), (ak_c, salts[1], p_k), (av_c, salts[2], p_v)],
+            )
             h_qkv = None
             xq, mq, xk, mk, xv, mv = x_2d, None, None, None, None, None
         else:
@@ -1730,27 +2016,22 @@ class _FusedMuseQKVG(torch.autograd.Function):
                 dak.mul_(s_k)
                 dav.mul_(s_v)
         elif use_philox:
-            chunk_rows = min(xq.shape[0], _DA_REPLAY_CHUNK_ROWS)
-            scratch = (
-                torch.empty((chunk_rows, xq.shape[1]), dtype=xq.dtype, device=xq.device)
-                if (need_aq or need_ak or need_av)
-                else None
-            )
-            daq = (
-                _philox_da_chunked(dhq, xq, seed_t, salts[0], p_q, s_q, aq_dt, scratch)
-                if (need_aq and dhq is not None)
-                else None
-            )
-            dak = (
-                _philox_da_chunked(dhk, xq, seed_t, salts[1], p_k, s_k, ak_dt, scratch)
-                if (need_ak and dhk is not None)
-                else None
-            )
-            dav = (
-                _philox_da_chunked(dhv, xq, seed_t, salts[2], p_v, s_v, av_dt, scratch)
-                if (need_av and dhv is not None)
-                else None
-            )
+            da_specs = []
+            da_slots = []
+            if need_aq and dhq is not None:
+                da_specs.append((dhq, salts[0], p_q, s_q, aq_dt))
+                da_slots.append("q")
+            if need_ak and dhk is not None:
+                da_specs.append((dhk, salts[1], p_k, s_k, ak_dt))
+                da_slots.append("k")
+            if need_av and dhv is not None:
+                da_specs.append((dhv, salts[2], p_v, s_v, av_dt))
+                da_slots.append("v")
+            da_res = _philox_da_multi_chunked(xq, seed_t, da_specs)
+            da_map = dict(zip(da_slots, da_res, strict=True))
+            daq = da_map.get("q")
+            dak = da_map.get("k")
+            dav = da_map.get("v")
         else:
             xk_eff = xq if no_dropout else xk
             xv_eff = xq if no_dropout else xv
@@ -1836,18 +2117,11 @@ class _FusedMuseGateUp(torch.autograd.Function):
             xg, mg, xu, mu = x_2d, None, None, None
         elif use_philox:
             seed_t = resolve_philox_seed(x_2d.device)
-            x_tmp = torch.empty_like(x_2d)
-            if p_g > 0.0:
-                _philox_dropout_into(x_2d, x_tmp, seed_t, salts[0], p_g)
-                hg = torch.mm(x_tmp, ag_c.t())
-            else:
-                hg = torch.mm(x_2d, ag_c.t())
-            if p_u > 0.0:
-                _philox_dropout_into(x_2d, x_tmp, seed_t, salts[1], p_u)
-                hu = torch.mm(x_tmp, au_c.t())
-            else:
-                hu = torch.mm(x_2d, au_c.t())
-            del x_tmp
+            hg, hu = _philox_lora_h_fwd_multi(
+                x_2d,
+                seed_t,
+                [(ag_c, salts[0], p_g), (au_c, salts[1], p_u)],
+            )
             h_gu = None
             xg, mg, xu, mu = x_2d, None, None, None
         else:
@@ -1985,22 +2259,18 @@ class _FusedMuseGateUp(torch.autograd.Function):
                 dag.mul_(s_g)
                 dau.mul_(s_u)
         elif use_philox:
-            chunk_rows = min(xg.shape[0], _DA_REPLAY_CHUNK_ROWS)
-            scratch = (
-                torch.empty((chunk_rows, xg.shape[1]), dtype=xg.dtype, device=xg.device)
-                if (need_ag or need_au)
-                else None
-            )
-            dag = (
-                _philox_da_chunked(dh_g, xg, seed_t, salts[0], p_g, s_g, ag_dt, scratch)
-                if (need_ag and dh_g is not None)
-                else None
-            )
-            dau = (
-                _philox_da_chunked(dh_u, xg, seed_t, salts[1], p_u, s_u, au_dt, scratch)
-                if (need_au and dh_u is not None)
-                else None
-            )
+            da_specs = []
+            da_slots = []
+            if need_ag and dh_g is not None:
+                da_specs.append((dh_g, salts[0], p_g, s_g, ag_dt))
+                da_slots.append("g")
+            if need_au and dh_u is not None:
+                da_specs.append((dh_u, salts[1], p_u, s_u, au_dt))
+                da_slots.append("u")
+            da_res = _philox_da_multi_chunked(xg, seed_t, da_specs)
+            da_map = dict(zip(da_slots, da_res, strict=True))
+            dag = da_map.get("g")
+            dau = da_map.get("u")
         else:
             xu_eff = xg if no_dropout else xu
             dag = (torch.mm(dh_g.t(), xg).to(ag_dt).mul_(s_g)) if (need_ag and dh_g is not None) else None

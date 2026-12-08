@@ -13,10 +13,14 @@ from peft import LoraConfig, get_peft_model
 from transformers import MuseGlimmerConfig, MuseGlimmerForConditionalGeneration
 
 from halo.kernels.fast_lora import (
+    _philox_dropout_into,
     fast_lora_linear,
+    get_philox_site_salt,
     pack_muse_glimmer_lora_weights,
+    philox_seed_context,
     try_fused_muse_gate_up_lora,
     try_fused_muse_qkvg_lora,
+    try_fused_swiglu_down_lora,
 )
 from halo.kernels.fused_glu import GluCombine
 from halo.kernels.muse_glimmer_ops import (
@@ -35,7 +39,6 @@ from halo.kernels.muse_glimmer_ops import (
 from halo.kernels.softcap_linear_ce import fused_softcap_linear_ce, fused_softcap_linear_ce_eager
 from halo.kernels.token_metrics import masked_token_metrics, masked_token_metrics_eager
 from halo.models.families.muse_glimmer import (
-    UPSTREAM_COND_GEN_FORWARD,
     apply_muse_glimmer_patches,
     offload_unused_vision_modules,
     warm_muse_glimmer_kernels,
@@ -291,6 +294,28 @@ def test_fast_lora_horizontal_fusion_and_packed_swiglu_parity():
             torch.testing.assert_close(g_f, g_r, atol=4e-2, rtol=4e-2)
 
 
+def _ref_philox_lora_linear(
+    ref_mod: nn.Module, x: torch.Tensor, seed_t: torch.Tensor, site_salt: int
+) -> torch.Tensor:
+    """Explicit PyTorch reference for LoRA linear using the exact same Philox dropout mask as fast_lora."""
+    base_w = ref_mod.base_layer.weight
+    lora_a = ref_mod.lora_A["default"].weight
+    lora_b = ref_mod.lora_B["default"].weight
+    scaling = float(ref_mod.scaling["default"])
+    dropout = ref_mod.lora_dropout["default"]
+    p = float(dropout.p) if (type(dropout) is nn.Dropout and ref_mod.training and dropout.training) else 0.0
+    if p > 0.0:
+        with torch.no_grad():
+            ones_2d = torch.ones((x.numel() // x.shape[-1], x.shape[-1]), dtype=x.dtype, device=x.device)
+            mask_scale = _philox_dropout_into(ones_2d, torch.empty_like(ones_2d), seed_t, site_salt, p).view_as(x)
+        x_drop = x * mask_scale
+    else:
+        x_drop = x
+    y_base = torch.nn.functional.linear(x, base_w)
+    h = torch.nn.functional.linear(x_drop, lora_a)
+    return y_base + scaling * torch.nn.functional.linear(h, lora_b)
+
+
 def test_fast_lora_nonzero_dropout_exact_parity():
     device = torch.device("cuda")
     torch.manual_seed(42)
@@ -317,21 +342,37 @@ def test_fast_lora_nonzero_dropout_exact_parity():
     peft_fast.train()
     assert pack_muse_glimmer_lora_weights(peft_fast) == 8
 
+    # 1. Verify empirical Bernoulli drop rate (~0.05) and unbiased scaling of Triton Philox dropout.
+    seed_stats = torch.tensor([12345], dtype=torch.int64, device=device)
+    ones = torch.ones((512, 512), dtype=torch.bfloat16, device=device)
+    dropped = _philox_dropout_into(ones, torch.empty_like(ones), seed_stats, site_salt=7, p=0.05)
+    emp_drop_rate = (dropped == 0).float().mean().item()
+    assert abs(emp_drop_rate - 0.05) < 0.005, f"Unexpected Philox drop rate: {emp_drop_rate:.5f}"
+    assert abs(dropped.float().mean().item() - 1.0) < 0.01
+    dropped_next = _philox_dropout_into(ones, torch.empty_like(ones), seed_stats + 1, site_salt=7, p=0.05)
+    assert not torch.equal(dropped, dropped_next)
+
     layer_ref = peft_ref.base_model.model.model.language_model.layers[0]
     layer_fast = peft_fast.base_model.model.model.language_model.layers[0]
 
-    # Batch=4 verifies strided split views with B > 1 and exact Philox mask parity!
+    # 2. QKVG (batch=4) exact forward + backward parity against explicit Philox-masked reference.
+    seed_qkvg = torch.tensor([777], dtype=torch.int64, device=device)
     x_ref = torch.randn(4, 16, 256, device=device, dtype=torch.bfloat16, requires_grad=True)
     x_fast = x_ref.detach().clone().requires_grad_(True)
 
-    torch.cuda.manual_seed(777)
-    qr = layer_ref.self_attn.q_proj(x_ref)
-    kr = layer_ref.self_attn.k_proj(x_ref)
-    vr = layer_ref.self_attn.v_proj(x_ref)
+    qr = _ref_philox_lora_linear(
+        layer_ref.self_attn.q_proj, x_ref, seed_qkvg, get_philox_site_salt(layer_fast.self_attn.q_proj, 0)
+    )
+    kr = _ref_philox_lora_linear(
+        layer_ref.self_attn.k_proj, x_ref, seed_qkvg, get_philox_site_salt(layer_fast.self_attn.k_proj, 1)
+    )
+    vr = _ref_philox_lora_linear(
+        layer_ref.self_attn.v_proj, x_ref, seed_qkvg, get_philox_site_salt(layer_fast.self_attn.v_proj, 2)
+    )
     gr = layer_ref.self_attn.gate_proj(x_ref)
 
-    torch.cuda.manual_seed(777)
-    qf, kf, vf, gf = try_fused_muse_qkvg_lora(layer_fast.self_attn, x_fast)
+    with philox_seed_context(seed_qkvg):
+        qf, kf, vf, gf = try_fused_muse_qkvg_lora(layer_fast.self_attn, x_fast)
     for a, b_t in ((qf, qr), (kf, kr), (vf, vr), (gf, gr)):
         torch.testing.assert_close(a, b_t, atol=2e-2, rtol=2e-2)
     w_out = [torch.randn_like(t) for t in (qr, kr, vr, gr)]
@@ -344,16 +385,42 @@ def test_fast_lora_nonzero_dropout_exact_parity():
             g_f = getattr(getattr(layer_fast.self_attn, proj), side)["default"].weight.grad
             torch.testing.assert_close(g_f, g_r, atol=3e-2, rtol=3e-2)
 
-    # MLP Gate+Up + Packed SwiGLU + fast down_proj with dropout=0.05!
+    # 3. Single-projection fast_lora_linear (o_proj) exact forward + backward parity.
+    xo_ref = torch.randn(4, 16, 256, device=device, dtype=torch.bfloat16, requires_grad=True)
+    xo_fast = xo_ref.detach().clone().requires_grad_(True)
+    or_out = _ref_philox_lora_linear(
+        layer_ref.self_attn.o_proj, xo_ref, seed_qkvg, get_philox_site_salt(layer_fast.self_attn.o_proj, 0)
+    )
+    with philox_seed_context(seed_qkvg):
+        of_out = fast_lora_linear(layer_fast.self_attn.o_proj, xo_fast)
+    torch.testing.assert_close(of_out, or_out, atol=2e-2, rtol=2e-2)
+    do_out = torch.randn_like(or_out)
+    or_out.backward(do_out)
+    of_out.backward(do_out)
+    torch.testing.assert_close(xo_fast.grad, xo_ref.grad, atol=3e-2, rtol=3e-2)
+    for side in ("lora_A", "lora_B"):
+        g_r = getattr(layer_ref.self_attn.o_proj, side)["default"].weight.grad
+        g_f = getattr(layer_fast.self_attn.o_proj, side)["default"].weight.grad
+        torch.testing.assert_close(g_f, g_r, atol=3e-2, rtol=3e-2)
+
+    # 4. MLP Gate+Up + Fused SwiGLU + down_proj with dropout=0.05 exact forward + backward parity!
+    seed_mlp = torch.tensor([888], dtype=torch.int64, device=device)
     x_ref2 = torch.randn(4, 16, 256, device=device, dtype=torch.bfloat16, requires_grad=True)
     x_fast2 = x_ref2.detach().clone().requires_grad_(True)
-    torch.cuda.manual_seed(888)
-    y_ref = layer_ref.mlp.down_proj(
-        torch.nn.functional.silu(layer_ref.mlp.gate_proj(x_ref2)) * layer_ref.mlp.up_proj(x_ref2)
+    gate_r = _ref_philox_lora_linear(
+        layer_ref.mlp.gate_proj, x_ref2, seed_mlp, get_philox_site_salt(layer_fast.mlp.gate_proj, 0)
     )
-    torch.cuda.manual_seed(888)
-    gu_fast = try_fused_muse_gate_up_lora(layer_fast.mlp, x_fast2)
-    y_fast = fast_lora_linear(layer_fast.mlp.down_proj, GluCombine.silu().packed(gu_fast))
+    up_r = _ref_philox_lora_linear(
+        layer_ref.mlp.up_proj, x_ref2, seed_mlp, get_philox_site_salt(layer_fast.mlp.up_proj, 1)
+    )
+    act_r = torch.nn.functional.silu(gate_r) * up_r
+    y_ref = _ref_philox_lora_linear(
+        layer_ref.mlp.down_proj, act_r, seed_mlp, get_philox_site_salt(layer_fast.mlp.down_proj, 0)
+    )
+    with philox_seed_context(seed_mlp):
+        gu_fast = try_fused_muse_gate_up_lora(layer_fast.mlp, x_fast2)
+        y_fast = try_fused_swiglu_down_lora(layer_fast.mlp.down_proj, gu_fast)
+    assert y_fast is not None
     torch.testing.assert_close(y_fast, y_ref, atol=3e-2, rtol=3e-2)
     dy = torch.randn_like(y_ref)
     y_ref.backward(dy)

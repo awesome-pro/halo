@@ -1,15 +1,17 @@
-"""Hopper SM90 + Blackwell SM100 block-scaled FP8 frozen-base linear path for Muse Glimmer LoRA.
+"""Hopper SM90 + Blackwell SM100 FP8 frozen-base linear path for Muse Glimmer LoRA.
 
-Quantizes frozen base weights (``W_qkvg``, ``W_o``, ``W_gate_up``, ``W_down``) once into 128x128 UE8M0
-block-scaled ``float8_e4m3fn`` and frees the BF16 weight storage (``~25.2 GiB`` saved on Muse-Glimmer-30B,
-feeding directly into Adaptive SAC's VRAM budget).
-
-Forward (``X @ W^T``) and backward dgrad (``dY @ W``) quantize activations/gradients per ``1x128`` tile
-(using ``GRADIENT_AMAX_FLOOR = 0.0`` on backward gradients so mean-reduced gradients never underflow) and
-dispatch to:
-  1. ``deep_gemm`` dense FP8 GEMM (``fp8_gemm_nt`` / ``fp8_gemm_nn``) when installed (Blackwell SM100),
-  2. A block-scaled Triton FP8 Tensor Core GEMM with identical ``1x128`` x ``128x128`` UE8M0 scaling on
-     Hopper SM90 (where ``deep_gemm`` is absent) or whenever ``deep_gemm`` rejects a shape/layout.
+Supports two FP8 modes selectable via ``HALO_MUSE_FP8_MODE``:
+  1. ``"rowwise"`` (default): Native cuBLASLt rowwise/channelwise ``torch._scaled_mm`` FP8.
+     Quantizes frozen ``[N, K]`` base weights once at load time into two column-major views:
+       - ``w_fwd_fp8_t`` (``[K, N]``, ``stride(0) == 1`` from contiguous ``w_fwd [N, K]``) with
+         ``w_fwd_scale`` (``[1, N]`` fp32, ``max(|W|, dim=1) / 448.0`` clamped ``>= 1e-12``),
+       - ``w_bwd_fp8_t`` (``[N, K]``, ``stride(0) == 1`` from contiguous ``w_bwd [K, N]``) with
+         ``w_bwd_scale`` (``[1, K]`` fp32, ``max(|W|, dim=0) / 448.0`` clamped ``>= 1e-12``),
+     and frees the BF16 weight immediately (total weight storage = ``2 B/param``, identical to BF16,
+     zero per-step transpose overhead). Forward (``X @ W^T``) and backward dgrad (``dY @ W``) dynamically
+     quantize activations/gradients per row in a vectorized Triton kernel (``floor = 1e-12`` so small
+     gradients never underflow) and call ``torch._scaled_mm`` natively on both Hopper SM90 and Blackwell SM100.
+  2. ``"block128"``: 128x128 UE8M0 block-scaled FP8 (``deep_gemm`` or Triton block-scaled GEMM) for A/B comparison.
 
 LoRA ``A``/``B``, norms, FlashAttention, ``lm_head``, and configurable boundary layers
 (``HALO_MUSE_FP8_SKIP_BOUNDARY``, default first 2 + last 2 layers = 48/52 FP8) remain in BF16/FP32.
@@ -25,7 +27,7 @@ from dataclasses import dataclass
 import torch
 import torch.nn as nn
 
-from halo.env import env_flag, env_non_negative_int
+from halo.env import env_flag, env_non_negative_int, env_str
 from halo.runtime.ranks import is_global_main_process
 
 try:
@@ -38,18 +40,36 @@ except ImportError:  # pragma: no cover - CPU-only hosts without Triton
 logger = logging.getLogger(__name__)
 
 FP8_BLOCK_SIZE = 128
+FP8_ROWWISE_ALIGN = 16
 E4M3_MAX = 448.0
+ROWWISE_SCALE_FLOOR = 1e-12
 REFERENCE_AMAX_FLOOR = 1e-4
 GRADIENT_AMAX_FLOOR = 0.0
 
 _DENSE_ROWS_PER_PROGRAM = 16
 _DENSE_ROWS_WARPS = 1
 _WEIGHT_BLOCK_WARPS = 4
+_ROWWISE_2PASS_BLOCK_K = 4096
+_ROWWISE_2PASS_WARPS = 8
+_VALID_FP8_MODES = ("rowwise", "block128")
+_warned_invalid_mode: bool = False
 
 
 def fp8_base_enabled() -> bool:
     """Opt-in flag for Muse Glimmer frozen-base FP8 linear projections (default off until parity verified)."""
     return env_flag("HALO_MUSE_FP8_BASE", False)
+
+
+def fp8_mode() -> str:
+    """FP8 backend mode: ``"rowwise"`` (default, native cuBLASLt ``torch._scaled_mm``) or ``"block128"``."""
+    global _warned_invalid_mode
+    raw = (env_str("HALO_MUSE_FP8_MODE") or "rowwise").strip().lower()
+    if raw in _VALID_FP8_MODES:
+        return raw
+    if not _warned_invalid_mode:
+        _warned_invalid_mode = True
+        logger.warning(f"Ignoring invalid HALO_MUSE_FP8_MODE={raw!r} (expected {_VALID_FP8_MODES}); using 'rowwise'.")
+    return "rowwise"
 
 
 def fp8_skip_boundary() -> int:
@@ -65,11 +85,14 @@ def should_quantize_layer(layer_idx: int, num_layers: int, skip_boundary: int | 
 
 @dataclass
 class FrozenFP8Weight:
-    """Block-scaled (128x128 UE8M0) FP8 representation of a frozen ``[N, K]`` linear base weight."""
+    """FP8 representation of a frozen ``[N, K]`` linear base weight (``rowwise`` or ``block128``)."""
 
-    data: torch.Tensor  # [N, K] float8_e4m3fn, contiguous
-    scales: torch.Tensor  # [ceil(N/128), ceil(K/128)] float32, contiguous
+    data: torch.Tensor  # [N, K] float8_e4m3fn, contiguous (w_fwd)
+    scales: torch.Tensor  # rowwise: [1, N] float32; block128: [ceil(N/128), ceil(K/128)] float32
     orig_dtype: torch.dtype
+    mode: str = "block128"
+    bwd_data: torch.Tensor | None = None  # rowwise only: [K, N] float8_e4m3fn, contiguous (w_bwd)
+    bwd_scales: torch.Tensor | None = None  # rowwise only: [1, K] float32, contiguous (w_bwd_scale)
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -78,6 +101,30 @@ class FrozenFP8Weight:
     @property
     def device(self) -> torch.device:
         return self.data.device
+
+    @property
+    def w_fwd_fp8_t(self) -> torch.Tensor:
+        """``[K, N]`` column-major view (``stride(0) == 1``) for ``torch._scaled_mm(x_fp8, w_fwd_fp8_t, ...)``."""
+        return self.data.t()
+
+    @property
+    def w_fwd_scale(self) -> torch.Tensor:
+        """``[1, N]`` float32 per-output-channel scale for forward ``torch._scaled_mm``."""
+        return self.scales
+
+    @property
+    def w_bwd_fp8_t(self) -> torch.Tensor:
+        """``[N, K]`` column-major view (``stride(0) == 1``) for ``torch._scaled_mm(dy_fp8, w_bwd_fp8_t, ...)``."""
+        if self.bwd_data is None:
+            raise ValueError("w_bwd_fp8_t is only available when mode='rowwise'")
+        return self.bwd_data.t()
+
+    @property
+    def w_bwd_scale(self) -> torch.Tensor:
+        """``[1, K]`` float32 per-input-channel scale for backward ``torch._scaled_mm``."""
+        if self.bwd_scales is None:
+            raise ValueError("w_bwd_scale is only available when mode='rowwise'")
+        return self.bwd_scales
 
 
 @functools.lru_cache(maxsize=1)
@@ -105,7 +152,79 @@ def _is_sm90_or_newer(device: torch.device) -> bool:
         return False
 
 
+def _rowwise_quant_1pass_config(cols: int) -> tuple[int, int]:
+    """Return ``(BLOCK_K, num_warps)`` for 1-pass register-resident rowwise quantization (``cols <= 8192``)."""
+    block_k = 1 << max(6, (cols - 1).bit_length())
+    if block_k <= 256:
+        return block_k, 2
+    if block_k <= 1024:
+        return block_k, 4
+    if block_k <= 4096:
+        return block_k, 8
+    return 8192, 16
+
+
 if triton is not None:
+
+    @triton.jit(do_not_specialize=["rows"])
+    def _quant_rows_to_fp8_e4m3_kernel(
+        x_ptr,
+        out_ptr,
+        scale_ptr,
+        rows,
+        cols,
+        x_stride,
+        BLOCK_K: tl.constexpr,
+        FLOOR: tl.constexpr,
+        FMAX: tl.constexpr,
+    ):
+        """1-pass vectorized 128-bit rowwise FP8 E4M3 quantization (1 CTA per row, register-resident)."""
+        row = tl.program_id(0).to(tl.int64)
+        if row >= rows:
+            return
+        offs = tl.arange(0, BLOCK_K)
+        mask = offs < cols
+        x = tl.load(x_ptr + row * x_stride + offs, mask=mask, other=0.0).to(tl.float32)
+        amax = tl.max(tl.abs(x), axis=0)
+        scale = tl.maximum(amax * (1.0 / FMAX), FLOOR)
+        inv_scale = 1.0 / scale
+        q = tl.minimum(tl.maximum(x * inv_scale, -FMAX), FMAX).to(tl.float8e4nv)
+        tl.store(out_ptr + row * cols + offs, q, mask=mask)
+        tl.store(scale_ptr + row, scale)
+
+    @triton.jit(do_not_specialize=["rows"])
+    def _quant_rows_to_fp8_e4m3_2pass_kernel(
+        x_ptr,
+        out_ptr,
+        scale_ptr,
+        rows,
+        cols,
+        x_stride,
+        BLOCK_K: tl.constexpr,
+        FLOOR: tl.constexpr,
+        FMAX: tl.constexpr,
+    ):
+        """2-pass L2-resident tiled rowwise FP8 E4M3 quantization for wide rows (``cols > 8192``)."""
+        row = tl.program_id(0).to(tl.int64)
+        if row >= rows:
+            return
+        row_x_ptr = x_ptr + row * x_stride
+        row_out_ptr = out_ptr + row * cols
+        amax = tl.zeros((), dtype=tl.float32)
+        for k0 in range(0, cols, BLOCK_K):
+            offs = k0 + tl.arange(0, BLOCK_K)
+            mask = offs < cols
+            x = tl.load(row_x_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+            amax = tl.maximum(amax, tl.max(tl.abs(x), axis=0))
+        scale = tl.maximum(amax * (1.0 / FMAX), FLOOR)
+        inv_scale = 1.0 / scale
+        tl.store(scale_ptr + row, scale)
+        for k0 in range(0, cols, BLOCK_K):
+            offs = k0 + tl.arange(0, BLOCK_K)
+            mask = offs < cols
+            x = tl.load(row_x_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+            q = tl.minimum(tl.maximum(x * inv_scale, -FMAX), FMAX).to(tl.float8e4nv)
+            tl.store(row_out_ptr + offs, q, mask=mask)
 
     @triton.jit
     def _ue8m0_scale_dense(amax, FLOOR: tl.constexpr, FMAX: tl.constexpr):
@@ -309,7 +428,161 @@ if triton is not None:
 
 
 # ---------------------------------------------------------------------------
-# Pure-PyTorch CPU/fallback UE8M0 block-scaled FP8 reference
+# Rowwise FP8 quantization / dequantization & native cuBLASLt torch._scaled_mm
+# ---------------------------------------------------------------------------
+
+
+def quantize_rows_to_fp8(
+    x: torch.Tensor, *, scale_floor: float = ROWWISE_SCALE_FLOOR
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Quantize a 2D tensor ``[M, K]`` per row into ``(x_fp8 [M, K] float8_e4m3fn, x_scale [M, 1] float32)``."""
+    if x.ndim != 2:
+        raise ValueError(f"Expected 2D tensor [M, K], got {tuple(x.shape)}")
+    rows, cols = x.shape
+    if x.stride(-1) != 1:
+        x = x.contiguous()
+    if rows == 0 or cols == 0:
+        return (
+            x.new_empty((rows, cols), dtype=torch.float8_e4m3fn),
+            x.new_full((rows, 1), scale_floor, dtype=torch.float32),
+        )
+
+    if triton is not None and x.is_cuda:
+        out = x.new_empty((rows, cols), dtype=torch.float8_e4m3fn)
+        scales = x.new_empty((rows, 1), dtype=torch.float32)
+        if cols <= 8192:
+            block_k, num_warps = _rowwise_quant_1pass_config(cols)
+            _quant_rows_to_fp8_e4m3_kernel[(rows,)](
+                x,
+                out,
+                scales,
+                rows,
+                cols,
+                x.stride(0),
+                BLOCK_K=block_k,
+                FLOOR=scale_floor,
+                FMAX=E4M3_MAX,
+                num_warps=num_warps,
+            )
+        else:
+            _quant_rows_to_fp8_e4m3_2pass_kernel[(rows,)](
+                x,
+                out,
+                scales,
+                rows,
+                cols,
+                x.stride(0),
+                BLOCK_K=_ROWWISE_2PASS_BLOCK_K,
+                FLOOR=scale_floor,
+                FMAX=E4M3_MAX,
+                num_warps=_ROWWISE_2PASS_WARPS,
+            )
+        return out, scales
+
+    xf = x.float()
+    amax = xf.abs().amax(dim=-1, keepdim=True)
+    scales = torch.clamp(amax * (1.0 / E4M3_MAX), min=scale_floor)
+    q = (xf * (1.0 / scales)).clamp(-E4M3_MAX, E4M3_MAX).to(torch.float8_e4m3fn)
+    return q.contiguous(), scales.contiguous()
+
+
+def dequantize_rows_fp8(
+    data: torch.Tensor, scales: torch.Tensor, *, dtype: torch.dtype = torch.float32
+) -> torch.Tensor:
+    """Reconstruct approximate floating-point ``[M, K]`` tensor from rowwise FP8 ``(data, scales [M, 1])``."""
+    return (data.float() * scales.float()).to(dtype)
+
+
+def quantize_weight_rowwise_fp8(w: torch.Tensor) -> FrozenFP8Weight:
+    """Quantize frozen ``[N, K]`` weight into dual rowwise/channelwise ``float8_e4m3fn`` copies for native
+    cuBLASLt ``torch._scaled_mm`` (``w_fwd_fp8_t`` ``[K, N]`` + ``w_bwd_fp8_t`` ``[N, K]``, ``2 B/param`` total)."""
+    if w.ndim != 2:
+        raise ValueError(f"Expected 2D weight [N, K], got {tuple(w.shape)}")
+    n_rows, k_cols = w.shape
+    orig_dtype = w.dtype
+
+    w_fwd, w_fwd_s = quantize_rows_to_fp8(w, scale_floor=ROWWISE_SCALE_FLOOR)
+    w_fwd_scale = w_fwd_s.view(1, n_rows).contiguous()
+
+    w_t = w.t().contiguous()
+    w_bwd, w_bwd_s = quantize_rows_to_fp8(w_t, scale_floor=ROWWISE_SCALE_FLOOR)
+    del w_t
+    w_bwd_scale = w_bwd_s.view(1, k_cols).contiguous()
+
+    return FrozenFP8Weight(
+        data=w_fwd,
+        scales=w_fwd_scale,
+        orig_dtype=orig_dtype,
+        mode="rowwise",
+        bwd_data=w_bwd,
+        bwd_scales=w_bwd_scale,
+    )
+
+
+def dequantize_weight_rowwise_fp8(
+    fw: FrozenFP8Weight, *, for_bwd: bool = False, dtype: torch.dtype | None = None
+) -> torch.Tensor:
+    """Reconstruct approximate ``[N, K]`` weight from a rowwise ``FrozenFP8Weight`` (reference/testing)."""
+    out_dt = fw.orig_dtype if dtype is None else dtype
+    if for_bwd:
+        # w_bwd_fp8_t is [N, K], w_bwd_scale is [1, K] -> [N, K]
+        return (fw.w_bwd_fp8_t.float() * fw.w_bwd_scale.float()).to(out_dt)
+    # data is [N, K], w_fwd_scale is [1, N] -> [N, K]
+    return (fw.data.float() * fw.w_fwd_scale.t().float()).to(out_dt)
+
+
+def _scaled_mm_rowwise(
+    a_2d: torch.Tensor,
+    b_fp8_t: torch.Tensor,
+    b_scale: torch.Tensor,
+    out_dtype: torch.dtype,
+) -> torch.Tensor:
+    """Compute ``a_2d @ b`` via native cuBLASLt rowwise ``torch._scaled_mm`` on SM90/SM100 (exact dequant fallback
+    on CPU, pre-SM90, unaligned ``K``/``N``, or FP32 outputs)."""
+    m_rows, k_cols = a_2d.shape
+    n_cols = b_fp8_t.shape[1]
+    if m_rows == 0:
+        return a_2d.new_empty((0, n_cols), dtype=out_dtype)
+
+    a_fp8, a_scale = quantize_rows_to_fp8(a_2d, scale_floor=ROWWISE_SCALE_FLOOR)
+
+    if (
+        a_2d.is_cuda
+        and _is_sm90_or_newer(a_2d.device)
+        and k_cols % FP8_ROWWISE_ALIGN == 0
+        and n_cols % FP8_ROWWISE_ALIGN == 0
+        and out_dtype in (torch.bfloat16, torch.float16)
+    ):
+        if m_rows % FP8_ROWWISE_ALIGN == 0:
+            return torch._scaled_mm(
+                a_fp8,
+                b_fp8_t,
+                scale_a=a_scale,
+                scale_b=b_scale,
+                out_dtype=out_dtype,
+            )
+        # Pad M up to a multiple of 16 (cuBLASLt alignment requirement for small test shapes).
+        m_pad = ((m_rows + FP8_ROWWISE_ALIGN - 1) // FP8_ROWWISE_ALIGN) * FP8_ROWWISE_ALIGN
+        a_pad = a_fp8.new_zeros((m_pad, k_cols))
+        a_pad[:m_rows].copy_(a_fp8)
+        s_pad = a_scale.new_ones((m_pad, 1))
+        s_pad[:m_rows].copy_(a_scale)
+        out_pad = torch._scaled_mm(
+            a_pad,
+            b_fp8_t,
+            scale_a=s_pad,
+            scale_b=b_scale,
+            out_dtype=out_dtype,
+        )
+        return out_pad[:m_rows].contiguous()
+
+    a_deq = a_fp8.float() * a_scale
+    b_deq = b_fp8_t.float() * b_scale
+    return torch.mm(a_deq, b_deq).to(out_dtype)
+
+
+# ---------------------------------------------------------------------------
+# Block128 UE8M0 quantization / dequantization & DeepGEMM / Triton GEMM
 # ---------------------------------------------------------------------------
 
 
@@ -349,7 +622,7 @@ def quantize_weight_128x128_fp8(w: torch.Tensor) -> FrozenFP8Weight:
             FMAX=E4M3_MAX,
             num_warps=_WEIGHT_BLOCK_WARPS,
         )
-        return FrozenFP8Weight(data=data, scales=scales, orig_dtype=orig_dtype)
+        return FrozenFP8Weight(data=data, scales=scales, orig_dtype=orig_dtype, mode="block128")
 
     # Pure-PyTorch exact reference (CPU / non-Triton hosts).
     n_blks = (n_rows + FP8_BLOCK_SIZE - 1) // FP8_BLOCK_SIZE
@@ -364,7 +637,7 @@ def quantize_weight_128x128_fp8(w: torch.Tensor) -> FrozenFP8Weight:
     scales, inv = _ue8m0_scale_torch(amax, REFERENCE_AMAX_FLOOR)
     q = (blocks * inv[:, :, None, None]).clamp(-E4M3_MAX, E4M3_MAX).to(torch.float8_e4m3fn)
     data = q.permute(0, 2, 1, 3).reshape(n_pad, k_pad)[:n_rows, :k_cols].contiguous()
-    return FrozenFP8Weight(data=data, scales=scales.contiguous(), orig_dtype=orig_dtype)
+    return FrozenFP8Weight(data=data, scales=scales.contiguous(), orig_dtype=orig_dtype, mode="block128")
 
 
 def quantize_act_1x128_fp8(
@@ -411,7 +684,7 @@ def quantize_act_1x128_fp8(
 
 
 def dequantize_weight_128x128_fp8(fw: FrozenFP8Weight, *, dtype: torch.dtype | None = None) -> torch.Tensor:
-    """Reconstruct approximate floating-point ``[N, K]`` weight from ``FrozenFP8Weight`` (reference/testing)."""
+    """Reconstruct approximate floating-point ``[N, K]`` weight from block128 ``FrozenFP8Weight`` (reference/testing)."""
     n_rows, k_cols = fw.shape
     n_blks, k_blks = fw.scales.shape
     n_pad = n_blks * FP8_BLOCK_SIZE
@@ -515,9 +788,12 @@ def _triton_fp8_mm_nn(
 
 
 def fp8_frozen_mm_nt(x_2d: torch.Tensor, fw: FrozenFP8Weight, *, out_dtype: torch.dtype | None = None) -> torch.Tensor:
-    """Compute ``x_2d @ W^T`` (``[M, K] @ [N, K]^T -> [M, N]``) in block-scaled FP8."""
+    """Compute ``x_2d @ W^T`` (``[M, K] @ [N, K]^T -> [M, N]``) in rowwise or block128 FP8."""
     global _deepgemm_dense_broken
     dt = fw.orig_dtype if out_dtype is None else out_dtype
+    if fw.mode == "rowwise":
+        return _scaled_mm_rowwise(x_2d, fw.w_fwd_fp8_t, fw.w_fwd_scale, dt)
+
     x_fp8, x_sf = quantize_act_1x128_fp8(x_2d, amax_floor=REFERENCE_AMAX_FLOOR)
 
     if x_2d.is_cuda and _is_sm90_or_newer(x_2d.device):
@@ -549,10 +825,12 @@ def fp8_frozen_mm_nt(x_2d: torch.Tensor, fw: FrozenFP8Weight, *, out_dtype: torc
 def fp8_frozen_mm_nn(
     dy_2d: torch.Tensor, fw: FrozenFP8Weight, *, out_dtype: torch.dtype | None = None
 ) -> torch.Tensor:
-    """Compute backward dgrad ``dy_2d @ W`` (``[M, N] @ [N, K] -> [M, K]``) in block-scaled FP8 with
-    ``GRADIENT_AMAX_FLOOR = 0.0`` so small mean-reduced gradients never underflow."""
+    """Compute backward dgrad ``dy_2d @ W`` (``[M, N] @ [N, K] -> [M, K]``) in rowwise or block128 FP8."""
     global _deepgemm_dense_broken
     dt = fw.orig_dtype if out_dtype is None else out_dtype
+    if fw.mode == "rowwise":
+        return _scaled_mm_rowwise(dy_2d, fw.w_bwd_fp8_t, fw.w_bwd_scale, dt)
+
     dy_fp8, dy_sf = quantize_act_1x128_fp8(dy_2d, amax_floor=GRADIENT_AMAX_FLOOR)
 
     if dy_2d.is_cuda and _is_sm90_or_newer(dy_2d.device):
@@ -578,17 +856,18 @@ def fp8_frozen_mm_nn(
     return torch.mm(dy_deq, w_deq).to(dt)
 
 
-def _is_quantizable_frozen_weight(w: torch.Tensor) -> bool:
+def _is_quantizable_frozen_weight(w: torch.Tensor, mode: str = "rowwise") -> bool:
+    align = FP8_ROWWISE_ALIGN if mode == "rowwise" else FP8_BLOCK_SIZE
     return (
         isinstance(w, torch.Tensor)
         and not w.requires_grad
         and not hasattr(w, "_local_tensor")
         and w.ndim == 2
         and w.dtype in (torch.bfloat16, torch.float16)
-        and w.shape[0] >= FP8_BLOCK_SIZE
-        and w.shape[1] >= FP8_BLOCK_SIZE
-        and w.shape[0] % FP8_BLOCK_SIZE == 0
-        and w.shape[1] % FP8_BLOCK_SIZE == 0
+        and w.shape[0] >= align
+        and w.shape[1] >= align
+        and w.shape[0] % align == 0
+        and w.shape[1] % align == 0
     )
 
 
@@ -597,12 +876,14 @@ def _quantize_packed_base_weights(
     fp8_attr: str,
     bf16_cache_attr: str | None,
     weights: tuple[nn.Parameter, ...],
-) -> int:
-    """Quantize a group of frozen base weights (packed contiguously along dim 0) to 128x128 FP8, re-point each
+    *,
+    mode: str = "rowwise",
+) -> tuple[bool, int]:
+    """Quantize a group of frozen base weights (packed contiguously along dim 0) to FP8, re-point each
     parameter's ``.data`` to its FP8 slice to free BF16 storage immediately, and attach ``FrozenFP8Weight`` on
-    ``holder.<fp8_attr>``. Returns freed bytes."""
-    if not weights or not all(_is_quantizable_frozen_weight(w) for w in weights):
-        return 0
+    ``holder.<fp8_attr>``. Returns ``(did_quantize, bytes_freed)``."""
+    if not weights or not all(_is_quantizable_frozen_weight(w, mode) for w in weights):
+        return False, 0
     if len(weights) == 1:
         w_full = weights[0].data
         bf16_bytes = w_full.numel() * w_full.element_size()
@@ -615,8 +896,8 @@ def _quantize_packed_base_weights(
             w_full = torch.cat([w.data for w in weights], dim=0).contiguous()
             bf16_bytes = sum(w.numel() * w.element_size() for w in weights)
 
-    fw = quantize_weight_128x128_fp8(w_full)
-    # Re-point each frozen base Parameter.data into the contiguous FP8 storage so BF16 storage is freed!
+    fw = quantize_weight_rowwise_fp8(w_full) if mode == "rowwise" else quantize_weight_128x128_fp8(w_full)
+    # Re-point each frozen base Parameter.data into the contiguous FP8 storage so BF16 storage is freed immediately!
     offset = 0
     for w in weights:
         n = w.shape[0]
@@ -627,7 +908,11 @@ def _quantize_packed_base_weights(
     setattr(holder, fp8_attr, fw)
 
     fp8_bytes = fw.data.numel() * fw.data.element_size() + fw.scales.numel() * fw.scales.element_size()
-    return max(0, bf16_bytes - fp8_bytes)
+    if fw.bwd_data is not None:
+        fp8_bytes += fw.bwd_data.numel() * fw.bwd_data.element_size()
+    if fw.bwd_scales is not None:
+        fp8_bytes += fw.bwd_scales.numel() * fw.bwd_scales.element_size()
+    return True, max(0, bf16_bytes - fp8_bytes)
 
 
 def _find_muse_decoder_layers(model: nn.Module) -> list[nn.Module]:
@@ -639,10 +924,11 @@ def _find_muse_decoder_layers(model: nn.Module) -> list[nn.Module]:
 
 
 def quantize_muse_glimmer_frozen_weights(
-    model: nn.Module, *, skip_boundary: int | None = None
+    model: nn.Module, *, skip_boundary: int | None = None, mode: str | None = None
 ) -> tuple[int, int]:
     """Quantize frozen base weights (``W_qkvg``, ``W_o``, ``W_gate_up``, ``W_down``) of interior Muse Glimmer
-    decoder layers to 128x128 block-scaled FP8 and free their BF16 storage.
+    decoder layers to FP8 (``rowwise`` cuBLASLt ``torch._scaled_mm`` by default, or ``block128``) and free their
+    BF16 storage.
 
     Returns ``(quantized_projections, bytes_freed)``. No-op if ``HALO_MUSE_FP8_BASE`` is not enabled unless
     called directly after checking."""
@@ -650,6 +936,9 @@ def quantize_muse_glimmer_frozen_weights(
     if not layers:
         return 0, 0
     sb = fp8_skip_boundary() if skip_boundary is None else max(0, int(skip_boundary))
+    eff_mode = fp8_mode() if mode is None else mode.strip().lower()
+    if eff_mode not in _VALID_FP8_MODES:
+        raise ValueError(f"Unsupported FP8 mode {eff_mode!r}; expected one of {_VALID_FP8_MODES}")
     num_layers = len(layers)
     quantized = 0
     bytes_freed = 0
@@ -673,20 +962,23 @@ def quantize_muse_glimmer_frozen_weights(
                 and type(g_mod) is nn.Linear
                 and not g_mod.weight.requires_grad
             ):
-                freed = _quantize_packed_base_weights(
+                did_q, freed = _quantize_packed_base_weights(
                     attn,
                     "_halo_fp8_w_qkvg",
                     "_halo_w_qkvg",
                     (q_base.weight, k_base.weight, v_base.weight, g_mod.weight),
+                    mode=eff_mode,
                 )
-                if freed > 0:
+                if did_q:
                     quantized += 1
                     bytes_freed += freed
             o_proj = getattr(attn, "o_proj", None)
             o_base = getattr(o_proj, "base_layer", None)
             if o_proj is not None and o_base is not None:
-                freed = _quantize_packed_base_weights(o_proj, "_halo_fp8_w_base", None, (o_base.weight,))
-                if freed > 0:
+                did_q, freed = _quantize_packed_base_weights(
+                    o_proj, "_halo_fp8_w_base", None, (o_base.weight,), mode=eff_mode
+                )
+                if did_q:
                     quantized += 1
                     bytes_freed += freed
 
@@ -694,17 +986,19 @@ def quantize_muse_glimmer_frozen_weights(
             g_base = getattr(getattr(mlp, "gate_proj", None), "base_layer", None)
             u_base = getattr(getattr(mlp, "up_proj", None), "base_layer", None)
             if g_base is not None and u_base is not None:
-                freed = _quantize_packed_base_weights(
-                    mlp, "_halo_fp8_w_gate_up", "_halo_w_gate_up", (g_base.weight, u_base.weight)
+                did_q, freed = _quantize_packed_base_weights(
+                    mlp, "_halo_fp8_w_gate_up", "_halo_w_gate_up", (g_base.weight, u_base.weight), mode=eff_mode
                 )
-                if freed > 0:
+                if did_q:
                     quantized += 1
                     bytes_freed += freed
             d_proj = getattr(mlp, "down_proj", None)
             d_base = getattr(d_proj, "base_layer", None)
             if d_proj is not None and d_base is not None:
-                freed = _quantize_packed_base_weights(d_proj, "_halo_fp8_w_base", None, (d_base.weight,))
-                if freed > 0:
+                did_q, freed = _quantize_packed_base_weights(
+                    d_proj, "_halo_fp8_w_base", None, (d_base.weight,), mode=eff_mode
+                )
+                if did_q:
                     quantized += 1
                     bytes_freed += freed
 
@@ -712,10 +1006,13 @@ def quantize_muse_glimmer_frozen_weights(
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
         if is_global_main_process():
-            dg, api_kind = _resolve_deepgemm_dense()
-            backend = f"deep_gemm ({api_kind})" if dg is not None else "triton-fp8"
+            if eff_mode == "rowwise":
+                backend = "cublaslt-scaled_mm (rowwise)"
+            else:
+                dg, api_kind = _resolve_deepgemm_dense()
+                backend = f"deep_gemm ({api_kind})" if dg is not None else "triton-fp8 (block128)"
             logger.info(
                 f"Quantized {quantized} frozen Muse Glimmer base projections across layers [{sb}..{num_layers - sb - 1}] "
-                f"to 128x128 FP8 ({bytes_freed / (1024**3):.2f} GiB VRAM freed; backend={backend})"
+                f"to {eff_mode} FP8 ({bytes_freed / (1024**3):.2f} GiB VRAM freed; backend={backend})"
             )
     return quantized, bytes_freed
