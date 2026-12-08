@@ -227,12 +227,14 @@ class _FusedQGRS(torch.autograd.Function):
         y_all = torch.mm(x_2d, w_cat.t())
         yq, yg, yr, ys = y_all.split((nq, ng, nr, ns), dim=-1)
 
-        hq = torch.mm(x_2d, aq_c.t())
+        rq, rr = aq_c.shape[0], ar_c.shape[0]
+        a_cat = torch.cat((aq_c, ar_c), dim=0)
+        h_all = torch.mm(x_2d, a_cat.t())
+        hq, hr = h_all.split((rq, rr), dim=-1)
         yq.addmm_(hq, bq_c.t(), alpha=s_q, beta=1.0)
-        hr = torch.mm(x_2d, ar_c.t())
         yr.addmm_(hr, br_c.t(), alpha=s_r, beta=1.0)
 
-        ctx.save_for_backward(x_2d, hq, hr, w_q, aq_c, bq_c, w_g, w_r, ar_c, br_c, w_s)
+        ctx.save_for_backward(x_2d, hq, hr, w_cat, a_cat, w_q, aq_c, bq_c, w_g, w_r, ar_c, br_c, w_s)
         ctx.meta = (in_shape, s_q, s_r, x.dtype, a_q.dtype, b_q.dtype, a_r.dtype, b_r.dtype)
         ctx.set_materialize_grads(False)
         lead = in_shape[:-1]
@@ -241,7 +243,7 @@ class _FusedQGRS(torch.autograd.Function):
     @staticmethod
     @once_differentiable
     def backward(ctx, dq: torch.Tensor | None, dg: torch.Tensor | None, dr: torch.Tensor | None, ds: torch.Tensor | None):
-        x_2d, hq, hr, w_q, aq_c, bq_c, w_g, w_r, ar_c, br_c, w_s = ctx.saved_tensors
+        x_2d, hq, hr, w_cat, a_cat, w_q, aq_c, bq_c, w_g, w_r, ar_c, br_c, w_s = ctx.saved_tensors
         in_shape, s_q, s_r, x_dtype, aq_dt, bq_dt, ar_dt, br_dt = ctx.meta
         need_dx = ctx.needs_input_grad[0]
         need_aq, need_bq = ctx.needs_input_grad[3], ctx.needs_input_grad[4]
@@ -264,31 +266,59 @@ class _FusedQGRS(torch.autograd.Function):
         dhq = torch.mm(dq2, bq_c) if (dq2 is not None and (need_dx or need_aq)) else None
         dhr = torch.mm(dr2, br_c) if (dr2 is not None and (need_dx or need_ar)) else None
 
+        all_base_grads = dq2 is not None and dg2 is not None and dr2 is not None and ds2 is not None
+        all_dh = dhq is not None and dhr is not None
+        same_scale = s_q == s_r
+        dh_cat = None
+        if all_dh and (need_dx or (need_aq and need_ar)):
+            dh_cat = torch.cat((dhq, dhr), dim=-1) if same_scale else torch.cat((dhq * s_q, dhr * s_r), dim=-1)
+
         dx = None
         if need_dx:
             dx_2d = None
-            for dy_t, w_t, alpha in (
-                (dq2, w_q, 1.0),
-                (dg2, w_g, 1.0),
-                (dr2, w_r, 1.0),
-                (ds2, w_s, 1.0),
-                (dhq, aq_c, s_q),
-                (dhr, ar_c, s_r),
-            ):
-                if dy_t is None:
-                    continue
-                if dx_2d is None:
-                    dx_2d = torch.mm(dy_t, w_t)
-                    if alpha != 1.0:
-                        dx_2d.mul_(alpha)
+            if all_base_grads:
+                dy_all = torch.cat((dq2, dg2, dr2, ds2), dim=-1)
+                dx_2d = torch.mm(dy_all, w_cat)
+                if dh_cat is not None:
+                    dx_2d.addmm_(dh_cat, a_cat, alpha=(s_q if same_scale else 1.0), beta=1.0)
                 else:
-                    dx_2d.addmm_(dy_t, w_t, alpha=alpha, beta=1.0)
+                    if dhq is not None:
+                        dx_2d.addmm_(dhq, aq_c, alpha=s_q, beta=1.0)
+                    if dhr is not None:
+                        dx_2d.addmm_(dhr, ar_c, alpha=s_r, beta=1.0)
+            else:
+                for dy_t, w_t, alpha in (
+                    (dq2, w_q, 1.0),
+                    (dg2, w_g, 1.0),
+                    (dr2, w_r, 1.0),
+                    (ds2, w_s, 1.0),
+                    (dhq, aq_c, s_q),
+                    (dhr, ar_c, s_r),
+                ):
+                    if dy_t is None:
+                        continue
+                    if dx_2d is None:
+                        dx_2d = torch.mm(dy_t, w_t)
+                        if alpha != 1.0:
+                            dx_2d.mul_(alpha)
+                    else:
+                        dx_2d.addmm_(dy_t, w_t, alpha=alpha, beta=1.0)
             if dx_2d is not None:
                 dx = (dx_2d if dx_2d.dtype == x_dtype else dx_2d.to(x_dtype)).view(in_shape)
 
-        daq = (torch.mm(dhq.t(), x_2d).to(aq_dt).mul_(s_q)) if (need_aq and dhq is not None) else None
+        if dh_cat is not None and need_aq and need_ar:
+            da_all = torch.mm(dh_cat.t(), x_2d)
+            daq_raw, dar_raw = da_all.split((aq_c.shape[0], ar_c.shape[0]), dim=0)
+            if same_scale:
+                daq = daq_raw.to(aq_dt).mul_(s_q)
+                dar = dar_raw.to(ar_dt).mul_(s_r)
+            else:
+                daq = daq_raw.to(aq_dt).contiguous()
+                dar = dar_raw.to(ar_dt).contiguous()
+        else:
+            daq = (torch.mm(dhq.t(), x_2d).to(aq_dt).mul_(s_q)) if (need_aq and dhq is not None) else None
+            dar = (torch.mm(dhr.t(), x_2d).to(ar_dt).mul_(s_r)) if (need_ar and dhr is not None) else None
         dbq = (torch.mm(dq2.t(), hq).to(bq_dt).mul_(s_q)) if (need_bq and dq2 is not None) else None
-        dar = (torch.mm(dhr.t(), x_2d).to(ar_dt).mul_(s_r)) if (need_ar and dhr is not None) else None
         dbr = (torch.mm(dr2.t(), hr).to(br_dt).mul_(s_r)) if (need_br and dr2 is not None) else None
         return dx, None, None, daq, dbq, None, None, None, dar, dbr, None, None
 
@@ -349,17 +379,37 @@ class _FusedQKVGRS(torch.autograd.Function):
         y_all = torch.mm(x_2d, w_cat.t())
         yq, yg, yr, ys, yk, yv = y_all.split((nq, ng, nr, ns, nk, nv), dim=-1)
 
-        hq = torch.mm(x_2d, aq_c.t())
+        rq, rr, rk, rv = aq_c.shape[0], ar_c.shape[0], ak_c.shape[0], av_c.shape[0]
+        a_cat = torch.cat((aq_c, ar_c, ak_c, av_c), dim=0)
+        h_all = torch.mm(x_2d, a_cat.t())
+        hq, hr, hk, hv = h_all.split((rq, rr, rk, rv), dim=-1)
         yq.addmm_(hq, bq_c.t(), alpha=s_q, beta=1.0)
-        hr = torch.mm(x_2d, ar_c.t())
         yr.addmm_(hr, br_c.t(), alpha=s_r, beta=1.0)
-        hk = torch.mm(x_2d, ak_c.t())
         yk.addmm_(hk, bk_c.t(), alpha=s_k, beta=1.0)
-        hv = torch.mm(x_2d, av_c.t())
         yv.addmm_(hv, bv_c.t(), alpha=s_v, beta=1.0)
 
         ctx.save_for_backward(
-            x_2d, hq, hr, hk, hv, w_q, aq_c, bq_c, w_g, w_r, ar_c, br_c, w_s, w_k, ak_c, bk_c, w_v, av_c, bv_c
+            x_2d,
+            hq,
+            hr,
+            hk,
+            hv,
+            w_cat,
+            a_cat,
+            w_q,
+            aq_c,
+            bq_c,
+            w_g,
+            w_r,
+            ar_c,
+            br_c,
+            w_s,
+            w_k,
+            ak_c,
+            bk_c,
+            w_v,
+            av_c,
+            bv_c,
         )
         ctx.meta = (
             in_shape,
@@ -405,6 +455,8 @@ class _FusedQKVGRS(torch.autograd.Function):
             hr,
             hk,
             hv,
+            w_cat,
+            a_cat,
             w_q,
             aq_c,
             bq_c,
@@ -448,39 +500,87 @@ class _FusedQKVGRS(torch.autograd.Function):
         dhk = torch.mm(dk2, bk_c) if (dk2 is not None and (need_dx or need_ak)) else None
         dhv = torch.mm(dv2, bv_c) if (dv2 is not None and (need_dx or need_av)) else None
 
+        all_base_grads = (
+            dq2 is not None
+            and dg2 is not None
+            and dr2 is not None
+            and ds2 is not None
+            and dk2 is not None
+            and dv2 is not None
+        )
+        all_dh = dhq is not None and dhr is not None and dhk is not None and dhv is not None
+        same_scale = s_q == s_r == s_k == s_v
+        dh_cat = None
+        if all_dh and (need_dx or (need_aq and need_ar and need_ak and need_av)):
+            if same_scale:
+                dh_cat = torch.cat((dhq, dhr, dhk, dhv), dim=-1)
+            else:
+                dh_cat = torch.cat((dhq * s_q, dhr * s_r, dhk * s_k, dhv * s_v), dim=-1)
+
         dx = None
         if need_dx:
             dx_2d = None
-            for dy_t, w_t, alpha in (
-                (dq2, w_q, 1.0),
-                (dg2, w_g, 1.0),
-                (dr2, w_r, 1.0),
-                (ds2, w_s, 1.0),
-                (dk2, w_k, 1.0),
-                (dv2, w_v, 1.0),
-                (dhq, aq_c, s_q),
-                (dhr, ar_c, s_r),
-                (dhk, ak_c, s_k),
-                (dhv, av_c, s_v),
-            ):
-                if dy_t is None:
-                    continue
-                if dx_2d is None:
-                    dx_2d = torch.mm(dy_t, w_t)
-                    if alpha != 1.0:
-                        dx_2d.mul_(alpha)
+            if all_base_grads:
+                dy_all = torch.cat((dq2, dg2, dr2, ds2, dk2, dv2), dim=-1)
+                dx_2d = torch.mm(dy_all, w_cat)
+                if dh_cat is not None:
+                    dx_2d.addmm_(dh_cat, a_cat, alpha=(s_q if same_scale else 1.0), beta=1.0)
                 else:
-                    dx_2d.addmm_(dy_t, w_t, alpha=alpha, beta=1.0)
+                    for dy_t, w_t, alpha in (
+                        (dhq, aq_c, s_q),
+                        (dhr, ar_c, s_r),
+                        (dhk, ak_c, s_k),
+                        (dhv, av_c, s_v),
+                    ):
+                        if dy_t is not None:
+                            dx_2d.addmm_(dy_t, w_t, alpha=alpha, beta=1.0)
+            else:
+                for dy_t, w_t, alpha in (
+                    (dq2, w_q, 1.0),
+                    (dg2, w_g, 1.0),
+                    (dr2, w_r, 1.0),
+                    (ds2, w_s, 1.0),
+                    (dk2, w_k, 1.0),
+                    (dv2, w_v, 1.0),
+                    (dhq, aq_c, s_q),
+                    (dhr, ar_c, s_r),
+                    (dhk, ak_c, s_k),
+                    (dhv, av_c, s_v),
+                ):
+                    if dy_t is None:
+                        continue
+                    if dx_2d is None:
+                        dx_2d = torch.mm(dy_t, w_t)
+                        if alpha != 1.0:
+                            dx_2d.mul_(alpha)
+                    else:
+                        dx_2d.addmm_(dy_t, w_t, alpha=alpha, beta=1.0)
             if dx_2d is not None:
                 dx = (dx_2d if dx_2d.dtype == x_dtype else dx_2d.to(x_dtype)).view(in_shape)
 
-        daq = (torch.mm(dhq.t(), x_2d).to(aq_dt).mul_(s_q)) if (need_aq and dhq is not None) else None
+        if dh_cat is not None and need_aq and need_ar and need_ak and need_av:
+            da_all = torch.mm(dh_cat.t(), x_2d)
+            daq_raw, dar_raw, dak_raw, dav_raw = da_all.split(
+                (aq_c.shape[0], ar_c.shape[0], ak_c.shape[0], av_c.shape[0]), dim=0
+            )
+            if same_scale:
+                daq = daq_raw.to(aq_dt).mul_(s_q)
+                dar = dar_raw.to(ar_dt).mul_(s_r)
+                dak = dak_raw.to(ak_dt).mul_(s_k)
+                dav = dav_raw.to(av_dt).mul_(s_v)
+            else:
+                daq = daq_raw.to(aq_dt).contiguous()
+                dar = dar_raw.to(ar_dt).contiguous()
+                dak = dak_raw.to(ak_dt).contiguous()
+                dav = dav_raw.to(av_dt).contiguous()
+        else:
+            daq = (torch.mm(dhq.t(), x_2d).to(aq_dt).mul_(s_q)) if (need_aq and dhq is not None) else None
+            dar = (torch.mm(dhr.t(), x_2d).to(ar_dt).mul_(s_r)) if (need_ar and dhr is not None) else None
+            dak = (torch.mm(dhk.t(), x_2d).to(ak_dt).mul_(s_k)) if (need_ak and dhk is not None) else None
+            dav = (torch.mm(dhv.t(), x_2d).to(av_dt).mul_(s_v)) if (need_av and dhv is not None) else None
         dbq = (torch.mm(dq2.t(), hq).to(bq_dt).mul_(s_q)) if (need_bq and dq2 is not None) else None
-        dar = (torch.mm(dhr.t(), x_2d).to(ar_dt).mul_(s_r)) if (need_ar and dhr is not None) else None
         dbr = (torch.mm(dr2.t(), hr).to(br_dt).mul_(s_r)) if (need_br and dr2 is not None) else None
-        dak = (torch.mm(dhk.t(), x_2d).to(ak_dt).mul_(s_k)) if (need_ak and dhk is not None) else None
         dbk = (torch.mm(dk2.t(), hk).to(bk_dt).mul_(s_k)) if (need_bk and dk2 is not None) else None
-        dav = (torch.mm(dhv.t(), x_2d).to(av_dt).mul_(s_v)) if (need_av and dhv is not None) else None
         dbv = (torch.mm(dv2.t(), hv).to(bv_dt).mul_(s_v)) if (need_bv and dv2 is not None) else None
         return dx, None, None, daq, dbq, None, None, None, dar, dbr, None, None, None, dak, dbk, None, None, dav, dbv, None
 

@@ -30,7 +30,9 @@ from halo.trainers.sft import _record_loss_metrics
 
 logger = logging.getLogger(__name__)
 
-MAX_CUDAGRAPH_TOKENS = 16384
+MAX_CUDAGRAPH_TOKENS = 49152
+_MAX_CUDAGRAPH_VRAM_FRAC = 0.80
+_MAX_RECAPTURES = 1
 _ALLOWED_INPUT_KEYS = frozenset({"input_ids", "labels", "attention_mask", "position_ids"})
 
 
@@ -58,16 +60,21 @@ def _all_dropouts_zero(model: nn.Module) -> bool:
 
 @contextlib.contextmanager
 def _no_rng_checkpoint_context(model: nn.Module):
-    """Set ``preserve_rng_state=False`` on all checkpointed modules during graph capture (safe when all dropouts are 0)."""
+    """Set ``preserve_rng_state=False`` on all checkpointed modules during graph warmup/capture (safe when all dropouts
+    are 0) and keep static-shape CE active so warmup and capture trace identical kernel graphs."""
+    from halo.kernels.softcap_linear_ce import set_cudagraph_capture_mode
+
     saved: list[tuple[nn.Module, object]] = []
     for mod in model.modules():
         fn = getattr(mod, "_gradient_checkpointing_func", None)
         if fn is not None:
             saved.append((mod, fn))
             mod._gradient_checkpointing_func = functools.partial(fn, preserve_rng_state=False)
+    prev_cg_ce = set_cudagraph_capture_mode(True)
     try:
         yield
     finally:
+        set_cudagraph_capture_mode(prev_cg_ce)
         for mod, fn in saved:
             mod._gradient_checkpointing_func = fn
 
@@ -94,6 +101,7 @@ class StaticSFTCudaGraphRunner:
         self._eligible_static: bool | None = None
         self._shape_counts: dict[tuple, int] = {}
         self._captured: _CapturedGraph | None = None
+        self._recapture_count: int = 0
 
     def _check_static_eligibility(self, model: nn.Module) -> bool:
         if self._eligible_static is not None:
@@ -175,6 +183,16 @@ class StaticSFTCudaGraphRunner:
             self._disabled = True
             return None
         device = trainable_params[0].device
+        total_vram = torch.cuda.get_device_properties(device).total_memory
+        if torch.cuda.max_memory_allocated(device) > int(total_vram * _MAX_CUDAGRAPH_VRAM_FRAC):
+            logger.info(
+                f"Skipping CUDA graph capture for shape=({key[0]}, {key[1]}): "
+                f"peak allocated ({torch.cuda.max_memory_allocated(device) / 1024**3:.1f} GiB) "
+                f"exceeds {int(_MAX_CUDAGRAPH_VRAM_FRAC * 100)}% of {total_vram / 1024**3:.1f} GiB"
+            )
+            self._disabled = True
+            return None
+        torch.cuda.empty_cache()
 
         static_input_ids = inputs["input_ids"].to(device=device).detach().clone()
         static_labels = inputs["labels"].to(device=device).detach().clone()
@@ -190,8 +208,7 @@ class StaticSFTCudaGraphRunner:
         static_grads = tuple(torch.zeros_like(p) for p in trainable_params)
 
         def _forward_and_backward():
-            for sg in static_grads:
-                sg.zero_()
+            torch._foreach_zero_(static_grads)
             kwargs = {
                 "input_ids": static_input_ids,
                 "labels": static_labels,
@@ -214,8 +231,7 @@ class StaticSFTCudaGraphRunner:
             stream.wait_stream(torch.cuda.current_stream(device=device))
             with torch.cuda.stream(stream), _no_rng_checkpoint_context(model):
                 _forward_and_backward()
-                for sg in static_grads:
-                    sg.zero_()
+                torch._foreach_zero_(static_grads)
             torch.cuda.current_stream(device=device).wait_stream(stream)
             torch.cuda.synchronize(device)
 
@@ -243,6 +259,8 @@ class StaticSFTCudaGraphRunner:
             logger.warning(f"Static-shape SFT CUDA graph capture failed ({type(exc).__name__}: {exc}); using eager.")
             for p in trainable_params:
                 p.grad = None
+            del static_grads, static_input_ids, static_labels, static_num_items
+            torch.cuda.empty_cache()
             self._disabled = True
             return None
 
@@ -263,7 +281,14 @@ class StaticSFTCudaGraphRunner:
 
         model.train()
         if self._captured is None or self._captured.key != key:
-            self._captured = None
+            if self._captured is not None:
+                self._recapture_count += 1
+                self._captured = None
+                torch.cuda.empty_cache()
+                if self._recapture_count > _MAX_RECAPTURES:
+                    logger.info("Disabling static-shape SFT CUDA graph after alternating shapes; using eager.")
+                    self._disabled = True
+                    return None
             torch.cuda.synchronize()
             self._captured = self._capture(model, key, inputs, num_items_in_batch)
             if self._captured is None:

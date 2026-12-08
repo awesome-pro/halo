@@ -18,9 +18,18 @@ from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.kernels.token_metrics import masked_token_metrics_eager
 
 _SUPPORTED_DTYPES = (torch.bfloat16, torch.float16, torch.float32)
-_DEFAULT_CHUNK_SIZE = 2048
+_DEFAULT_CHUNK_SIZE = 4096
 _BLOCK_V = 4096
 _NUM_WARPS = 8
+_IN_CUDAGRAPH_CAPTURE = False
+
+
+def set_cudagraph_capture_mode(enabled: bool) -> bool:
+    """Toggle static-shape mode (skipping dynamic ``.nonzero()`` compaction) for both CUDA Graph warmup & capture."""
+    global _IN_CUDAGRAPH_CAPTURE
+    prev = _IN_CUDAGRAPH_CAPTURE
+    _IN_CUDAGRAPH_CAPTURE = bool(enabled)
+    return prev
 
 
 @triton.jit
@@ -189,6 +198,28 @@ def _run_chunked_triton(
     cap_val = float(softcap) if has_softcap else 0.0
     inv_cap_val = (1.0 / cap_val) if has_softcap else 0.0
 
+    # Outside CUDA Graph warmup/capture, compact active rows (skipping ignored -100 prompt positions) so both
+    # [T, H] @ [H, V] GEMMs and the softcap-CE kernel skip 30-55% of rows with exact bit-for-bit output.
+    active_idx: torch.Tensor | None = None
+    orig_n_rows = n_rows
+    if n_rows > 0 and not _IN_CUDAGRAPH_CAPTURE and not torch.cuda.is_current_stream_capturing():
+        active_idx = (targets_1d != ignore_index).nonzero(as_tuple=False).squeeze(1)
+        n_active = int(active_idx.shape[0])
+        if n_active == 0:
+            zero_loss = torch.zeros((), dtype=torch.float32, device=device)
+            zero_i64 = torch.zeros((), dtype=torch.int64, device=device)
+            zero_f64 = torch.zeros((), dtype=torch.float64, device=device)
+            d_h_zero = torch.zeros_like(hidden_2d) if need_dh else None
+            d_w_zero = torch.zeros_like(weight, dtype=torch.float32) if need_dw else None
+            d_b_zero = torch.zeros_like(bias, dtype=torch.float32) if need_db else None
+            return zero_loss, zero_i64, zero_f64, zero_i64, d_h_zero, d_w_zero, d_b_zero, zero_loss
+        if n_active < n_rows:
+            hidden_2d = hidden_2d.index_select(0, active_idx)
+            targets_1d = targets_1d.index_select(0, active_idx)
+            n_rows = n_active
+        else:
+            active_idx = None
+
     d_h = torch.empty_like(hidden_2d) if need_dh else None
     d_w = torch.zeros_like(weight, dtype=torch.float32) if need_dw else None
     d_b = torch.zeros_like(bias, dtype=torch.float32) if need_db else None
@@ -245,6 +276,11 @@ def _run_chunked_triton(
             d_b.add_(buf.float().sum(dim=0))
 
     del logits_buf
+
+    if active_idx is not None and need_dh and d_h is not None:
+        full_d_h = torch.zeros((orig_n_rows, d_h.shape[1]), dtype=d_h.dtype, device=device)
+        full_d_h.index_copy_(0, active_idx, d_h)
+        d_h = full_d_h
 
     loss_sum = row_loss.sum(dtype=torch.float32)
     correct_sum = row_correct.sum(dtype=torch.int64)

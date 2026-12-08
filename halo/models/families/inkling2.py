@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import functools
 import math
+import os
 
 import torch
 import torch.nn as nn
@@ -853,6 +854,86 @@ def _build_fused_cond_gen_forward(upstream, output_cls):
     return forward
 
 
+def _selective_gc_skip_calls(model, inputs_embeds: torch.Tensor) -> frozenset[int]:
+    """Compute a deterministic per-call set of effective layer indices (0..47) to run WITHOUT gradient checkpointing,
+    bounded by a conservative fraction of total GPU VRAM.
+
+    Pure function of ``(total_vram, param_bytes, num_tokens, layer_layout)`` so CUDA Graph warmup and capture see
+    the exact same checkpointing schedule on every step. Prioritizes:
+      1. ``full_attention`` calls (highest compute/byte ratio), non-message passes first;
+      2. non-message sliding-window calls (pre-loop, pass 0, post-loop: no ``[B, S, 4, H]`` fp32 messages);
+      3. looped message-passing sliding-window calls (passes 1..num_passes-1).
+    """
+    val = os.environ.get("HALO_INKLING2_SELECTIVE_GC", "1").strip().lower()
+    if val in ("0", "false", "no", "off"):
+        return frozenset()
+    if not (model.training and torch.is_grad_enabled() and inputs_embeds.is_cuda):
+        return frozenset()
+    if not any(getattr(layer, "gradient_checkpointing", False) for layer in model.layers):
+        return frozenset()
+
+    num_tokens = int(inputs_embeds.shape[0] * inputs_embeds.shape[1])
+    if num_tokens <= 0:
+        return frozenset()
+
+    device = inputs_embeds.device
+    total_bytes = int(torch.cuda.get_device_properties(device).total_memory)
+    cache_key = (device.index, total_bytes, num_tokens)
+    cached = getattr(model, "_halo_selective_gc_cache", None)
+    if cached is not None and cached[0] == cache_key:
+        return cached[1]
+
+    param_bytes = getattr(model, "_halo_param_bytes", None)
+    if param_bytes is None:
+        param_bytes = sum(p.numel() * p.element_size() for p in model.parameters())
+        model._halo_param_bytes = param_bytes
+
+    # Cap peak below 74% of device VRAM (leaving ~26% for LM head, allocator fragmentation, CG buffers, peak bwd).
+    # With grouped_mm frozen-weight save fix, an uncheckpointed non-message call holds ~125 KB/tok and a
+    # message-passing call holds ~165 KB/tok; use conservative budgets so H200 (141 GiB), B200 (180 GiB), and
+    # B300 (270 GiB) never OOM even on 32k/48k sweeps.
+    target_bytes = int(total_bytes * 0.74)
+    fixed_bytes = int(param_bytes) + int(14 * (1024**3))
+    avail_bytes = max(0, target_bytes - fixed_bytes)
+
+    loop_start = model.config.loop_layer_index_start
+    loop_end = model.config.loop_layer_index_end
+    num_passes = model.config.loop_num_passes
+
+    # Build ordered list of (call_idx, is_full_attn, has_messages) across all effective calls.
+    calls: list[tuple[int, bool, bool]] = []
+    idx = 0
+    for layer in model.layers[:loop_start]:
+        calls.append((idx, layer.attention_type == "full_attention", False))
+        idx += 1
+    for layer in model.layers[loop_start:loop_end]:
+        calls.append((idx, layer.attention_type == "full_attention", False))
+        idx += 1
+    for _pass in range(1, num_passes):
+        for layer in model.layers[loop_start:loop_end]:
+            calls.append((idx, layer.attention_type == "full_attention", True))
+            idx += 1
+    for layer in model.layers[loop_end:]:
+        calls.append((idx, layer.attention_type == "full_attention", False))
+        idx += 1
+
+    # Priority: (not is_full_attn, has_messages, call_idx)
+    ranked = sorted(calls, key=lambda c: (0 if c[1] else 1, 1 if c[2] else 0, c[0]))
+    non_msg_cost = num_tokens * 135_000
+    msg_cost = num_tokens * 175_000
+    used = 0
+    skip_set: set[int] = set()
+    for call_idx, _is_full, has_msg in ranked:
+        cost = msg_cost if has_msg else non_msg_cost
+        if used + cost <= avail_bytes:
+            skip_set.add(call_idx)
+            used += cost
+
+    result = frozenset(skip_set)
+    model._halo_selective_gc_cache = (cache_key, result)
+    return result
+
+
 @inkling2_loop_modeling.merge_with_config_defaults
 @inkling2_loop_modeling.capture_outputs
 @takes_legacy_cache_names
@@ -916,10 +997,25 @@ def _loop_text_model_forward(
 
     hidden_states = inputs_embeds
     block_states = inputs_embeds.new_zeros(*inputs_embeds.shape[:-1], 0, inputs_embeds.shape[-1])
+    skip_gc_calls = _selective_gc_skip_calls(self, inputs_embeds)
+    call_idx = 0
+
+    def _call_layer(layer, *args, **call_kwargs):
+        nonlocal call_idx
+        ci = call_idx
+        call_idx += 1
+        if ci in skip_gc_calls and layer.gradient_checkpointing:
+            layer.gradient_checkpointing = False
+            try:
+                return layer(*args, **call_kwargs)
+            finally:
+                layer.gradient_checkpointing = True
+        return layer(*args, **call_kwargs)
 
     # Pre loop layers
     for decoder_layer in self.layers[:loop_start]:
-        new_hidden_states = decoder_layer(
+        new_hidden_states = _call_layer(
+            decoder_layer,
             hidden_states,
             block_states,
             attention_mask=causal_mask_mapping[decoder_layer.attention_type],
@@ -938,7 +1034,8 @@ def _loop_text_model_forward(
 
     # First pass over loop layers
     for decoder_layer in self.layers[loop_start:loop_end]:
-        new_hidden_states = decoder_layer(
+        new_hidden_states = _call_layer(
+            decoder_layer,
             hidden_states,
             block_states,
             attention_mask=causal_mask_mapping[decoder_layer.attention_type],
@@ -961,8 +1058,10 @@ def _loop_text_model_forward(
 
         cache_offset = self.config.num_hidden_layers + (loop_idx - 1) * num_loop_layers - loop_start
         for loop_layer_idx, decoder_layer in enumerate(self.layers[loop_start:loop_end]):
-            if decoder_layer.gradient_checkpointing and decoder_layer.training and grad_on:
-                new_hidden_states = decoder_layer(
+            will_gc = decoder_layer.gradient_checkpointing and (call_idx not in skip_gc_calls)
+            if will_gc and decoder_layer.training and grad_on:
+                new_hidden_states = _call_layer(
+                    decoder_layer,
                     hidden_states,
                     block_states,
                     previous_block_states,
@@ -979,7 +1078,8 @@ def _loop_text_model_forward(
                 )
             else:
                 messages = self.message_input(previous_block_states, previous_hidden_states, loop_layer_idx)
-                new_hidden_states = decoder_layer(
+                new_hidden_states = _call_layer(
+                    decoder_layer,
                     hidden_states,
                     block_states,
                     messages,
@@ -997,7 +1097,8 @@ def _loop_text_model_forward(
 
     # Post loop layers
     for decoder_layer in self.layers[loop_end:]:
-        new_hidden_states = decoder_layer(
+        new_hidden_states = _call_layer(
+            decoder_layer,
             hidden_states,
             block_states,
             attention_mask=causal_mask_mapping[decoder_layer.attention_type],

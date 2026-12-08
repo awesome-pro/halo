@@ -28,11 +28,18 @@ try:
 except Exception:  # pragma: no cover - CPU or Hopper builds without FA4
     _fa4_flash_attn_func = None
 
+try:
+    import flash_attn_interface as _fa3_interface  # Hopper SM90 FlashAttention-3
+except Exception:  # pragma: no cover - CPU or Blackwell builds without FA3
+    _fa3_interface = None
+
 _LOG2E = tl.constexpr(1.4426950408889634)
 _LN2 = tl.constexpr(0.6931471805599453)
 _SUPPORTED_DTYPES = (torch.bfloat16, torch.float16, torch.float32)
-# Cap temporary bias_rev chunk to <= ~1.5 GiB (16,384 tokens at H=24, extent=1024 bf16 = 768 MiB).
-_BIAS_CHUNK_TOKENS = 16384
+# Cap temporary bias_rev chunk to <= ~192 MiB (4,096 tokens at H=24, extent=1024 bf16 = 192 MiB) across both batch
+# and sequence dimensions so even 32k/64k/128k single-row sequences stay memory-bounded and L2-friendly.
+_BIAS_CHUNK_TOKENS = 4096
+_PREPROC_BLOCK_Q = 16
 
 
 class CompactRelativeBias(NamedTuple):
@@ -42,8 +49,17 @@ class CompactRelativeBias(NamedTuple):
     proj: torch.Tensor  # [D_REL, EXTENT]
 
 
+def _fa3_available() -> bool:
+    return (
+        _fa3_interface is not None
+        and hasattr(_fa3_interface, "_flash_attn_forward")
+        and hasattr(_fa3_interface, "_flash_attn_backward")
+    )
+
+
 def fa4_available() -> bool:
-    return _fa4_flash_attn_func is not None
+    """True when a fast far-causal FlashAttention backend (FA4 on Blackwell or FA3 on Hopper) is available."""
+    return _fa4_flash_attn_func is not None or _fa3_available()
 
 
 # ---------------------------------------------------------------------------
@@ -280,6 +296,8 @@ class _MergeFarNearAttn(torch.autograd.Function):
 
 _FWD_NEAR_RUNTIME = (
     "seq_len",
+    "q_offset",
+    "q_len",
     "num_heads",
     "num_kv_heads",
     "scaling",
@@ -303,6 +321,8 @@ def _near_rel_attn_fwd_kernel(
     out_ptr,
     lse_ptr,
     seq_len,
+    q_offset,
+    q_len,
     num_heads,
     num_kv_heads,
     head_dim,
@@ -338,13 +358,16 @@ def _near_rel_attn_fwd_kernel(
     h = bh % num_heads
     kv_h = h // (num_heads // num_kv_heads)
 
-    q_start = pid_m * BLOCK_M
-    q_offs = q_start + tl.arange(0, BLOCK_M)
-    q_mask = q_offs < seq_len
+    q_local_start = pid_m * BLOCK_M
+    q_local = q_local_start + tl.arange(0, BLOCK_M)
+    q_mask = q_local < q_len
+    q_start = q_offset + q_local_start
+    q_offs = q_offset + q_local
     d_offs = tl.arange(0, BLOCK_D)
     d_mask = d_offs < head_dim
 
     q_offs64 = q_offs.to(tl.int64)
+    q_local64 = q_local.to(tl.int64)
     q_base = b * stride_qb + h * stride_qh
     q_tile = tl.load(
         q_ptr + q_base + q_offs64[:, None] * stride_qs + d_offs[None, :],
@@ -376,7 +399,7 @@ def _near_rel_attn_fwd_kernel(
 
     k_base = b * stride_kb + kv_h * stride_kh
     v_base = b * stride_vb + kv_h * stride_vh
-    q_bias_base = b * stride_bb + h * stride_bh + q_offs64[:, None] * stride_bs
+    q_bias_base = b * stride_bb + h * stride_bh + q_local64[:, None] * stride_bs
     scale_log2 = scaling * _LOG2E
     ext_m1 = extent - 1
     k_lanes = tl.arange(0, BLOCK_N)
@@ -467,40 +490,65 @@ def _near_rel_bwd_preprocess_kernel(
     stride_sh,
     HAS_DLSE: tl.constexpr,
     NEED_DSINK: tl.constexpr,
+    BLOCK_Q: tl.constexpr,
     BLOCK_D: tl.constexpr,
 ):
-    q = tl.program_id(0).to(tl.int64)
+    pid_q = tl.program_id(0).to(tl.int64)
     bh = tl.program_id(1).to(tl.int64)
     b = bh // num_heads
     h = bh % num_heads
+    q_offs = pid_q * BLOCK_Q + tl.arange(0, BLOCK_Q).to(tl.int64)
+    q_mask = q_offs < seq_len
     d_offs = tl.arange(0, BLOCK_D)
     d_mask = d_offs < head_dim
+    qd_mask = q_mask[:, None] & d_mask[None, :]
 
-    o_base = ((b * seq_len + q) * num_heads + h) * head_dim
-    do_base = b * stride_do_b + q * stride_do_s + h * stride_do_h
-    o_vec = tl.load(o_ptr + o_base + d_offs, mask=d_mask, other=0.0).to(tl.float32)
-    do_vec = tl.load(do_ptr + do_base + d_offs, mask=d_mask, other=0.0).to(tl.float32)
-    delta = tl.sum(o_vec * do_vec, axis=0)
+    o_offs = ((b * seq_len + q_offs[:, None]) * num_heads + h) * head_dim + d_offs[None, :]
+    do_offs = b * stride_do_b + q_offs[:, None] * stride_do_s + h * stride_do_h + d_offs[None, :]
+    o_vec = tl.load(o_ptr + o_offs, mask=qd_mask, other=0.0).to(tl.float32)
+    do_vec = tl.load(do_ptr + do_offs, mask=qd_mask, other=0.0).to(tl.float32)
+    delta = tl.sum(o_vec * do_vec, axis=1)
 
-    bhs = (b * num_heads + h) * seq_len + q
+    bhs = (b * num_heads + h) * seq_len + q_offs
     if HAS_DLSE:
-        delta = delta - tl.load(dlse_ptr + bhs)
-    tl.store(delta_ptr + bhs, delta)
+        delta = delta - tl.load(dlse_ptr + bhs, mask=q_mask, other=0.0)
+    tl.store(delta_ptr + bhs, delta, mask=q_mask)
 
     if NEED_DSINK:
-        lse = tl.load(lse_ptr + bhs)
-        sink = tl.load(sinks_ptr + b * stride_sb + q * stride_ss + h * stride_sh).to(tl.float32)
+        lse = tl.load(lse_ptr + bhs, mask=q_mask, other=0.0)
+        sink = tl.load(
+            sinks_ptr + b * stride_sb + q_offs * stride_ss + h * stride_sh, mask=q_mask, other=0.0
+        ).to(tl.float32)
         p_sink = tl.where(sink > -1e30, tl.exp(sink - lse), 0.0)
         d_sink = -p_sink * delta
-        tl.store(dsinks_ptr + (b * seq_len + q) * num_heads + h, d_sink.to(dsinks_ptr.dtype.element_ty))
+        tl.store(
+            dsinks_ptr + (b * seq_len + q_offs) * num_heads + h,
+            d_sink.to(dsinks_ptr.dtype.element_ty),
+            mask=q_mask,
+        )
 
 
 # ---------------------------------------------------------------------------
 # Backward Pass 1 (atomic-free, 128-bit vectorized): dQ + d_bias_rev (BSH-ext)
 # ---------------------------------------------------------------------------
 
-_BWD_RUNTIME = (
+_BWD_DQ_RUNTIME = (
     "seq_len",
+    "q_offset",
+    "q_len",
+    "num_heads",
+    "num_kv_heads",
+    "scaling",
+    "stride_fb",
+    "stride_vlb",
+)
+
+_BWD_DKV_RUNTIME = (
+    "seq_len",
+    "k_offset",
+    "k_len",
+    "q_bias_offset",
+    "q_bias_end",
     "num_heads",
     "num_kv_heads",
     "scaling",
@@ -509,7 +557,7 @@ _BWD_RUNTIME = (
 )
 
 
-@triton.jit(do_not_specialize=list(_BWD_RUNTIME))
+@triton.jit(do_not_specialize=list(_BWD_DQ_RUNTIME))
 def _near_rel_attn_bwd_dq_kernel(
     q_ptr,
     k_ptr,
@@ -523,6 +571,8 @@ def _near_rel_attn_bwd_dq_kernel(
     dq_ptr,
     dbias_rev_ptr,
     seq_len,
+    q_offset,
+    q_len,
     num_heads,
     num_kv_heads,
     head_dim,
@@ -560,12 +610,15 @@ def _near_rel_attn_bwd_dq_kernel(
     h = bh % num_heads
     kv_h = h // (num_heads // num_kv_heads)
 
-    q_start = pid_m * BLOCK_M
-    q_offs = q_start + tl.arange(0, BLOCK_M)
-    q_mask = q_offs < seq_len
+    q_local_start = pid_m * BLOCK_M
+    q_local = q_local_start + tl.arange(0, BLOCK_M)
+    q_mask = q_local < q_len
+    q_start = q_offset + q_local_start
+    q_offs = q_offset + q_local
     d_offs = tl.arange(0, BLOCK_D)
     d_mask = d_offs < head_dim
     q_offs64 = q_offs.to(tl.int64)
+    q_local64 = q_local.to(tl.int64)
 
     q_base = b * stride_qb + h * stride_qh
     do_base = b * stride_do_b + h * stride_do_h
@@ -599,8 +652,8 @@ def _near_rel_attn_bwd_dq_kernel(
 
     k_base = b * stride_kb + kv_h * stride_kh
     v_base = b * stride_vb + kv_h * stride_vh
-    q_bias_base = b * stride_bb + h * stride_bh + q_offs64[:, None] * stride_bs
-    dbias_q_base = ((b * seq_len + q_offs64[:, None]) * num_heads + h) * extent
+    q_bias_base = b * stride_bb + h * stride_bh + q_local64[:, None] * stride_bs
+    dbias_q_base = ((b * q_len + q_local64[:, None]) * num_heads + h) * extent
     scale_log2 = scaling * _LOG2E
     ext_m1 = extent - 1
     k_lanes = tl.arange(0, BLOCK_N)
@@ -656,7 +709,7 @@ def _near_rel_attn_bwd_dq_kernel(
 # ---------------------------------------------------------------------------
 
 
-@triton.jit(do_not_specialize=list(_BWD_RUNTIME))
+@triton.jit(do_not_specialize=list(_BWD_DKV_RUNTIME))
 def _near_rel_attn_bwd_dkv_kernel(
     q_ptr,
     k_ptr,
@@ -670,6 +723,10 @@ def _near_rel_attn_bwd_dkv_kernel(
     dk_ptr,
     dv_ptr,
     seq_len,
+    k_offset,
+    k_len,
+    q_bias_offset,
+    q_bias_end,
     num_heads,
     num_kv_heads,
     head_dim,
@@ -707,10 +764,12 @@ def _near_rel_attn_bwd_dkv_kernel(
     kv_h = bkv % num_kv_heads
     gqa_groups = num_heads // num_kv_heads
 
-    k_start = pid_n * BLOCK_N
+    k_local_start = pid_n * BLOCK_N
     k_lanes = tl.arange(0, BLOCK_N)
-    k_offs = k_start + k_lanes
-    k_mask = k_offs < seq_len
+    k_local = k_local_start + k_lanes
+    k_mask = k_local < k_len
+    k_start = k_offset + k_local_start
+    k_offs = k_offset + k_local
     d_offs = tl.arange(0, BLOCK_D)
     d_mask = d_offs < head_dim
     k_offs64 = k_offs.to(tl.int64)
@@ -737,8 +796,8 @@ def _near_rel_attn_bwd_dkv_kernel(
     dk_acc = tl.zeros((BLOCK_N, BLOCK_D), dtype=tl.float32)
     dv_acc = tl.zeros((BLOCK_N, BLOCK_D), dtype=tl.float32)
 
-    q_lo = (k_start // BLOCK_M) * BLOCK_M
-    q_hi = tl.minimum(seq_len, k_start + BLOCK_N + extent - 1)
+    q_lo = k_start
+    q_hi = tl.minimum(q_bias_end, k_start + BLOCK_N + extent - 1)
     scale_log2 = scaling * _LOG2E
     ext_m1 = extent - 1
 
@@ -751,8 +810,9 @@ def _near_rel_attn_bwd_dkv_kernel(
 
         for q_start in range(q_lo, q_hi, BLOCK_M):
             q_offs = q_start + tl.arange(0, BLOCK_M)
-            q_mask = q_offs < seq_len
+            q_mask = q_offs < q_bias_end
             q_offs64 = q_offs.to(tl.int64)
+            q_bias_offs64 = (q_offs - q_bias_offset).to(tl.int64)
 
             c_idx = (k_start - q_offs[:, None] + ext_m1) + k_lanes[None, :]
             in_near = q_mask[:, None] & k_valid_mask[None, :] & (c_idx >= 0) & (c_idx < extent)
@@ -774,7 +834,7 @@ def _near_rel_attn_bwd_dkv_kernel(
             delta_q = tl.load(delta_ptr + bhs_base + q_offs64, mask=q_mask, other=0.0)
 
             qk = tl.dot(q_tile, tl.trans(k_tile), input_precision=INPUT_PREC)
-            bias_ptrs = bias_rev_ptr + bias_base + q_offs64[:, None] * stride_bs + c_idx.to(tl.int64)
+            bias_ptrs = bias_rev_ptr + bias_base + q_bias_offs64[:, None] * stride_bs + c_idx.to(tl.int64)
             bias = tl.load(bias_ptrs, mask=in_near, other=0.0).to(tl.float32)
             s_log2 = qk * scale_log2 + bias * _LOG2E
 
@@ -815,10 +875,13 @@ def _select_bwd_dq_tiles(head_dim: int, dtype: torch.dtype) -> tuple[int, int, i
     return 64, 64, 8, 3
 
 
-def _select_bwd_dkv_tiles(head_dim: int, dtype: torch.dtype) -> tuple[int, int, int, int]:
+def _select_bwd_dkv_tiles(head_dim: int, dtype: torch.dtype, total_tokens: int = 8192) -> tuple[int, int, int, int]:
     if dtype == torch.float32:
         return (32, 32, 4, 2) if head_dim <= 64 else (32, 32, 4, 1)
     if head_dim <= 64:
+        return 64, 64, 4, 2
+    # Double CTA count for small B*S (e.g. 1k*1..4k*1 with 8 KV heads: 64 -> 128 CTAs on H200/B300).
+    if total_tokens <= 4096:
         return 64, 64, 4, 2
     return 64, 128, 8, 2
 
@@ -827,11 +890,14 @@ def _ensure_unit_last_stride(t: torch.Tensor) -> torch.Tensor:
     return t if t.stride(-1) == 1 else t.contiguous()
 
 
-def _batch_chunk_size(batch: int, seq_len: int) -> int:
-    """How many batch rows to materialize ``bias_rev`` for at once (caps temporary peak at <= ~1.5 GiB)."""
-    if batch <= 1 or batch * seq_len <= _BIAS_CHUNK_TOKENS:
-        return batch
-    return max(1, _BIAS_CHUNK_TOKENS // max(1, seq_len))
+def _chunk_schedule(batch: int, seq_len: int) -> tuple[int, int]:
+    """Return ``(b_chunk, s_chunk)`` capping materialized ``bias_rev`` to ``_BIAS_CHUNK_TOKENS`` rows across both
+    batch and sequence dimensions."""
+    if batch * seq_len <= _BIAS_CHUNK_TOKENS:
+        return batch, seq_len
+    if seq_len <= _BIAS_CHUNK_TOKENS:
+        return max(1, _BIAS_CHUNK_TOKENS // max(1, seq_len)), seq_len
+    return 1, _BIAS_CHUNK_TOKENS
 
 
 def _launch_fwd_chunk(
@@ -847,14 +913,18 @@ def _launch_fwd_chunk(
     scaling: float,
     extent: int,
     dummy_int: torch.Tensor,
+    *,
+    q_offset: int = 0,
+    q_len: int | None = None,
 ) -> None:
     batch_c, seq_len, num_heads, head_dim = q_c.shape
     num_kv_heads = k_c.shape[2]
+    eff_q_len = seq_len if q_len is None else q_len
     block_m, block_n, num_warps, num_stages = _select_fwd_tiles(head_dim, q_c.dtype)
     block_d = max(16, triton.next_power_of_2(head_dim))
     input_prec = "ieee" if q_c.dtype == torch.float32 else "tf32"
 
-    grid = (triton.cdiv(seq_len, block_m), batch_c * num_heads)
+    grid = (triton.cdiv(eff_q_len, block_m), batch_c * num_heads)
     _near_rel_attn_fwd_kernel[grid](
         q_c,
         k_c,
@@ -866,6 +936,8 @@ def _launch_fwd_chunk(
         out_c,
         lse_c,
         seq_len,
+        q_offset,
+        eff_q_len,
         num_heads,
         num_kv_heads,
         head_dim,
@@ -934,31 +1006,45 @@ class _NearRelativeAttention(torch.autograd.Function):
 
         if compact_rel:
             proj_rev = proj.flip(-1).contiguous()
-            b_chunk = _batch_chunk_size(batch, seq_len)
+            b_chunk, s_chunk = _chunk_schedule(batch, seq_len)
             d_rel = proj_rev.shape[0]
             for b0 in range(0, batch, b_chunk):
                 b1 = min(b0 + b_chunk, batch)
                 bc = b1 - b0
-                rel_c = rel_or_bias[b0:b1]
-                # [bc, S, H, d_rel] @ [d_rel, extent] -> contiguous [bc, S, H, extent]
-                bias_rev_c = torch.mm(rel_c.reshape(-1, d_rel).to(proj_rev.dtype), proj_rev).view(
-                    bc, seq_len, num_heads, extent
-                )
-                _launch_fwd_chunk(
-                    q_bshd[b0:b1],
-                    k_bshd[b0:b1],
-                    v_bshd[b0:b1],
-                    sinks_bsh[b0:b1],
-                    bias_rev_c,
-                    first_key[b0:b1] if first_key is not None else None,
-                    valid_key[b0:b1] if valid_key is not None else None,
-                    out[b0:b1],
-                    lse[b0:b1],
-                    scaling,
-                    extent,
-                    dummy_int,
-                )
-                del bias_rev_c
+                rel_b = rel_or_bias[b0:b1]
+                q_b = q_bshd[b0:b1]
+                k_b = k_bshd[b0:b1]
+                v_b = v_bshd[b0:b1]
+                sinks_b = sinks_bsh[b0:b1]
+                first_b = first_key[b0:b1] if first_key is not None else None
+                valid_b = valid_key[b0:b1] if valid_key is not None else None
+                out_b = out[b0:b1]
+                lse_b = lse[b0:b1]
+                for q0 in range(0, seq_len, s_chunk):
+                    q1 = min(q0 + s_chunk, seq_len)
+                    ql = q1 - q0
+                    rel_q = rel_b[:, q0:q1]
+                    # [bc, ql, H, d_rel] @ [d_rel, extent] -> contiguous [bc, ql, H, extent]
+                    bias_rev_c = torch.mm(rel_q.reshape(-1, d_rel).to(proj_rev.dtype), proj_rev).view(
+                        bc, ql, num_heads, extent
+                    )
+                    _launch_fwd_chunk(
+                        q_b,
+                        k_b,
+                        v_b,
+                        sinks_b,
+                        bias_rev_c,
+                        first_b,
+                        valid_b,
+                        out_b,
+                        lse_b,
+                        scaling,
+                        extent,
+                        dummy_int,
+                        q_offset=q0,
+                        q_len=ql,
+                    )
+                    del bias_rev_c
             saved_bias = rel_or_bias
             saved_proj = proj_rev
         else:
@@ -1057,7 +1143,7 @@ class _NearRelativeAttention(torch.autograd.Function):
         dummy_fp = torch.empty((1,), dtype=q_bshd.dtype, device=device)
         dummy_int = torch.empty((1,), dtype=torch.int32, device=device)
 
-        _near_rel_bwd_preprocess_kernel[(seq_len, batch * num_heads)](
+        _near_rel_bwd_preprocess_kernel[(triton.cdiv(seq_len, _PREPROC_BLOCK_Q), batch * num_heads)](
             out,
             grad_out,
             lse,
@@ -1076,12 +1162,12 @@ class _NearRelativeAttention(torch.autograd.Function):
             sinks_bsh.stride(2),
             HAS_DLSE=grad_lse is not None,
             NEED_DSINK=need_dsink,
+            BLOCK_Q=_PREPROC_BLOCK_Q,
             BLOCK_D=block_d,
             num_warps=4,
         )
 
         dq_bm, dq_bn, dq_warps, dq_stages = _select_bwd_dq_tiles(head_dim, q_bshd.dtype)
-        dkv_bm, dkv_bn, dkv_warps, dkv_stages = _select_bwd_dkv_tiles(head_dim, q_bshd.dtype)
         input_prec = "ieee" if q_bshd.dtype == torch.float32 else "tf32"
         need_dbias = need_drel_or_bias or (compact_rel and need_dproj)
 
@@ -1107,141 +1193,171 @@ class _NearRelativeAttention(torch.autograd.Function):
             grad_proj_rev = (
                 torch.zeros((d_rel, extent), dtype=torch.float32, device=device) if need_dproj else None
             )
-            b_chunk = _batch_chunk_size(batch, seq_len)
+            b_chunk, s_chunk = _chunk_schedule(batch, seq_len)
             proj_rev_t = saved_proj.t()
             for b0 in range(0, batch, b_chunk):
                 b1 = min(b0 + b_chunk, batch)
                 bc = b1 - b0
-                rel_c = saved_bias[b0:b1]
-                bias_rev_c = torch.mm(rel_c.reshape(-1, d_rel).to(saved_proj.dtype), saved_proj).view(
-                    bc, seq_len, num_heads, extent
-                )
-                if need_dbias:
-                    if has_first:
-                        dbias_rev_c = torch.zeros(
-                            (bc, seq_len, num_heads, extent), dtype=saved_proj.dtype, device=device
-                        )
-                    else:
-                        dbias_rev_c = torch.empty(
-                            (bc, seq_len, num_heads, extent), dtype=saved_proj.dtype, device=device
-                        )
-                        prefix = min(seq_len, extent - 1)
-                        if prefix > 0:
-                            dbias_rev_c[:, :prefix].zero_()
-                else:
-                    dbias_rev_c = dummy_fp
-
+                rel_b = saved_bias[b0:b1]
+                q_b = q_bshd[b0:b1]
+                k_b = k_bshd[b0:b1]
+                v_b = v_bshd[b0:b1]
+                go_b = grad_out[b0:b1]
+                lse_b = lse[b0:b1]
+                delta_b = delta[b0:b1]
+                dq_b = dq[b0:b1] if dq is not None else dummy_fp
+                dk_b = dk[b0:b1] if dk is not None else dummy_fp
+                dv_b = dv[b0:b1] if dv is not None else dummy_fp
                 first_c = first_key[b0:b1] if has_first else dummy_int
                 valid_c = valid_key[b0:b1] if has_valid else dummy_int
 
-                if need_dq or need_dbias:
-                    _near_rel_attn_bwd_dq_kernel[(triton.cdiv(seq_len, dq_bm), bc * num_heads)](
-                        q_bshd[b0:b1],
-                        k_bshd[b0:b1],
-                        v_bshd[b0:b1],
-                        grad_out[b0:b1],
-                        lse[b0:b1],
-                        delta[b0:b1],
-                        bias_rev_c,
-                        first_c,
-                        valid_c,
-                        dq[b0:b1] if dq is not None else dummy_fp,
-                        dbias_rev_c,
-                        seq_len,
-                        num_heads,
-                        num_kv_heads,
-                        head_dim,
-                        extent,
-                        float(scaling),
-                        q_bshd.stride(0),
-                        q_bshd.stride(1),
-                        q_bshd.stride(2),
-                        k_bshd.stride(0),
-                        k_bshd.stride(1),
-                        k_bshd.stride(2),
-                        v_bshd.stride(0),
-                        v_bshd.stride(1),
-                        v_bshd.stride(2),
-                        grad_out.stride(0),
-                        grad_out.stride(1),
-                        grad_out.stride(2),
-                        bias_rev_c.stride(0),
-                        bias_rev_c.stride(1),
-                        bias_rev_c.stride(2),
-                        first_c.stride(0) if has_first else 0,
-                        valid_c.stride(0) if has_valid else 0,
-                        BLOCK_M=dq_bm,
-                        BLOCK_N=dq_bn,
-                        BLOCK_D=block_d,
-                        NEED_DQ=need_dq,
-                        NEED_DBIAS=need_dbias,
-                        HAS_FIRST=has_first,
-                        HAS_VALID=has_valid,
-                        INPUT_PREC=input_prec,
-                        num_warps=dq_warps,
-                        num_stages=dq_stages,
+                for q0 in range(0, seq_len, s_chunk):
+                    q1 = min(q0 + s_chunk, seq_len)
+                    ql = q1 - q0
+                    # For dK/dV on keys [q0, q1), queries up to min(seq_len, q1 + extent - 1) can attend to them.
+                    q_b1 = min(seq_len, q1 + extent - 1) if (need_dk or need_dv) else q1
+                    q_blen = q_b1 - q0
+                    rel_q = rel_b[:, q0:q_b1]
+                    bias_rev_c = torch.mm(rel_q.reshape(-1, d_rel).to(saved_proj.dtype), saved_proj).view(
+                        bc, q_blen, num_heads, extent
                     )
 
-                if need_dk or need_dv:
-                    _near_rel_attn_bwd_dkv_kernel[(triton.cdiv(seq_len, dkv_bn), bc * num_kv_heads)](
-                        q_bshd[b0:b1],
-                        k_bshd[b0:b1],
-                        v_bshd[b0:b1],
-                        grad_out[b0:b1],
-                        lse[b0:b1],
-                        delta[b0:b1],
-                        bias_rev_c,
-                        first_c,
-                        valid_c,
-                        dk[b0:b1] if dk is not None else dummy_fp,
-                        dv[b0:b1] if dv is not None else dummy_fp,
-                        seq_len,
-                        num_heads,
-                        num_kv_heads,
-                        head_dim,
-                        extent,
-                        float(scaling),
-                        q_bshd.stride(0),
-                        q_bshd.stride(1),
-                        q_bshd.stride(2),
-                        k_bshd.stride(0),
-                        k_bshd.stride(1),
-                        k_bshd.stride(2),
-                        v_bshd.stride(0),
-                        v_bshd.stride(1),
-                        v_bshd.stride(2),
-                        grad_out.stride(0),
-                        grad_out.stride(1),
-                        grad_out.stride(2),
-                        bias_rev_c.stride(0),
-                        bias_rev_c.stride(1),
-                        bias_rev_c.stride(2),
-                        first_c.stride(0) if has_first else 0,
-                        valid_c.stride(0) if has_valid else 0,
-                        BLOCK_M=dkv_bm,
-                        BLOCK_N=dkv_bn,
-                        BLOCK_D=block_d,
-                        NEED_DK=need_dk,
-                        NEED_DV=need_dv,
-                        HAS_FIRST=has_first,
-                        HAS_VALID=has_valid,
-                        INPUT_PREC=input_prec,
-                        num_warps=dkv_warps,
-                        num_stages=dkv_stages,
-                    )
-                del bias_rev_c
-
-                if need_dbias:
-                    dbias_flat = dbias_rev_c.view(-1, extent)
-                    if need_drel_or_bias:
-                        if grad_rel.dtype == saved_proj.dtype:
-                            torch.mm(dbias_flat, proj_rev_t, out=grad_rel[b0:b1].view(-1, d_rel))
+                    if need_dbias:
+                        if has_first:
+                            dbias_rev_c = torch.zeros(
+                                (bc, ql, num_heads, extent), dtype=saved_proj.dtype, device=device
+                            )
                         else:
-                            grad_rel[b0:b1].view(-1, d_rel).copy_(torch.mm(dbias_flat, proj_rev_t))
-                    if need_dproj:
-                        rel_flat = rel_c.reshape(-1, d_rel).to(dbias_flat.dtype)
-                        grad_proj_rev.add_(torch.mm(rel_flat.t(), dbias_flat).float())
-                    del dbias_rev_c
+                            dbias_rev_c = torch.empty(
+                                (bc, ql, num_heads, extent), dtype=saved_proj.dtype, device=device
+                            )
+                            if q0 < extent - 1:
+                                prefix = min(ql, extent - 1 - q0)
+                                if prefix > 0:
+                                    dbias_rev_c[:, :prefix].zero_()
+                    else:
+                        dbias_rev_c = dummy_fp
+
+                    if need_dq or need_dbias:
+                        _near_rel_attn_bwd_dq_kernel[(triton.cdiv(ql, dq_bm), bc * num_heads)](
+                            q_b,
+                            k_b,
+                            v_b,
+                            go_b,
+                            lse_b,
+                            delta_b,
+                            bias_rev_c,
+                            first_c,
+                            valid_c,
+                            dq_b,
+                            dbias_rev_c,
+                            seq_len,
+                            q0,
+                            ql,
+                            num_heads,
+                            num_kv_heads,
+                            head_dim,
+                            extent,
+                            float(scaling),
+                            q_bshd.stride(0),
+                            q_bshd.stride(1),
+                            q_bshd.stride(2),
+                            k_bshd.stride(0),
+                            k_bshd.stride(1),
+                            k_bshd.stride(2),
+                            v_bshd.stride(0),
+                            v_bshd.stride(1),
+                            v_bshd.stride(2),
+                            grad_out.stride(0),
+                            grad_out.stride(1),
+                            grad_out.stride(2),
+                            bias_rev_c.stride(0),
+                            bias_rev_c.stride(1),
+                            bias_rev_c.stride(2),
+                            first_c.stride(0) if has_first else 0,
+                            valid_c.stride(0) if has_valid else 0,
+                            BLOCK_M=dq_bm,
+                            BLOCK_N=dq_bn,
+                            BLOCK_D=block_d,
+                            NEED_DQ=need_dq,
+                            NEED_DBIAS=need_dbias,
+                            HAS_FIRST=has_first,
+                            HAS_VALID=has_valid,
+                            INPUT_PREC=input_prec,
+                            num_warps=dq_warps,
+                            num_stages=dq_stages,
+                        )
+
+                    if need_dk or need_dv:
+                        dkv_bm, dkv_bn, dkv_warps, dkv_stages = _select_bwd_dkv_tiles(
+                            head_dim, q_bshd.dtype, total_tokens=bc * ql
+                        )
+                        _near_rel_attn_bwd_dkv_kernel[(triton.cdiv(ql, dkv_bn), bc * num_kv_heads)](
+                            q_b,
+                            k_b,
+                            v_b,
+                            go_b,
+                            lse_b,
+                            delta_b,
+                            bias_rev_c,
+                            first_c,
+                            valid_c,
+                            dk_b,
+                            dv_b,
+                            seq_len,
+                            q0,
+                            ql,
+                            q0,
+                            q_b1,
+                            num_heads,
+                            num_kv_heads,
+                            head_dim,
+                            extent,
+                            float(scaling),
+                            q_bshd.stride(0),
+                            q_bshd.stride(1),
+                            q_bshd.stride(2),
+                            k_bshd.stride(0),
+                            k_bshd.stride(1),
+                            k_bshd.stride(2),
+                            v_bshd.stride(0),
+                            v_bshd.stride(1),
+                            v_bshd.stride(2),
+                            grad_out.stride(0),
+                            grad_out.stride(1),
+                            grad_out.stride(2),
+                            bias_rev_c.stride(0),
+                            bias_rev_c.stride(1),
+                            bias_rev_c.stride(2),
+                            first_c.stride(0) if has_first else 0,
+                            valid_c.stride(0) if has_valid else 0,
+                            BLOCK_M=dkv_bm,
+                            BLOCK_N=dkv_bn,
+                            BLOCK_D=block_d,
+                            NEED_DK=need_dk,
+                            NEED_DV=need_dv,
+                            HAS_FIRST=has_first,
+                            HAS_VALID=has_valid,
+                            INPUT_PREC=input_prec,
+                            num_warps=dkv_warps,
+                            num_stages=dkv_stages,
+                        )
+                    del bias_rev_c
+
+                    if need_dbias:
+                        dbias_flat = dbias_rev_c.view(-1, extent)
+                        if need_drel_or_bias:
+                            out_slice = grad_rel[b0:b1, q0:q1]
+                            if out_slice.is_contiguous() and grad_rel.dtype == saved_proj.dtype:
+                                torch.mm(dbias_flat, proj_rev_t, out=out_slice.view(-1, d_rel))
+                            else:
+                                out_slice.copy_(
+                                    torch.mm(dbias_flat, proj_rev_t).view(bc, ql, num_heads, d_rel)
+                                )
+                        if need_dproj:
+                            rel_flat = rel_b[:, q0:q1].reshape(-1, d_rel).to(dbias_flat.dtype)
+                            grad_proj_rev.add_(torch.mm(rel_flat.t(), dbias_flat).float())
+                        del dbias_rev_c
 
             grad_rel_or_bias = grad_rel
             grad_proj = grad_proj_rev.flip(-1).to(proj_dtype) if need_dproj else None
@@ -1271,6 +1387,8 @@ class _NearRelativeAttention(torch.autograd.Function):
                     valid_key,
                     dq if dq is not None else dummy_fp,
                     dbias_rev,
+                    seq_len,
+                    0,
                     seq_len,
                     num_heads,
                     num_kv_heads,
@@ -1307,6 +1425,9 @@ class _NearRelativeAttention(torch.autograd.Function):
                 )
 
             if need_dk or need_dv:
+                dkv_bm, dkv_bn, dkv_warps, dkv_stages = _select_bwd_dkv_tiles(
+                    head_dim, q_bshd.dtype, total_tokens=batch * seq_len
+                )
                 _near_rel_attn_bwd_dkv_kernel[(triton.cdiv(seq_len, dkv_bn), batch * num_kv_heads)](
                     q_bshd,
                     k_bshd,
@@ -1319,6 +1440,10 @@ class _NearRelativeAttention(torch.autograd.Function):
                     valid_key,
                     dk if dk is not None else dummy_fp,
                     dv if dv is not None else dummy_fp,
+                    seq_len,
+                    0,
+                    seq_len,
+                    0,
                     seq_len,
                     num_heads,
                     num_kv_heads,
@@ -1358,6 +1483,171 @@ class _NearRelativeAttention(torch.autograd.Function):
             grad_proj = None
 
         return dq, dk, dv, d_sinks, grad_rel_or_bias, grad_proj, None, None, None, None, None
+
+
+class _SplitFA3FarAndMerge(torch.autograd.Function):
+    """Hopper SM90 exact split-FA3 far-causal attention + online-LSE merge.
+
+    Uses the exact identity: for far keys ``j`` with full softmax weight ``P_total(j) = w_far * P_far(j)``,
+    passing ``dout = w_far * grad_out[:, extent:]`` and ``out = out_merged[:, extent:]`` into FA3's backward
+    computes ``D_i = dot(w_far * grad_out, out_merged) = dot(do_far, o_far) - dlse_far``, yielding algebraically
+    exact ``dQ_far, dK_far, dV_far`` without requiring FA3 to accept ``grad_lse`` directly!"""
+
+    @staticmethod
+    def forward(
+        ctx,
+        o_near: torch.Tensor,
+        lse_near: torch.Tensor,
+        q_far: torch.Tensor,
+        k_far: torch.Tensor,
+        v_far: torch.Tensor,
+        scaling: float,
+        far_offset: int,
+    ) -> torch.Tensor:
+        fwd_out = _fa3_interface._flash_attn_forward(
+            q_far,
+            k_far,
+            v_far,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            float(scaling),
+            True,
+            (-1, -1),
+            0.0,
+            1,
+            False,
+            False,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            0,
+            0,
+            None,
+            0,
+        )
+        o_far, lse_far = fwd_out[0], fwd_out[1]
+        batch, seq_len, num_heads, head_dim = o_near.shape
+        out = torch.empty((batch, seq_len, num_heads, head_dim), dtype=o_near.dtype, device=o_near.device)
+        block_d = max(16, triton.next_power_of_2(head_dim))
+        _merge_far_near_fwd_kernel[(seq_len, batch * num_heads)](
+            o_near,
+            lse_near,
+            o_far,
+            lse_far,
+            out,
+            seq_len,
+            far_offset,
+            num_heads,
+            head_dim,
+            o_near.stride(0),
+            o_near.stride(1),
+            o_near.stride(2),
+            o_far.stride(0),
+            o_far.stride(1),
+            o_far.stride(2),
+            lse_near.stride(0),
+            lse_near.stride(1),
+            lse_far.stride(0),
+            lse_far.stride(1),
+            BLOCK_D=block_d,
+            num_warps=4,
+        )
+        ctx.save_for_backward(o_near, lse_near, o_far, lse_far, out, q_far, k_far, v_far)
+        ctx.scaling = float(scaling)
+        ctx.far_offset = far_offset
+        return out
+
+    @staticmethod
+    @once_differentiable
+    def backward(ctx, grad_out: torch.Tensor):
+        o_near, lse_near, o_far, lse_far, out_merged, q_far, k_far, v_far = ctx.saved_tensors
+        far_offset = ctx.far_offset
+        scaling = ctx.scaling
+        batch, seq_len, num_heads, head_dim = o_near.shape
+        far_len = seq_len - far_offset
+        device = o_near.device
+        grad_out = grad_out.contiguous()
+
+        do_near = torch.empty_like(o_near)
+        dlse_near = torch.empty((batch, num_heads, seq_len), dtype=torch.float32, device=device)
+        do_far = torch.empty((batch, far_len, num_heads, head_dim), dtype=o_far.dtype, device=device)
+        dlse_far_unused = torch.empty((batch, num_heads, far_len), dtype=torch.float32, device=device)
+
+        block_d = max(16, triton.next_power_of_2(head_dim))
+        _merge_far_near_bwd_kernel[(seq_len, batch * num_heads)](
+            o_near,
+            lse_near,
+            o_far,
+            lse_far,
+            grad_out,
+            do_near,
+            dlse_near,
+            do_far,
+            dlse_far_unused,
+            seq_len,
+            far_offset,
+            num_heads,
+            head_dim,
+            o_near.stride(0),
+            o_near.stride(1),
+            o_near.stride(2),
+            o_far.stride(0),
+            o_far.stride(1),
+            o_far.stride(2),
+            lse_near.stride(0),
+            lse_near.stride(1),
+            lse_far.stride(0),
+            lse_far.stride(1),
+            grad_out.stride(0),
+            grad_out.stride(1),
+            grad_out.stride(2),
+            BLOCK_D=block_d,
+            num_warps=4,
+        )
+
+        dq_far = torch.empty_like(q_far)
+        dk_far = torch.empty_like(k_far)
+        dv_far = torch.empty_like(v_far)
+        out_far_merged = out_merged[:, far_offset:, :, :].contiguous()
+        _fa3_interface._flash_attn_backward(
+            do_far,
+            q_far,
+            k_far,
+            v_far,
+            out_far_merged,
+            lse_far,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            dq_far,
+            dk_far,
+            dv_far,
+            scaling,
+            True,
+            (-1, -1),
+            0.0,
+            False,
+            0,
+        )
+        return do_near, dlse_near, dq_far, dk_far, dv_far, None, None
 
 
 @torch.compiler.disable
@@ -1405,9 +1695,9 @@ def split_fa4_full_relative_attention(
     extent: int,
 ) -> torch.Tensor:
     """Full causal attention for unpadded single-document rows with ``seq_len > extent``:
-    - Near window ``[q - extent + 1, q]`` + fused per-query sinks on Blackwell Triton BSHD kernel.
-    - Far causal ``[0, q - extent]`` (zero relative bias!) on FA4 SM100 CuTe DSL (``return_lse=True``).
-    - Merged via exact online-LSE Triton forward + analytical backward (feeding ``dlse`` into both branches)."""
+    - Near window ``[q - extent + 1, q]`` + fused per-query sinks on Triton BSHD kernel.
+    - Far causal ``[0, q - extent]`` (zero relative bias!) on FA4 SM100 CuTe DSL or FA3 SM90 Hopper.
+    - Merged via exact online-LSE Triton forward + analytical backward."""
     seq_len = q_bshd.shape[1]
     if seq_len <= extent:
         return near_relative_attention(
@@ -1421,8 +1711,8 @@ def split_fa4_full_relative_attention(
             extent=extent,
             return_lse=False,
         )
-    if _fa4_flash_attn_func is None:
-        raise RuntimeError("split_fa4_full_relative_attention requires flash_attn.cute (FA4)")
+    if not fa4_available():
+        raise RuntimeError("split_fa4_full_relative_attention requires flash_attn.cute (FA4) or flash_attn_interface (FA3)")
 
     o_near, lse_near = near_relative_attention(
         q_bshd,
@@ -1438,22 +1728,24 @@ def split_fa4_full_relative_attention(
     q_far = q_bshd[:, extent:, :, :].contiguous()
     k_far = k_bshd[:, :-extent, :, :].contiguous()
     v_far = v_bshd[:, :-extent, :, :].contiguous()
-    o_far, lse_far = _fa4_flash_attn_func(
-        q_far,
-        k_far,
-        v_far,
-        softmax_scale=scaling,
-        causal=True,
-        return_lse=True,
-    )
-    return _MergeFarNearAttn.apply(o_near, lse_near, o_far, lse_far, extent)
+    if _fa4_flash_attn_func is not None:
+        o_far, lse_far = _fa4_flash_attn_func(
+            q_far,
+            k_far,
+            v_far,
+            softmax_scale=scaling,
+            causal=True,
+            return_lse=True,
+        )
+        return _MergeFarNearAttn.apply(o_near, lse_near, o_far, lse_far, extent)
+    return _SplitFA3FarAndMerge.apply(o_near, lse_near, q_far, k_far, v_far, scaling, extent)
 
 
 def warm_inkling2_attention_kernels(
     device: torch.device,
     specs: set[tuple[torch.dtype, int, int, int, int, int, float, bool]],
 ) -> None:
-    """Pre-compile Near-1024 Triton (forward + preprocess + bwd_dq + bwd_dkv), Merge, and FA4 kernels at load time.
+    """Pre-compile Near-1024 Triton (forward + preprocess + bwd_dq + bwd_dkv), Merge, and FA4/FA3 kernels at load time.
     Each spec is ``(dtype, num_heads, num_kv_heads, head_dim, d_rel, extent, scaling, is_full)``."""
     if device.type != "cuda" or not specs:
         return
@@ -1473,8 +1765,66 @@ def warm_inkling2_attention_kernels(
             )
             inputs = (q, k, v, sinks, rel) if sinks_grad else (q, k, v, rel)
             torch.autograd.grad(out, inputs, torch.ones_like(out))
+            # Also pre-compile the large-batch dKV specialization (BLOCK_N=128) when head_dim > 64.
+            if head_dim > 64 and dtype != torch.float32 and sinks_grad:
+                block_d = max(16, triton.next_power_of_2(head_dim))
+                dummy_int = torch.zeros((1,), dtype=torch.int32, device=device)
+                dummy_lse = torch.zeros((1, heads, seq), dtype=torch.float32, device=device)
+                dummy_bias = torch.zeros((1, seq, heads, extent), dtype=dtype, device=device)
+                dk = torch.empty_like(k)
+                dv = torch.empty_like(v)
+                _near_rel_attn_bwd_dkv_kernel[(1, kv_heads)](
+                    q,
+                    k,
+                    v,
+                    out,
+                    dummy_lse,
+                    dummy_lse,
+                    dummy_bias,
+                    dummy_int,
+                    dummy_int,
+                    dk,
+                    dv,
+                    seq,
+                    0,
+                    seq,
+                    0,
+                    seq,
+                    heads,
+                    kv_heads,
+                    head_dim,
+                    extent,
+                    float(scaling),
+                    q.stride(0),
+                    q.stride(1),
+                    q.stride(2),
+                    k.stride(0),
+                    k.stride(1),
+                    k.stride(2),
+                    v.stride(0),
+                    v.stride(1),
+                    v.stride(2),
+                    out.stride(0),
+                    out.stride(1),
+                    out.stride(2),
+                    dummy_bias.stride(0),
+                    dummy_bias.stride(1),
+                    dummy_bias.stride(2),
+                    0,
+                    0,
+                    BLOCK_M=64,
+                    BLOCK_N=128,
+                    BLOCK_D=block_d,
+                    NEED_DK=True,
+                    NEED_DV=True,
+                    HAS_FIRST=False,
+                    HAS_VALID=False,
+                    INPUT_PREC="tf32",
+                    num_warps=8,
+                    num_stages=2,
+                )
 
-        if is_full and _fa4_flash_attn_func is not None and dtype in (torch.bfloat16, torch.float16):
+        if is_full and fa4_available() and dtype in (torch.bfloat16, torch.float16):
             seq_full = extent + 128
             for sinks_grad in (True, False):
                 q = torch.zeros((1, seq_full, heads, head_dim), dtype=dtype, device=device, requires_grad=True)

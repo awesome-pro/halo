@@ -14,6 +14,17 @@ _BLOCK_H = 1024
 _SMALL_INDEX_ROWS = 16
 
 
+def _select_block_h(hidden: int) -> int:
+    """Pick an exact-dividing power-of-two column tile to avoid wasted masked lanes (e.g. 2304 = 9 x 256)."""
+    if hidden % 1024 == 0:
+        return 1024
+    if hidden % 512 == 0:
+        return 512
+    if hidden % 256 == 0:
+        return 256
+    return _BLOCK_H
+
+
 # ``n_src`` (the dispatch's sorted-row count) changes every step; see ``fused_glu._glu_fwd_kernel``.
 @triton.jit(do_not_specialize=["n_src"])
 def _gather_reduce_kernel(
@@ -72,6 +83,31 @@ def _weighted_unpermute_bwd_kernel(
         tl.store(grad_weight_ptr + row, tl.sum(dot, axis=0))
 
 
+@triton.jit(do_not_specialize=["n_sorted", "grad_out_stride"])
+def _weighted_unpermute_bwd_noweight_kernel(
+    grad_out_ptr,
+    weight_ptr,
+    inv_map_ptr,
+    grad_expert_ptr,
+    n_sorted,
+    hidden,
+    grad_out_stride,
+    TOP_K: tl.constexpr,
+    BLOCK_H: tl.constexpr,
+):
+    """Token-centric backward when routing weights are frozen: reads ``grad_out[tok]`` once into registers instead
+    of ``TOP_K`` scattered random reads across sorted rows."""
+    tok = tl.program_id(0).to(tl.int64)
+    cols = tl.program_id(1) * BLOCK_H + tl.arange(0, BLOCK_H)
+    col_mask = cols < hidden
+    grad = tl.load(grad_out_ptr + tok * grad_out_stride + cols, mask=col_mask, other=0.0).to(tl.float32)
+    for k in tl.static_range(TOP_K):
+        dst_row = tl.load(inv_map_ptr + tok * TOP_K + k).to(tl.int64)
+        if dst_row < n_sorted:
+            w = tl.load(weight_ptr + dst_row).to(tl.float32)
+            tl.store(grad_expert_ptr + dst_row * hidden + cols, grad * w, mask=col_mask)
+
+
 def build_inv_map(sorted_token_idx: torch.Tensor, recv_N: int, width: int) -> torch.Tensor:
     """``inv_map[r, j]`` = the j-th sorted position whose recv token is ``r``, padded to ``width`` cols with sentinel
     ``N_sorted``. Sync-free (stable argsort + cumulative counts, no host round-trip)."""
@@ -97,7 +133,8 @@ def _gather_reduce(src: torch.Tensor, inv_map: torch.Tensor, weight: torch.Tenso
     if n_out == 0:
         return out
     src = src.contiguous()
-    grid = (n_out, triton.cdiv(hidden, _BLOCK_H))
+    block_h = _select_block_h(hidden)
+    grid = (n_out, triton.cdiv(hidden, block_h))
     _gather_reduce_kernel[grid](
         src,
         weight.contiguous() if weight is not None else src,
@@ -107,7 +144,7 @@ def _gather_reduce(src: torch.Tensor, inv_map: torch.Tensor, weight: torch.Tenso
         hidden,
         TOP_K=top_k,
         HAS_WEIGHT=weight is not None,
-        BLOCK_H=_BLOCK_H,
+        BLOCK_H=block_h,
     )
     return out
 
@@ -151,12 +188,17 @@ class MoEWeightedUnpermute(torch.autograd.Function):
         # The backward kernel indexes both by row with unit strides.
         expert_out, weights = expert_out.contiguous(), weights.contiguous()
         ctx.weight_grad = ctx.needs_input_grad[1]
-        ctx.save_for_backward(expert_out if ctx.weight_grad else None, weights, sorted_token_idx.contiguous())
+        ctx.save_for_backward(
+            expert_out if ctx.weight_grad else None,
+            weights,
+            sorted_token_idx.contiguous(),
+            inv_map.contiguous() if not ctx.weight_grad else None,
+        )
         return gather_reduce_rows(expert_out, inv_map, weights)
 
     @staticmethod
     def backward(ctx, grad_out):
-        expert_out, weights, sorted_token_idx = ctx.saved_tensors
+        expert_out, weights, sorted_token_idx, inv_map = ctx.saved_tensors
         if not grad_out.is_cuda:
             gathered = grad_out.index_select(0, sorted_token_idx)
             grad_expert = gathered * weights.unsqueeze(-1).to(gathered.dtype)
@@ -171,22 +213,37 @@ class MoEWeightedUnpermute(torch.autograd.Function):
         if grad_out.stride(-1) != 1:
             grad_out = grad_out.contiguous()
         grad_expert = torch.empty((n_sorted, hidden), device=grad_out.device, dtype=grad_out.dtype)
-        grad_weights = torch.empty(n_sorted if ctx.weight_grad else 0, device=grad_out.device, dtype=torch.float32)
+        block_h = _select_block_h(hidden)
+        if not ctx.weight_grad:
+            if n_sorted and inv_map is not None:
+                n_tokens, top_k = inv_map.shape
+                _weighted_unpermute_bwd_noweight_kernel[(n_tokens, triton.cdiv(hidden, block_h))](
+                    grad_out,
+                    weights,
+                    inv_map,
+                    grad_expert,
+                    n_sorted,
+                    hidden,
+                    grad_out.stride(0),
+                    TOP_K=top_k,
+                    BLOCK_H=block_h,
+                )
+            return grad_expert, None, None, None
+        grad_weights = torch.empty(n_sorted, device=grad_out.device, dtype=torch.float32)
         if n_sorted:
             _weighted_unpermute_bwd_kernel[(n_sorted,)](
                 grad_out,
-                # Unread without the weight gradient; grad_expert has expert_out's dtype, so the binary is the same.
-                expert_out if ctx.weight_grad else grad_expert,
+                expert_out,
                 weights,
                 sorted_token_idx,
                 grad_expert,
                 grad_weights,
                 hidden,
                 grad_out.stride(0),
-                int(ctx.weight_grad),
-                BLOCK_H=_BLOCK_H,
+                1,
+                BLOCK_H=block_h,
             )
-        return grad_expert, grad_weights.to(weights.dtype) if ctx.weight_grad else None, None, None
+        return grad_expert, grad_weights.to(weights.dtype), None, None
 
 
 class MoEExpertBiasGather(torch.autograd.Function):
@@ -220,6 +277,8 @@ def warm_permute_kernels(num_tokens: int, hidden: int, top_k: int, device: torch
     permuted = MoEGatherPermute.apply(tokens, sorted_token_idx, inv_map)
     unpermuted = MoEWeightedUnpermute.apply(expert_out, weights, sorted_token_idx, inv_map)
     torch.autograd.grad(permuted.sum() + unpermuted.sum(), (tokens, expert_out, weights))
+    unpermuted_frozen = MoEWeightedUnpermute.apply(expert_out, weights.detach(), sorted_token_idx, inv_map)
+    torch.autograd.grad(unpermuted_frozen.sum(), (expert_out,))
     _warm_index_select(hidden, device, dtype)
 
 

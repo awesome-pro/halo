@@ -1152,6 +1152,109 @@ def _message_gate_up_blend_bwd_kernel(
         tl.store(dmg_ptr + out_offs, dmg.to(dmg_ptr.dtype.element_ty), mask=mn_mask)
 
 
+@triton.jit(
+    do_not_specialize=[
+        "n_rows",
+        "hidden",
+        "rank",
+        "stride_h",
+        "stride_m",
+        "stride_g",
+        "stride_wfg",
+        "stride_wmg",
+        "stride_dy",
+    ]
+)
+def _message_gate_up_blend_bwd_fused_dg_kernel(
+    h_ptr,
+    m_ptr,
+    g_ptr,
+    wfg_ptr,
+    wmg_ptr,
+    dy_ptr,
+    dh_ptr,
+    dm_ptr,
+    dg_ptr,
+    n_rows,
+    hidden,
+    rank,
+    stride_h,
+    stride_m,
+    stride_g,
+    stride_wfg,
+    stride_wmg,
+    stride_dy,
+    NEED_H: tl.constexpr,
+    NEED_M: tl.constexpr,
+    BLOCK_M: tl.constexpr,
+    BLOCK_N: tl.constexpr,
+    BLOCK_K: tl.constexpr,
+    USE_BF16_DOT: tl.constexpr,
+):
+    # Single-pass fused backward: keeps g [BLOCK_M, BLOCK_K] and fp32 dg_acc [BLOCK_M, BLOCK_K] in registers while
+    # streaming across hidden in BLOCK_N tiles — eliminates both [T, H] dfg/dmg HBM buffers and two cuBLAS GEMMs.
+    pid_m = tl.program_id(0)
+    m_offs = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
+    k_offs = tl.arange(0, BLOCK_K)
+    m_mask = m_offs < n_rows
+    k_mask = k_offs < rank
+    m_offs64 = m_offs.to(tl.int64)
+    k_offs64 = k_offs.to(tl.int64)
+
+    dot_ty = tl.bfloat16 if USE_BF16_DOT else tl.float32
+    prec: tl.constexpr = "tf32" if USE_BF16_DOT else "ieee"
+
+    g = tl.load(
+        g_ptr + m_offs64[:, None] * stride_g + k_offs64[None, :],
+        mask=m_mask[:, None] & k_mask[None, :],
+        other=0.0,
+    ).to(dot_ty)
+    dg_acc = tl.zeros((BLOCK_M, BLOCK_K), dtype=tl.float32)
+
+    for n_start in range(0, hidden, BLOCK_N):
+        n_offs = n_start + tl.arange(0, BLOCK_N)
+        n_mask = n_offs < hidden
+        mn_mask = m_mask[:, None] & n_mask[None, :]
+        n_offs64 = n_offs.to(tl.int64)
+
+        wfg = tl.load(
+            wfg_ptr + n_offs64[:, None] * stride_wfg + k_offs64[None, :],
+            mask=n_mask[:, None] & k_mask[None, :],
+            other=0.0,
+        ).to(dot_ty)
+        wmg = tl.load(
+            wmg_ptr + n_offs64[:, None] * stride_wmg + k_offs64[None, :],
+            mask=n_mask[:, None] & k_mask[None, :],
+            other=0.0,
+        ).to(dot_ty)
+
+        fg = tl.dot(g, tl.trans(wfg), input_precision=prec)
+        mg = tl.dot(g, tl.trans(wmg), input_precision=prec)
+        th_fg = _tanh(fg)
+        th_mg = _tanh(mg)
+
+        dy = tl.load(dy_ptr + m_offs64[:, None] * stride_dy + n_offs64[None, :], mask=mn_mask, other=0.0).to(tl.float32)
+        out_offs = m_offs64[:, None] * hidden + n_offs64[None, :]
+
+        if NEED_H:
+            tl.store(dh_ptr + out_offs, (dy * (1.0 - th_fg)).to(dh_ptr.dtype.element_ty), mask=mn_mask)
+        if NEED_M:
+            tl.store(dm_ptr + out_offs, (dy * th_mg).to(dm_ptr.dtype.element_ty), mask=mn_mask)
+
+        h = tl.load(h_ptr + m_offs64[:, None] * stride_h + n_offs64[None, :], mask=mn_mask, other=0.0).to(tl.float32)
+        m = tl.load(m_ptr + m_offs64[:, None] * stride_m + n_offs64[None, :], mask=mn_mask, other=0.0).to(tl.float32)
+        dfg = tl.where(mn_mask, -dy * h * (1.0 - th_fg * th_fg), 0.0).to(dot_ty)
+        dmg = tl.where(mn_mask, dy * m * (1.0 - th_mg * th_mg), 0.0).to(dot_ty)
+        dg_acc += tl.dot(dfg, wfg, input_precision=prec)
+        dg_acc += tl.dot(dmg, wmg, input_precision=prec)
+
+    tl.store(
+        dg_ptr + m_offs64[:, None] * rank + k_offs64[None, :],
+        dg_acc.to(dg_ptr.dtype.element_ty),
+        mask=m_mask[:, None] & k_mask[None, :],
+    )
+
+
 class _FusedMessageGateUpBlend(torch.autograd.Function):
     @staticmethod
     def forward(
@@ -1226,9 +1329,45 @@ class _FusedMessageGateUpBlend(torch.autograd.Function):
         dot_dtype = torch.bfloat16 if use_bf16_dot else torch.float32
         dh = torch.empty(in_shape, dtype=h_2d.dtype, device=h_2d.device) if need_h else None
         dm = torch.empty(in_shape, dtype=m_2d.dtype, device=m_2d.device) if need_m else None
-        dfg_buf = torch.empty((n_rows, hidden), dtype=dot_dtype, device=h_2d.device) if need_g else None
-        dmg_buf = torch.empty((n_rows, hidden), dtype=dot_dtype, device=h_2d.device) if need_g else None
         dummy_f = torch.empty((1,), dtype=dot_dtype, device=h_2d.device)
+
+        if need_g:
+            dg = torch.empty(g_shape, dtype=g_2d.dtype, device=h_2d.device)
+            if not use_bf16_dot or n_rows <= 2048:
+                fused_bm = 16
+            elif n_rows <= 8192 or block_k > 64:
+                fused_bm = 32
+            else:
+                fused_bm = 64
+            fused_warps = 8 if (use_bf16_dot and fused_bm >= 64) else 4
+            _message_gate_up_blend_bwd_fused_dg_kernel[(triton.cdiv(n_rows, fused_bm),)](
+                h_2d,
+                m_2d,
+                g_2d,
+                wfg_c,
+                wmg_c,
+                dy_2d,
+                dh if dh is not None else dummy_f,
+                dm if dm is not None else dummy_f,
+                dg,
+                n_rows,
+                hidden,
+                rank,
+                stride_h,
+                stride_m,
+                stride_g,
+                wfg_c.stride(0),
+                wmg_c.stride(0),
+                stride_dy,
+                NEED_H=need_h,
+                NEED_M=need_m,
+                BLOCK_M=fused_bm,
+                BLOCK_N=_MG_UP_BLOCK_N,
+                BLOCK_K=block_k,
+                USE_BF16_DOT=use_bf16_dot,
+                num_warps=fused_warps,
+            )
+            return dh, dm, dg, None, None
 
         grid = (triton.cdiv(n_rows, _MG_UP_BLOCK_M), triton.cdiv(hidden, _MG_UP_BLOCK_N))
         _message_gate_up_blend_bwd_kernel[grid](
@@ -1240,8 +1379,8 @@ class _FusedMessageGateUpBlend(torch.autograd.Function):
             dy_2d,
             dh if dh is not None else dummy_f,
             dm if dm is not None else dummy_f,
-            dfg_buf if dfg_buf is not None else dummy_f,
-            dmg_buf if dmg_buf is not None else dummy_f,
+            dummy_f,
+            dummy_f,
             n_rows,
             hidden,
             rank,
@@ -1253,23 +1392,14 @@ class _FusedMessageGateUpBlend(torch.autograd.Function):
             stride_dy,
             NEED_H=need_h,
             NEED_M=need_m,
-            NEED_G=need_g,
+            NEED_G=False,
             BLOCK_M=_MG_UP_BLOCK_M,
             BLOCK_N=_MG_UP_BLOCK_N,
             BLOCK_K=block_k,
             USE_BF16_DOT=use_bf16_dot,
             num_warps=8 if use_bf16_dot else 4,
         )
-        dg = None
-        if need_g:
-            wfg_d = wfg_c if wfg_c.dtype == dot_dtype else wfg_c.to(dot_dtype)
-            wmg_d = wmg_c if wmg_c.dtype == dot_dtype else wmg_c.to(dot_dtype)
-            dg_2d = torch.mm(dfg_buf, wfg_d)
-            dg_2d.addmm_(dmg_buf, wmg_d, beta=1.0, alpha=1.0)
-            if dg_2d.dtype != g_2d.dtype:
-                dg_2d = dg_2d.to(g_2d.dtype)
-            dg = dg_2d.view(g_shape)
-        return dh, dm, dg, None, None
+        return dh, dm, None, None, None
 
 
 @torch.compiler.disable
@@ -1372,3 +1502,41 @@ def warm_inkling2_norm_kernels(
         g = torch.zeros((1, 2, rank), dtype=down_dtype, device=device, requires_grad=True)
         out = fused_message_gate_up_blend(h, m, g, wfg, wmg)
         torch.autograd.grad(out, (h, m, g), torch.ones_like(out))
+        # Pre-compile all BLOCK_M specializations (16, 32, 64) of the single-pass fused dg backward kernel so
+        # larger batches (4k..48k) never trigger Triton JIT mid-step or inside CUDA Graph capture.
+        block_k = max(16, triton.next_power_of_2(rank))
+        use_bf16_dot = down_dtype != torch.float32
+        dy = torch.zeros((2, 128), dtype=torch.float32, device=device)
+        dh = torch.empty((2, 128), dtype=torch.float32, device=device)
+        dm = torch.empty((2, 128), dtype=torch.float32, device=device)
+        dg = torch.empty((2, rank), dtype=down_dtype, device=device)
+        bm_list = (16, 32, 64) if (use_bf16_dot and block_k <= 64) else ((16, 32) if use_bf16_dot else (16,))
+        for fused_bm in bm_list:
+            fused_warps = 8 if (use_bf16_dot and fused_bm >= 64) else 4
+            _message_gate_up_blend_bwd_fused_dg_kernel[(1,)](
+                h.view(2, 128),
+                m.view(2, 128),
+                g.view(2, rank),
+                wfg,
+                wmg,
+                dy,
+                dh,
+                dm,
+                dg,
+                2,
+                128,
+                rank,
+                128,
+                128,
+                rank,
+                wfg.stride(0),
+                wmg.stride(0),
+                128,
+                NEED_H=True,
+                NEED_M=True,
+                BLOCK_M=fused_bm,
+                BLOCK_N=_MG_UP_BLOCK_N,
+                BLOCK_K=block_k,
+                USE_BF16_DOT=use_bf16_dot,
+                num_warps=fused_warps,
+            )
