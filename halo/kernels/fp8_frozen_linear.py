@@ -56,8 +56,17 @@ _warned_invalid_mode: bool = False
 
 
 def fp8_base_enabled() -> bool:
-    """Opt-in flag for Muse Glimmer frozen-base FP8 linear projections (default off until parity verified)."""
-    return env_flag("HALO_MUSE_FP8_BASE", False)
+    """Default on for SM90+ CUDA GPUs (Hopper H100/H200 & Blackwell B200/B300), off on CPU/older GPUs unless
+    explicitly set via ``HALO_MUSE_FP8_BASE``."""
+    raw = env_str("HALO_MUSE_FP8_BASE")
+    if raw is not None and raw.strip() != "":
+        return env_flag("HALO_MUSE_FP8_BASE", False)
+    return torch.cuda.is_available() and _is_sm90_or_newer(torch.device("cuda"))
+
+
+def fp8_mlp_only() -> bool:
+    """Quantize only frozen MLP base weights (GateUp + Down = 82.4% of layer FLOPs), keeping Attention in exact BF16."""
+    return env_flag("HALO_MUSE_FP8_MLP_ONLY", True)
 
 
 def fp8_mode() -> str:
@@ -73,8 +82,8 @@ def fp8_mode() -> str:
 
 
 def fp8_skip_boundary() -> int:
-    """Number of leading and trailing decoder layers kept in BF16 (default 2 -> layers [2 .. L-3] in FP8)."""
-    return env_non_negative_int("HALO_MUSE_FP8_SKIP_BOUNDARY", 2)
+    """Number of leading and trailing decoder layers kept in BF16 (default 1 -> layers [1 .. L-2] in FP8)."""
+    return env_non_negative_int("HALO_MUSE_FP8_SKIP_BOUNDARY", 1)
 
 
 def should_quantize_layer(layer_idx: int, num_layers: int, skip_boundary: int | None = None) -> bool:
@@ -936,6 +945,7 @@ def quantize_muse_glimmer_frozen_weights(
     if not layers:
         return 0, 0
     sb = fp8_skip_boundary() if skip_boundary is None else max(0, int(skip_boundary))
+    mlp_only = fp8_mlp_only()
     eff_mode = fp8_mode() if mode is None else mode.strip().lower()
     if eff_mode not in _VALID_FP8_MODES:
         raise ValueError(f"Unsupported FP8 mode {eff_mode!r}; expected one of {_VALID_FP8_MODES}")
@@ -948,7 +958,7 @@ def quantize_muse_glimmer_frozen_weights(
             continue
         attn = getattr(layer, "self_attn", None)
         mlp = getattr(layer, "mlp", None)
-        if attn is not None:
+        if attn is not None and not mlp_only:
             # Quantize packed QKVG if all 4 frozen weights are present and aligned.
             q_base = getattr(getattr(attn, "q_proj", None), "base_layer", None)
             k_base = getattr(getattr(attn, "k_proj", None), "base_layer", None)

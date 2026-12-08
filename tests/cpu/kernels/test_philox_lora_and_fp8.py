@@ -249,10 +249,12 @@ def test_fp8_128x128_weight_and_1x128_act_quantization_and_gemm_accuracy():
 
 
 def test_fp8_boundary_layer_skip_and_model_quantization(monkeypatch):
-    # Default off, default mode rowwise
+    # Default off on CPU (auto-enabled on SM90+ CUDA), default mode rowwise, default mlp_only=True
     monkeypatch.delenv("HALO_MUSE_FP8_BASE", raising=False)
     monkeypatch.delenv("HALO_MUSE_FP8_MODE", raising=False)
-    assert fp8_base_enabled() is False
+    monkeypatch.setenv("HALO_MUSE_FP8_MLP_ONLY", "0")
+    if not torch.cuda.is_available():
+        assert fp8_base_enabled() is False
     assert fp8_mode() == "rowwise"
 
     # 52-layer Muse-Glimmer with skip_boundary=2 -> layers 2..49 (48 layers) quantized; 0,1,50,51 stay BF16.
