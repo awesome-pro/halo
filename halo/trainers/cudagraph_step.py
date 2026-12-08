@@ -31,7 +31,7 @@ from halo.trainers.sft import _record_loss_metrics
 logger = logging.getLogger(__name__)
 
 MAX_CUDAGRAPH_TOKENS = 49152
-_MAX_CUDAGRAPH_VRAM_FRAC = 0.84
+_MAX_CUDAGRAPH_VRAM_FRAC = 0.88
 _MAX_RECAPTURES = 1
 _ALLOWED_INPUT_KEYS = frozenset({"input_ids", "labels", "attention_mask", "position_ids"})
 

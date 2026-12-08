@@ -880,9 +880,8 @@ def _select_bwd_dkv_tiles(head_dim: int, dtype: torch.dtype, total_tokens: int =
         return (32, 32, 4, 2) if head_dim <= 64 else (32, 32, 4, 1)
     if head_dim <= 64:
         return 64, 64, 4, 2
-    # Double CTA count for small B*S (e.g. 1k*1..2k*1 with 8 KV heads: 64 -> 128 CTAs on H200/B300);
-    # >= 4k tokens already spawns >= 256 CTAs with BLOCK_N=128 and higher KV reuse.
-    if total_tokens <= 2048:
+    # Double CTA count for small B*S (e.g. 1k*1..4k*1 with 8 KV heads: 64 -> 128 CTAs on H200/B300).
+    if total_tokens <= 4096:
         return 64, 64, 4, 2
     return 64, 128, 8, 2
 
