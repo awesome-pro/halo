@@ -433,7 +433,6 @@ def apply_gpt_oss_patches() -> None:
     if _PATCHED:
         return
     gpt_oss_modeling.GptOssAttention.forward = _gpt_oss_attention_forward
-    patch_layer_forward(gpt_oss_modeling.GptOssDecoderLayer, _gpt_oss_decoder_layer_forward)
     gpt_oss_modeling.GptOssTopKRouter.forward = _gpt_oss_router_forward
     gpt_oss_modeling.load_balancing_loss_func = fused_load_balancing_loss
     gpt_oss_modeling.GptOssModel.forward = _gpt_oss_model_forward
@@ -444,5 +443,5 @@ def apply_gpt_oss_patches() -> None:
     if is_global_main_process():
         logger.info(
             "Applied GPT-OSS fast-path patches (active-token linear-CE, direct BSHD RoPE/Flash, "
-            "neutralized-sink skip, fused residual-RMSNorm, fused router & aux-loss)"
+            "neutralized-sink skip, fused router & aux-loss)"
         )
