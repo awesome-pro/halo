@@ -1333,13 +1333,7 @@ class _FusedMessageGateUpBlend(torch.autograd.Function):
 
         if need_g:
             dg = torch.empty(g_shape, dtype=g_2d.dtype, device=h_2d.device)
-            if not use_bf16_dot or n_rows <= 2048:
-                fused_bm = 16
-            elif n_rows <= 8192 or block_k > 64:
-                fused_bm = 32
-            else:
-                fused_bm = 64
-            fused_warps = 8 if (use_bf16_dot and fused_bm >= 64) else 4
+            fused_bm = 16 if (not use_bf16_dot or n_rows <= 2048 or block_k > 64) else 32
             _message_gate_up_blend_bwd_fused_dg_kernel[(triton.cdiv(n_rows, fused_bm),)](
                 h_2d,
                 m_2d,
@@ -1365,7 +1359,8 @@ class _FusedMessageGateUpBlend(torch.autograd.Function):
                 BLOCK_N=_MG_UP_BLOCK_N,
                 BLOCK_K=block_k,
                 USE_BF16_DOT=use_bf16_dot,
-                num_warps=fused_warps,
+                num_warps=4,
+                num_stages=2,
             )
             return dh, dm, dg, None, None
 
@@ -1502,7 +1497,7 @@ def warm_inkling2_norm_kernels(
         g = torch.zeros((1, 2, rank), dtype=down_dtype, device=device, requires_grad=True)
         out = fused_message_gate_up_blend(h, m, g, wfg, wmg)
         torch.autograd.grad(out, (h, m, g), torch.ones_like(out))
-        # Pre-compile all BLOCK_M specializations (16, 32, 64) of the single-pass fused dg backward kernel so
+        # Pre-compile all BLOCK_M specializations (16, 32) of the single-pass fused dg backward kernel so
         # larger batches (4k..48k) never trigger Triton JIT mid-step or inside CUDA Graph capture.
         block_k = max(16, triton.next_power_of_2(rank))
         use_bf16_dot = down_dtype != torch.float32
@@ -1510,9 +1505,8 @@ def warm_inkling2_norm_kernels(
         dh = torch.empty((2, 128), dtype=torch.float32, device=device)
         dm = torch.empty((2, 128), dtype=torch.float32, device=device)
         dg = torch.empty((2, rank), dtype=down_dtype, device=device)
-        bm_list = (16, 32, 64) if (use_bf16_dot and block_k <= 64) else ((16, 32) if use_bf16_dot else (16,))
+        bm_list = (16, 32) if (use_bf16_dot and block_k <= 64) else (16,)
         for fused_bm in bm_list:
-            fused_warps = 8 if (use_bf16_dot and fused_bm >= 64) else 4
             _message_gate_up_blend_bwd_fused_dg_kernel[(1,)](
                 h.view(2, 128),
                 m.view(2, 128),
@@ -1538,5 +1532,6 @@ def warm_inkling2_norm_kernels(
                 BLOCK_N=_MG_UP_BLOCK_N,
                 BLOCK_K=block_k,
                 USE_BF16_DOT=use_bf16_dot,
-                num_warps=fused_warps,
+                num_warps=4,
+                num_stages=2,
             )
