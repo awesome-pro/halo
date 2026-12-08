@@ -244,11 +244,11 @@ if triton is not None:
             gate = (
                 tl.load(gate_up_ptr + row * stride_gu + cols, mask=mask, other=0.0).to(tl.float32)
                 + tl.load(bias_ptr + eid * stride_b + cols, mask=mask, other=0.0).to(tl.float32)
-            )
+            ).to(gate_up_ptr.dtype.element_ty).to(tl.float32)
             up = (
                 tl.load(gate_up_ptr + row * stride_gu + width + cols, mask=mask, other=0.0).to(tl.float32)
                 + tl.load(bias_ptr + eid * stride_b + width + cols, mask=mask, other=0.0).to(tl.float32)
-            )
+            ).to(gate_up_ptr.dtype.element_ty).to(tl.float32)
             if ACTIVATION == 0:
                 out = gate * tl.sigmoid(gate) * up
             elif ACTIVATION == 1:
@@ -291,11 +291,11 @@ if triton is not None:
             gate = (
                 tl.load(gate_up_ptr + row * stride_gu + cols, mask=mask, other=0.0).to(tl.float32)
                 + tl.load(bias_ptr + eid * stride_b + cols, mask=mask, other=0.0).to(tl.float32)
-            )
+            ).to(gate_up_ptr.dtype.element_ty).to(tl.float32)
             up = (
                 tl.load(gate_up_ptr + row * stride_gu + width + cols, mask=mask, other=0.0).to(tl.float32)
                 + tl.load(bias_ptr + eid * stride_b + width + cols, mask=mask, other=0.0).to(tl.float32)
-            )
+            ).to(gate_up_ptr.dtype.element_ty).to(tl.float32)
             dout = tl.load(dout_ptr + row * width + cols, mask=mask, other=0.0).to(tl.float32)
             dgate, dup = _glu_bwd_elem(gate, up, dout, alpha, limit, ACTIVATION, CLAMP_ACTIVATED, UP_PLUS_ONE)
             tl.store(dgu_ptr + row * stride_dgu + cols, dgate, mask=mask)
@@ -345,17 +345,21 @@ if triton is not None:
             b_g = tl.load(bias_ptr + eid * stride_b + cols, mask=col_mask, other=0.0).to(tl.float32)
             b_u = tl.load(bias_ptr + eid * stride_b + width + cols, mask=col_mask, other=0.0).to(tl.float32)
             for row in range(r0, r1):
-                gate = tl.load(gate_up_ptr + row * stride_gu + cols, mask=col_mask, other=0.0).to(tl.float32) + b_g
+                gate = (
+                    tl.load(gate_up_ptr + row * stride_gu + cols, mask=col_mask, other=0.0).to(tl.float32) + b_g
+                ).to(gate_up_ptr.dtype.element_ty).to(tl.float32)
                 up = (
                     tl.load(gate_up_ptr + row * stride_gu + width + cols, mask=col_mask, other=0.0).to(tl.float32)
                     + b_u
-                )
+                ).to(gate_up_ptr.dtype.element_ty).to(tl.float32)
                 dout = tl.load(dout_ptr + row * width + cols, mask=col_mask, other=0.0).to(tl.float32)
                 dgate, dup = _glu_bwd_elem(gate, up, dout, alpha, limit, ACTIVATION, CLAMP_ACTIVATED, UP_PLUS_ONE)
-                tl.store(dgu_ptr + row * stride_dgu + cols, dgate, mask=col_mask)
-                tl.store(dgu_ptr + row * stride_dgu + width + cols, dup, mask=col_mask)
-                acc_bg += dgate
-                acc_bu += dup
+                dgate_out = dgate.to(dgu_ptr.dtype.element_ty)
+                dup_out = dup.to(dgu_ptr.dtype.element_ty)
+                tl.store(dgu_ptr + row * stride_dgu + cols, dgate_out, mask=col_mask)
+                tl.store(dgu_ptr + row * stride_dgu + width + cols, dup_out, mask=col_mask)
+                acc_bg += dgate_out.to(tl.float32)
+                acc_bu += dup_out.to(tl.float32)
 
         pdb_base = partial_dbias_ptr + eid * stride_pdb_e + split_id * stride_pdb_s
         tl.store(pdb_base + cols, acc_bg, mask=col_mask)

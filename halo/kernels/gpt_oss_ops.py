@@ -64,8 +64,8 @@ if triton is not None:
 
         cb = b if COS_HAS_BATCH else tl.zeros((), dtype=tl.int64)
         cos_off = cb * stride_cb + s * stride_cs + cols
-        c = tl.load(cos_ptr + cos_off, mask=col_mask, other=0.0).to(tl.float32)[None, :]
-        sn = tl.load(sin_ptr + cos_off, mask=col_mask, other=0.0).to(tl.float32)[None, :]
+        c = tl.load(cos_ptr + cos_off, mask=col_mask, other=0.0).to(q_ptr.dtype.element_ty)[None, :]
+        sn = tl.load(sin_ptr + cos_off, mask=col_mask, other=0.0).to(q_ptr.dtype.element_ty)[None, :]
 
         q_blks = (num_q_heads + BLOCK_HEADS - 1) // BLOCK_HEADS
         h_offs = tl.arange(0, BLOCK_HEADS).to(tl.int64)
@@ -74,8 +74,8 @@ if triton is not None:
             mask = (heads < num_q_heads)[:, None] & col_mask[None, :]
             in_base = q_ptr + b * stride_qb + s * stride_qs + heads[:, None] * stride_qh
             out_base = q_out_ptr + b * stride_qob + s * stride_qos + heads[:, None] * stride_qoh
-            x0 = tl.load(in_base + cols[None, :], mask=mask, other=0.0).to(tl.float32)
-            x1 = tl.load(in_base + half_dim + cols[None, :], mask=mask, other=0.0).to(tl.float32)
+            x0 = tl.load(in_base + cols[None, :], mask=mask, other=0.0)
+            x1 = tl.load(in_base + half_dim + cols[None, :], mask=mask, other=0.0)
             if IS_BWD:
                 y0 = x0 * c + x1 * sn
                 y1 = x1 * c - x0 * sn
@@ -90,8 +90,8 @@ if triton is not None:
             mask = (heads < num_k_heads)[:, None] & col_mask[None, :]
             in_base = k_ptr + b * stride_kb + s * stride_ks + heads[:, None] * stride_kh
             out_base = k_out_ptr + b * stride_kob + s * stride_kos + heads[:, None] * stride_koh
-            x0 = tl.load(in_base + cols[None, :], mask=mask, other=0.0).to(tl.float32)
-            x1 = tl.load(in_base + half_dim + cols[None, :], mask=mask, other=0.0).to(tl.float32)
+            x0 = tl.load(in_base + cols[None, :], mask=mask, other=0.0)
+            x1 = tl.load(in_base + half_dim + cols[None, :], mask=mask, other=0.0)
             if IS_BWD:
                 y0 = x0 * c + x1 * sn
                 y1 = x1 * c - x0 * sn
@@ -112,9 +112,10 @@ if triton is not None:
         n_rows,
         hidden,
         eps,
+        CAST_LLAMA: tl.constexpr,
         BLOCK_H: tl.constexpr,
     ):
-        """Fused ``new_res = res + delta; out = (w_f32 * new_res_f32 * rstd).to(dtype)`` (Gemma/GptOss mode)."""
+        """Fused ``new_res = res + delta; out = RMSNorm(new_res, w, eps)`` (Gemma or Liger-Llama casting mode)."""
         row = tl.program_id(0).to(tl.int64)
         cols = tl.arange(0, BLOCK_H)
         mask = cols < hidden
@@ -127,11 +128,16 @@ if triton is not None:
 
         x_f32 = new_res.to(tl.float32)
         var = tl.sum(x_f32 * x_f32, axis=0) / hidden
-        rstd = tl.rsqrt(var + eps)
+        rstd = tl.math.rsqrt(var + eps)
         tl.store(rstd_ptr + row, rstd)
 
-        w_f32 = tl.load(w_ptr + cols, mask=mask, other=0.0).to(tl.float32)
-        y = (x_f32 * rstd * w_f32).to(out_ptr.dtype.element_ty)
+        if CAST_LLAMA:
+            x_hat = (x_f32 * rstd).to(out_ptr.dtype.element_ty).to(tl.float32)
+            w_f32 = tl.load(w_ptr + cols, mask=mask, other=0.0).to(out_ptr.dtype.element_ty).to(tl.float32)
+            y = (x_hat * w_f32).to(out_ptr.dtype.element_ty)
+        else:
+            w_f32 = tl.load(w_ptr + cols, mask=mask, other=0.0).to(tl.float32)
+            y = (x_f32 * rstd * w_f32).to(out_ptr.dtype.element_ty)
         tl.store(out_ptr + off, y, mask=mask)
 
     @triton.jit(do_not_specialize=["n_rows", "num_ctas"])
@@ -148,9 +154,10 @@ if triton is not None:
         num_ctas,
         HAS_D_NEW_RES: tl.constexpr,
         COMPUTE_DW: tl.constexpr,
+        CAST_LLAMA: tl.constexpr,
         BLOCK_H: tl.constexpr,
     ):
-        """Persistent atomic-free backward for fused residual + Gemma-mode RMSNorm."""
+        """Persistent atomic-free backward for fused residual + RMSNorm (Gemma or Liger-Llama casting mode)."""
         pid = tl.program_id(0).to(tl.int64)
         cols = tl.arange(0, BLOCK_H)
         mask = cols < hidden
@@ -163,9 +170,15 @@ if triton is not None:
             rstd = tl.load(rstd_ptr + row).to(tl.float32)
             dy_f32 = tl.load(d_out_ptr + off, mask=mask, other=0.0).to(tl.float32)
             x_hat = x_f32 * rstd
-            if COMPUTE_DW:
-                acc_dw += dy_f32 * x_hat
-            dy_w = dy_f32 * w_f32
+            if CAST_LLAMA:
+                x_hat_dw = x_hat.to(d_in_ptr.dtype.element_ty).to(tl.float32)
+                if COMPUTE_DW:
+                    acc_dw += dy_f32 * x_hat_dw
+                dy_w = (dy_f32 * w_f32).to(d_in_ptr.dtype.element_ty).to(tl.float32)
+            else:
+                if COMPUTE_DW:
+                    acc_dw += dy_f32 * x_hat
+                dy_w = dy_f32 * w_f32
             mean_dot = tl.sum(dy_w * x_hat, axis=0) / hidden
             dx = rstd * (dy_w - x_hat * mean_dot)
             if HAS_D_NEW_RES:
@@ -472,18 +485,22 @@ def fused_gptoss_rope_bshd(
 
 
 def fused_residual_rms_norm_gemma_eager(
-    residual: torch.Tensor, delta: torch.Tensor, weight: torch.Tensor, eps: float
+    residual: torch.Tensor, delta: torch.Tensor, weight: torch.Tensor, eps: float, *, casting_mode: str = "gemma"
 ) -> tuple[torch.Tensor, torch.Tensor]:
     new_res = residual + delta
     x_f32 = new_res.to(torch.float32)
     variance = x_f32.pow(2).mean(-1, keepdim=True)
-    normed = (weight.to(torch.float32) * (x_f32 * torch.rsqrt(variance + eps))).to(new_res.dtype)
+    x_hat = x_f32 * torch.rsqrt(variance + eps)
+    if casting_mode == "llama":
+        normed = x_hat.to(new_res.dtype) * weight.to(new_res.dtype)
+    else:
+        normed = (weight.to(torch.float32) * x_hat).to(new_res.dtype)
     return new_res, normed
 
 
 class _FusedResidualRMSNormGemma(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, residual: torch.Tensor, delta: torch.Tensor, weight: torch.Tensor, eps: float):
+    def forward(ctx, residual: torch.Tensor, delta: torch.Tensor, weight: torch.Tensor, eps: float, cast_llama: bool):
         orig_shape = residual.shape
         hidden = orig_shape[-1]
         n_rows = residual.numel() // hidden
@@ -504,12 +521,14 @@ class _FusedResidualRMSNormGemma(torch.autograd.Function):
             n_rows,
             hidden,
             float(eps),
+            CAST_LLAMA=cast_llama,
             BLOCK_H=block_h,
             num_warps=8 if block_h >= 2048 else 4,
         )
         ctx.save_for_backward(new_res, rstd, w1d)
         ctx.orig_shape = orig_shape
         ctx.delta_dtype = delta.dtype
+        ctx.cast_llama = cast_llama
         return new_res.view(orig_shape), out.view(orig_shape)
 
     @staticmethod
@@ -520,8 +539,8 @@ class _FusedResidualRMSNormGemma(torch.autograd.Function):
         compute_dw = ctx.needs_input_grad[2] and grad_out is not None
         if grad_out is None:
             if grad_new_res is None:
-                return None, None, None, None
-            return grad_new_res, grad_new_res.to(ctx.delta_dtype), None, None
+                return None, None, None, None, None
+            return grad_new_res, grad_new_res.to(ctx.delta_dtype), None, None, None
 
         d_out2d = grad_out.contiguous().view(n_rows, hidden)
         has_d_new_res = grad_new_res is not None
@@ -547,21 +566,23 @@ class _FusedResidualRMSNormGemma(torch.autograd.Function):
             num_ctas,
             HAS_D_NEW_RES=has_d_new_res,
             COMPUTE_DW=compute_dw,
+            CAST_LLAMA=ctx.cast_llama,
             BLOCK_H=block_h,
             num_warps=8 if block_h >= 2048 else 4,
         )
         dw = partial_dw.sum(dim=0).to(w1d.dtype) if compute_dw else None
         d_res = d_in.view(orig_shape)
         d_delta = d_res if ctx.delta_dtype == d_res.dtype else d_res.to(ctx.delta_dtype)
-        return d_res, d_delta, dw, None
+        return d_res, d_delta, dw, None, None
 
 
 @torch.compiler.disable
 def fused_residual_rms_norm_gemma(
-    residual: torch.Tensor, delta: torch.Tensor, weight: torch.Tensor, eps: float
+    residual: torch.Tensor, delta: torch.Tensor, weight: torch.Tensor, eps: float, *, casting_mode: str = "gemma"
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Fused ``new_res = residual + delta; normed = GptOssRMSNorm(new_res, weight, eps)``."""
+    """Fused ``new_res = residual + delta; normed = RMSNorm(new_res, weight, eps)``."""
     hidden = residual.shape[-1]
+    cast_llama = casting_mode == "llama"
     if (
         triton is not None
         and residual.is_cuda
@@ -575,8 +596,8 @@ def fused_residual_rms_norm_gemma(
         and 0 < hidden <= 8192
         and residual.numel() > 0
     ):
-        return _FusedResidualRMSNormGemma.apply(residual, delta, weight, eps)
-    return fused_residual_rms_norm_gemma_eager(residual, delta, weight, eps)
+        return _FusedResidualRMSNormGemma.apply(residual, delta, weight, eps, cast_llama)
+    return fused_residual_rms_norm_gemma_eager(residual, delta, weight, eps, casting_mode=casting_mode)
 
 
 # ---------------------------------------------------------------------------
@@ -849,11 +870,12 @@ def warm_gpt_oss_op_kernels(
             res = torch.zeros((1, 4, hidden_size), device=device, dtype=dtype, requires_grad=True)
             delta = torch.zeros((1, 4, hidden_size), device=device, dtype=dtype, requires_grad=True)
             w = torch.ones((hidden_size,), device=device, dtype=torch.float32, requires_grad=True)
-            new_res, normed = fused_residual_rms_norm_gemma(res, delta, w, 1e-5)
-            torch.autograd.grad(new_res.sum() + normed.sum(), (res, delta, w))
             w_bf = torch.ones((hidden_size,), device=device, dtype=dtype, requires_grad=True)
-            new_res2, normed2 = fused_residual_rms_norm_gemma(res, delta, w_bf, 1e-5)
-            torch.autograd.grad(new_res2.sum() + normed2.sum(), (res, delta, w_bf))
+            for cm in ("gemma", "llama"):
+                new_res, normed = fused_residual_rms_norm_gemma(res, delta, w, 1e-5, casting_mode=cm)
+                torch.autograd.grad(new_res.sum() + normed.sum(), (res, delta, w))
+                new_res2, normed2 = fused_residual_rms_norm_gemma(res, delta, w_bf, 1e-5, casting_mode=cm)
+                torch.autograd.grad(new_res2.sum() + normed2.sum(), (res, delta, w_bf))
 
         for r_dtype in dict.fromkeys(router_dtypes):
             if r_dtype not in _SUPPORTED_DTYPES:

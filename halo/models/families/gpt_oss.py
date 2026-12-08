@@ -75,7 +75,9 @@ def effective_gpt_oss_sinks(attn: nn.Module) -> torch.Tensor | None:
 
 def _is_plain_unhooked_norm(mod: nn.Module) -> bool:
     return (
-        not mod._forward_hooks
+        not hasattr(mod, "casting_mode")
+        and type(mod).__name__ != "LigerRMSNorm"
+        and not mod._forward_hooks
         and not mod._forward_pre_hooks
         and hasattr(mod, "weight")
         and isinstance(mod.weight, torch.Tensor)

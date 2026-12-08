@@ -52,7 +52,8 @@ if triton is not None:
             vals = tl.load(src_ptr + src_row * hidden + cols, mask=in_hidden & valid, other=0.0).to(tl.float32)
             if HAS_BIAS:
                 eid = tl.load(eids_ptr + src_row, mask=valid, other=0).to(tl.int64)
-                vals = vals + tl.load(bias_ptr + eid * hidden + cols, mask=in_hidden & valid, other=0.0).to(tl.float32)
+                b = tl.load(bias_ptr + eid * hidden + cols, mask=in_hidden & valid, other=0.0).to(tl.float32)
+                vals = (vals + b).to(src_ptr.dtype.element_ty).to(tl.float32)
             if HAS_WEIGHT:
                 vals = vals * tl.load(weight_ptr + src_row, mask=valid, other=0.0).to(tl.float32)
             acc += vals
@@ -110,7 +111,8 @@ if triton is not None:
             if weight_grad:
                 y = tl.load(expert_out_ptr + row * hidden + cols, mask=mask, other=0.0).to(tl.float32)
                 if HAS_BIAS:
-                    y = y + tl.load(bias_ptr + eid * hidden + cols, mask=mask, other=0.0).to(tl.float32)
+                    b = tl.load(bias_ptr + eid * hidden + cols, mask=mask, other=0.0).to(tl.float32)
+                    y = (y + b).to(expert_out_ptr.dtype.element_ty).to(tl.float32)
                 dot += grad * y
         if weight_grad:
             tl.store(grad_weight_ptr + row, tl.sum(dot, axis=0))
