@@ -33,6 +33,7 @@ if triton is not None:
         k_out_ptr,
         seq_len,
         num_q_heads,
+        num_k_heads,
         half_dim,
         stride_qb,
         stride_qs,
@@ -50,48 +51,55 @@ if triton is not None:
         stride_koh,
         COS_HAS_BATCH: tl.constexpr,
         IS_BWD: tl.constexpr,
+        BLOCK_HEADS: tl.constexpr,
         BLOCK_HALF: tl.constexpr,
     ):
-        """Apply half-width GPT-OSS RoPE directly on BSHD Q and K in one launch (zero BHSD transposes)."""
+        """Apply half-width GPT-OSS RoPE across ``BLOCK_HEADS`` BSHD heads per CTA (reuses cos/sin 8x in registers)."""
         tok = tl.program_id(0).to(tl.int64)
-        head = tl.program_id(1).to(tl.int64)
+        h_blk = tl.program_id(1).to(tl.int64)
         b = tok // seq_len
         s = tok % seq_len
         cols = tl.arange(0, BLOCK_HALF)
-        mask = cols < half_dim
+        col_mask = cols < half_dim
 
         cb = b if COS_HAS_BATCH else tl.zeros((), dtype=tl.int64)
         cos_off = cb * stride_cb + s * stride_cs + cols
-        c = tl.load(cos_ptr + cos_off, mask=mask, other=0.0).to(tl.float32)
-        sn = tl.load(sin_ptr + cos_off, mask=mask, other=0.0).to(tl.float32)
+        c = tl.load(cos_ptr + cos_off, mask=col_mask, other=0.0).to(tl.float32)[None, :]
+        sn = tl.load(sin_ptr + cos_off, mask=col_mask, other=0.0).to(tl.float32)[None, :]
 
-        if head < num_q_heads:
-            in_base = q_ptr + b * stride_qb + s * stride_qs + head * stride_qh
-            out_base = q_out_ptr + b * stride_qob + s * stride_qos + head * stride_qoh
-            x0 = tl.load(in_base + cols, mask=mask, other=0.0).to(tl.float32)
-            x1 = tl.load(in_base + half_dim + cols, mask=mask, other=0.0).to(tl.float32)
+        q_blks = (num_q_heads + BLOCK_HEADS - 1) // BLOCK_HEADS
+        h_offs = tl.arange(0, BLOCK_HEADS).to(tl.int64)
+        if h_blk < q_blks:
+            heads = h_blk * BLOCK_HEADS + h_offs
+            mask = (heads < num_q_heads)[:, None] & col_mask[None, :]
+            in_base = q_ptr + b * stride_qb + s * stride_qs + heads[:, None] * stride_qh
+            out_base = q_out_ptr + b * stride_qob + s * stride_qos + heads[:, None] * stride_qoh
+            x0 = tl.load(in_base + cols[None, :], mask=mask, other=0.0).to(tl.float32)
+            x1 = tl.load(in_base + half_dim + cols[None, :], mask=mask, other=0.0).to(tl.float32)
             if IS_BWD:
                 y0 = x0 * c + x1 * sn
                 y1 = x1 * c - x0 * sn
             else:
                 y0 = x0 * c - x1 * sn
                 y1 = x1 * c + x0 * sn
-            tl.store(out_base + cols, y0.to(q_out_ptr.dtype.element_ty), mask=mask)
-            tl.store(out_base + half_dim + cols, y1.to(q_out_ptr.dtype.element_ty), mask=mask)
+            tl.store(out_base + cols[None, :], y0.to(q_out_ptr.dtype.element_ty), mask=mask)
+            tl.store(out_base + half_dim + cols[None, :], y1.to(q_out_ptr.dtype.element_ty), mask=mask)
         else:
-            kh = head - num_q_heads
-            in_base = k_ptr + b * stride_kb + s * stride_ks + kh * stride_kh
-            out_base = k_out_ptr + b * stride_kob + s * stride_kos + kh * stride_koh
-            x0 = tl.load(in_base + cols, mask=mask, other=0.0).to(tl.float32)
-            x1 = tl.load(in_base + half_dim + cols, mask=mask, other=0.0).to(tl.float32)
+            k_blk = h_blk - q_blks
+            heads = k_blk * BLOCK_HEADS + h_offs
+            mask = (heads < num_k_heads)[:, None] & col_mask[None, :]
+            in_base = k_ptr + b * stride_kb + s * stride_ks + heads[:, None] * stride_kh
+            out_base = k_out_ptr + b * stride_kob + s * stride_kos + heads[:, None] * stride_koh
+            x0 = tl.load(in_base + cols[None, :], mask=mask, other=0.0).to(tl.float32)
+            x1 = tl.load(in_base + half_dim + cols[None, :], mask=mask, other=0.0).to(tl.float32)
             if IS_BWD:
                 y0 = x0 * c + x1 * sn
                 y1 = x1 * c - x0 * sn
             else:
                 y0 = x0 * c - x1 * sn
                 y1 = x1 * c + x0 * sn
-            tl.store(out_base + cols, y0.to(k_out_ptr.dtype.element_ty), mask=mask)
-            tl.store(out_base + half_dim + cols, y1.to(k_out_ptr.dtype.element_ty), mask=mask)
+            tl.store(out_base + cols[None, :], y0.to(k_out_ptr.dtype.element_ty), mask=mask)
+            tl.store(out_base + half_dim + cols[None, :], y1.to(k_out_ptr.dtype.element_ty), mask=mask)
 
     @triton.jit(do_not_specialize=["n_rows", "eps"])
     def _residual_rms_norm_gemma_fwd_kernel(
@@ -346,8 +354,9 @@ class _FusedGptOssRopeBSHD(torch.autograd.Function):
         q_out = torch.empty_like(q_bshd, memory_format=torch.contiguous_format)
         k_out = torch.empty_like(k_bshd, memory_format=torch.contiguous_format)
         block_half = triton.next_power_of_2(half_dim)
+        block_heads = 8
         cos_has_batch = cos_c.shape[0] == batch and batch > 1
-        grid = (batch * seq_len, num_q_heads + num_k_heads)
+        grid = (batch * seq_len, triton.cdiv(num_q_heads, block_heads) + triton.cdiv(num_k_heads, block_heads))
         _gptoss_rope_bshd_kernel[grid](
             q_bshd,
             k_bshd,
@@ -357,6 +366,7 @@ class _FusedGptOssRopeBSHD(torch.autograd.Function):
             k_out,
             seq_len,
             num_q_heads,
+            num_k_heads,
             half_dim,
             q_bshd.stride(0),
             q_bshd.stride(1),
@@ -374,8 +384,9 @@ class _FusedGptOssRopeBSHD(torch.autograd.Function):
             k_out.stride(2),
             COS_HAS_BATCH=cos_has_batch,
             IS_BWD=False,
+            BLOCK_HEADS=block_heads,
             BLOCK_HALF=block_half,
-            num_warps=1 if block_half <= 64 else 4,
+            num_warps=4,
         )
         ctx.save_for_backward(cos_c, sin_c)
         ctx.cos_has_batch = cos_has_batch
@@ -394,7 +405,8 @@ class _FusedGptOssRopeBSHD(torch.autograd.Function):
         dq = torch.empty_like(grad_q, memory_format=torch.contiguous_format)
         dk = torch.empty_like(grad_k, memory_format=torch.contiguous_format)
         block_half = triton.next_power_of_2(half_dim)
-        grid = (batch * seq_len, num_q_heads + num_k_heads)
+        block_heads = 8
+        grid = (batch * seq_len, triton.cdiv(num_q_heads, block_heads) + triton.cdiv(num_k_heads, block_heads))
         _gptoss_rope_bshd_kernel[grid](
             grad_q,
             grad_k,
@@ -404,6 +416,7 @@ class _FusedGptOssRopeBSHD(torch.autograd.Function):
             dk,
             seq_len,
             num_q_heads,
+            num_k_heads,
             half_dim,
             grad_q.stride(0),
             grad_q.stride(1),
@@ -421,8 +434,9 @@ class _FusedGptOssRopeBSHD(torch.autograd.Function):
             dk.stride(2),
             COS_HAS_BATCH=ctx.cos_has_batch,
             IS_BWD=True,
+            BLOCK_HEADS=block_heads,
             BLOCK_HALF=block_half,
-            num_warps=1 if block_half <= 64 else 4,
+            num_warps=4,
         )
         return dq, dk, None, None
 

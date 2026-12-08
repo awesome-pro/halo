@@ -15,8 +15,8 @@ except ImportError:  # pragma: no cover - CPU-only hosts without Triton
 
 from halo.kernels.histogram import sync_free_bincount
 
-_BLOCK_H = 256
-_BIAS_BWD_BLOCK_H = 128
+_BLOCK_H = 512
+_BIAS_BWD_BLOCK_H = 256
 # index_select reads an index of up to this many rows with a kernel of its own, and a longer one through gather's.
 _SMALL_INDEX_ROWS = 16
 
@@ -116,23 +116,32 @@ if triton is not None:
             tl.store(grad_weight_ptr + row, tl.sum(dot, axis=0))
 
     @triton.jit
-    def _segmented_row_sum_kernel(
+    def _segmented_row_sum_split_kernel(
         src_ptr,
         offs_ptr,
-        out_ptr,
+        partial_ptr,
         hidden,
+        stride_p_e,
+        stride_p_s,
+        NUM_SPLITS: tl.constexpr,
         BLOCK_H: tl.constexpr,
     ):
-        """Atomic-free deterministic per-expert column sum over ``offs``: ``out[e, c] = sum_{r in seg(e)} src[r, c]``."""
-        eid = tl.program_id(0).to(tl.int64)
+        """Split-K parallel atomic-free per-expert column sum over ``offs``."""
+        pid0 = tl.program_id(0).to(tl.int64)
+        eid = pid0 // NUM_SPLITS
+        split_id = pid0 % NUM_SPLITS
         cols = tl.program_id(1) * BLOCK_H + tl.arange(0, BLOCK_H)
         mask = cols < hidden
         start = tl.where(eid == 0, 0, tl.load(offs_ptr + eid - 1, mask=eid > 0, other=0)).to(tl.int64)
         end = tl.load(offs_ptr + eid).to(tl.int64)
+        seg_len = end - start
+        per_split = (seg_len + NUM_SPLITS - 1) // NUM_SPLITS
+        r0 = start + split_id * per_split
+        r1 = tl.minimum(r0 + per_split, end)
         acc = tl.zeros((BLOCK_H,), dtype=tl.float32)
-        for row in range(start, end):
+        for row in range(r0, r1):
             acc += tl.load(src_ptr + row * hidden + cols, mask=mask, other=0.0).to(tl.float32)
-        tl.store(out_ptr + eid * hidden + cols, acc, mask=mask)
+        tl.store(partial_ptr + eid * stride_p_e + split_id * stride_p_s + cols, acc, mask=mask)
 
     @triton.jit(do_not_specialize=["n_rows", "src_stride"])
     def _zero_pad_last_dim_kernel(
@@ -282,22 +291,39 @@ def gather_reduce_rows(
     return padded_gather_reduce(src, inv_map, weight, bias=bias, eids=eids, padded_width=padded_width)
 
 
-def _segmented_row_sum(src: torch.Tensor, offs: torch.Tensor, num_experts: int, out_dtype: torch.dtype) -> torch.Tensor:
+def _segmented_row_sum(
+    src: torch.Tensor,
+    offs: torch.Tensor,
+    num_experts: int,
+    out_dtype: torch.dtype,
+    eids: torch.Tensor | None = None,
+) -> torch.Tensor:
     """Sum rows of ``src [N_sorted, H]`` per expert segment defined by int32 ``offs [E]``."""
-    hidden = src.shape[-1]
+    n_rows, hidden = src.shape[0], src.shape[-1]
+    if n_rows == 0:
+        return torch.zeros((num_experts, hidden), device=src.device, dtype=out_dtype)
+    if src.is_cuda and eids is not None and num_experts <= 64 and n_rows > 16384:
+        onehot = (torch.arange(num_experts, device=eids.device).unsqueeze(1) == eids).to(src.dtype)
+        return (onehot @ src).to(out_dtype)
     if triton is not None and src.is_cuda:
         src_c = src.contiguous()
         offs_c = offs.contiguous()
-        out = torch.empty((num_experts, hidden), device=src.device, dtype=out_dtype)
-        grid = (num_experts, triton.cdiv(hidden, _BIAS_BWD_BLOCK_H))
-        _segmented_row_sum_kernel[grid](
+        num_splits = 32 if n_rows >= 2048 else 8
+        block_h = 256
+        partial = torch.empty((num_experts, num_splits, hidden), device=src.device, dtype=torch.float32)
+        grid = (num_experts * num_splits, triton.cdiv(hidden, block_h))
+        _segmented_row_sum_split_kernel[grid](
             src_c,
             offs_c,
-            out,
+            partial,
             hidden,
-            BLOCK_H=_BIAS_BWD_BLOCK_H,
+            partial.stride(0),
+            partial.stride(1),
+            NUM_SPLITS=num_splits,
+            BLOCK_H=block_h,
+            num_warps=4,
         )
-        return out
+        return partial.sum(dim=1).to(out_dtype)
     out = torch.zeros((num_experts, hidden), device=src.device, dtype=torch.float32)
     starts = torch.cat([offs.new_zeros(1), offs[:-1]]).tolist()
     ends = offs.tolist()
@@ -374,7 +400,7 @@ class MoEWeightedUnpermute(torch.autograd.Function):
             weights,
             sorted_token_idx.contiguous(),
             down_bias.contiguous() if (has_bias and ctx.weight_grad) else None,
-            sorted_expert_ids.contiguous() if (has_bias and ctx.weight_grad) else None,
+            sorted_expert_ids.contiguous() if (has_bias and (ctx.weight_grad or ctx.bias_grad)) else None,
             offs.contiguous() if ctx.bias_grad else None,
         )
         return gather_reduce_rows(
@@ -433,7 +459,11 @@ class MoEWeightedUnpermute(torch.autograd.Function):
                 HAS_BIAS=has_bias_in_bwd,
                 BLOCK_H=_BLOCK_H,
             )
-        grad_bias = _segmented_row_sum(grad_expert, offs, ctx.num_experts, ctx.bias_dtype) if ctx.bias_grad else None
+        grad_bias = (
+            _segmented_row_sum(grad_expert, offs, ctx.num_experts, ctx.bias_dtype, eids=sorted_expert_ids)
+            if ctx.bias_grad
+            else None
+        )
         return (
             grad_expert,
             grad_weights.to(weights.dtype) if ctx.weight_grad else None,

@@ -301,52 +301,65 @@ if triton is not None:
             tl.store(dgu_ptr + row * stride_dgu + cols, dgate, mask=mask)
             tl.store(dgu_ptr + row * stride_dgu + width + cols, dup, mask=mask)
 
-    @triton.jit
-    def _glu_packed_bias_bwd_segmented_kernel(
+    @triton.jit(do_not_specialize=["n_rows"])
+    def _glu_packed_bias_bwd_split_kernel(
         gate_up_ptr,
         bias_ptr,
         offs_ptr,
         dout_ptr,
         dgu_ptr,
-        dbias_ptr,
+        partial_dbias_ptr,
+        n_rows,
         width,
         stride_gu,
         stride_b,
         stride_dgu,
-        stride_db,
+        stride_pdb_e,
+        stride_pdb_s,
         alpha,
         limit,
         ACTIVATION: tl.constexpr,
         CLAMP_ACTIVATED: tl.constexpr,
         UP_PLUS_ONE: tl.constexpr,
+        NUM_SPLITS: tl.constexpr,
         BLOCK_M: tl.constexpr,
     ):
-        """One-pass deterministic atomic-free backward over expert segments ``offs``: writes ``dgate_up`` and
-        accumulates ``dbias`` in fp32 registers with a single bias load per expert column block."""
-        eid = tl.program_id(0).to(tl.int64)
+        """Split-K parallel atomic-free backward over expert segments ``offs``: each CTA handles a slice of one
+        expert's rows, writing ``dgate_up`` and accumulating its partial ``dbias`` in fp32 registers."""
+        pid0 = tl.program_id(0).to(tl.int64)
+        eid = pid0 // NUM_SPLITS
+        split_id = pid0 % NUM_SPLITS
         cols = tl.program_id(1) * BLOCK_M + tl.arange(0, BLOCK_M)
         col_mask = cols < width
 
         start = tl.where(eid == 0, 0, tl.load(offs_ptr + eid - 1, mask=eid > 0, other=0)).to(tl.int64)
         end = tl.load(offs_ptr + eid).to(tl.int64)
+        seg_len = end - start
+        per_split = (seg_len + NUM_SPLITS - 1) // NUM_SPLITS
+        r0 = start + split_id * per_split
+        r1 = tl.minimum(r0 + per_split, end)
 
-        b_g = tl.load(bias_ptr + eid * stride_b + cols, mask=col_mask, other=0.0).to(tl.float32)
-        b_u = tl.load(bias_ptr + eid * stride_b + width + cols, mask=col_mask, other=0.0).to(tl.float32)
         acc_bg = tl.zeros((BLOCK_M,), dtype=tl.float32)
         acc_bu = tl.zeros((BLOCK_M,), dtype=tl.float32)
+        if r0 < r1:
+            b_g = tl.load(bias_ptr + eid * stride_b + cols, mask=col_mask, other=0.0).to(tl.float32)
+            b_u = tl.load(bias_ptr + eid * stride_b + width + cols, mask=col_mask, other=0.0).to(tl.float32)
+            for row in range(r0, r1):
+                gate = tl.load(gate_up_ptr + row * stride_gu + cols, mask=col_mask, other=0.0).to(tl.float32) + b_g
+                up = (
+                    tl.load(gate_up_ptr + row * stride_gu + width + cols, mask=col_mask, other=0.0).to(tl.float32)
+                    + b_u
+                )
+                dout = tl.load(dout_ptr + row * width + cols, mask=col_mask, other=0.0).to(tl.float32)
+                dgate, dup = _glu_bwd_elem(gate, up, dout, alpha, limit, ACTIVATION, CLAMP_ACTIVATED, UP_PLUS_ONE)
+                tl.store(dgu_ptr + row * stride_dgu + cols, dgate, mask=col_mask)
+                tl.store(dgu_ptr + row * stride_dgu + width + cols, dup, mask=col_mask)
+                acc_bg += dgate
+                acc_bu += dup
 
-        for row in range(start, end):
-            gate = tl.load(gate_up_ptr + row * stride_gu + cols, mask=col_mask, other=0.0).to(tl.float32) + b_g
-            up = tl.load(gate_up_ptr + row * stride_gu + width + cols, mask=col_mask, other=0.0).to(tl.float32) + b_u
-            dout = tl.load(dout_ptr + row * width + cols, mask=col_mask, other=0.0).to(tl.float32)
-            dgate, dup = _glu_bwd_elem(gate, up, dout, alpha, limit, ACTIVATION, CLAMP_ACTIVATED, UP_PLUS_ONE)
-            tl.store(dgu_ptr + row * stride_dgu + cols, dgate, mask=col_mask)
-            tl.store(dgu_ptr + row * stride_dgu + width + cols, dup, mask=col_mask)
-            acc_bg += dgate
-            acc_bu += dup
-
-        tl.store(dbias_ptr + eid * stride_db + cols, acc_bg, mask=col_mask)
-        tl.store(dbias_ptr + eid * stride_db + width + cols, acc_bu, mask=col_mask)
+        pdb_base = partial_dbias_ptr + eid * stride_pdb_e + split_id * stride_pdb_s
+        tl.store(pdb_base + cols, acc_bg, mask=col_mask)
+        tl.store(pdb_base + width + cols, acc_bu, mask=col_mask)
 
 
 def _as_rows(t: torch.Tensor) -> torch.Tensor:
@@ -491,24 +504,53 @@ class _FusedPackedBiasGLU(torch.autograd.Function):
         dout = grad_out.contiguous().view(n_rows, width)
         if need_dbias:
             num_experts = bias2d.shape[0]
-            dbias = torch.empty_like(bias2d)
-            block_m = 64
-            grid = (num_experts, triton.cdiv(width, block_m))
-            _glu_packed_bias_bwd_segmented_kernel[grid](
+            if n_rows == 0:
+                return dgu, torch.zeros_like(bias2d), None, None, None
+            # Single-pass split-K avoids an extra dgu HBM read at <=16k rows; above 16k rows, row-parallel GLU +
+            # one-hot Tensor-Core GEMM eliminates tail stalls under severe MoE routing skew (load_max > 5x).
+            if num_experts <= 64 and n_rows > 16384:
+                grid, tile = _glu_launch(n_rows, width)
+                _glu_packed_bias_bwd_rows_kernel[grid](
+                    rows2d,
+                    bias2d,
+                    eids1d,
+                    dout,
+                    dgu,
+                    n_rows,
+                    width,
+                    rows2d.stride(0),
+                    bias2d.stride(0),
+                    dgu.stride(0),
+                    **_kernel_args(ctx.combine),
+                    **tile,
+                )
+                onehot = (torch.arange(num_experts, device=eids1d.device).unsqueeze(1) == eids1d).to(dgu.dtype)
+                dbias = (onehot @ dgu).to(bias2d.dtype)
+                return dgu, dbias, None, None, None
+            num_splits = 32 if n_rows >= 2048 else 8
+            block_m = 128
+            partial_dbias = torch.empty((num_experts, num_splits, two_m), device=rows2d.device, dtype=torch.float32)
+            grid = (num_experts * num_splits, triton.cdiv(width, block_m))
+            _glu_packed_bias_bwd_split_kernel[grid](
                 rows2d,
                 bias2d,
                 offs1d,
                 dout,
                 dgu,
-                dbias,
+                partial_dbias,
+                n_rows,
                 width,
                 rows2d.stride(0),
                 bias2d.stride(0),
                 dgu.stride(0),
-                dbias.stride(0),
+                partial_dbias.stride(0),
+                partial_dbias.stride(1),
                 **_kernel_args(ctx.combine),
+                NUM_SPLITS=num_splits,
                 BLOCK_M=block_m,
+                num_warps=4,
             )
+            dbias = partial_dbias.sum(dim=1).to(bias2d.dtype)
             return dgu, dbias, None, None, None
         if n_rows > 0:
             grid, tile = _glu_launch(n_rows, width)
