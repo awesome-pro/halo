@@ -23,9 +23,34 @@ from halo.kernels.token_metrics import masked_token_metrics_eager
 
 _SUPPORTED_DTYPES = (torch.bfloat16, torch.float16, torch.float32)
 _DEFAULT_CHUNK_SIZE = 2048
+_LARGE_CHUNK_SIZE = 4096
 _COMPACT_MIN_ROWS = 256
 _BLOCK_V = 4096
 _NUM_WARPS = 8
+
+
+def resolve_adaptive_chunk_size(
+    chunk_size: int | None,
+    n_rows: int,
+    vocab_size: int,
+    dtype: torch.dtype,
+    device: torch.device,
+) -> int:
+    """Pick ``4096`` chunk size when VRAM headroom comfortably exceeds 4x the chunk logit buffer (and >= 6 GiB),
+    falling back cleanly to ``2048`` when memory is tighter or inside CUDA Graph capture."""
+    if chunk_size is not None:
+        return max(1, int(chunk_size))
+    if device.type == "cuda" and n_rows > _DEFAULT_CHUNK_SIZE and not torch.cuda.is_current_stream_capturing():
+        try:
+            total_mem = torch.cuda.get_device_properties(device).total_memory
+            alloc = torch.cuda.memory_allocated(device)
+            elem_bytes = 2 if dtype in (torch.bfloat16, torch.float16) else 4
+            buf_large = _LARGE_CHUNK_SIZE * vocab_size * elem_bytes
+            if (total_mem - alloc) >= max(4 * buf_large, 6 * 1024**3):
+                return _LARGE_CHUNK_SIZE
+        except Exception:
+            pass
+    return _DEFAULT_CHUNK_SIZE
 
 _KERNEL_RUNTIME_ARGS = (
     "logit_scale",
@@ -164,11 +189,13 @@ def _run_chunked_triton(
     softcap: float | None,
     ignore_index: int,
     num_items_in_batch: torch.Tensor | int | None,
-    chunk_size: int,
+    chunk_size: int | None,
     *,
     need_dh: bool,
     need_dw: bool,
     need_db: bool,
+    precomputed_active_idx: torch.Tensor | None = None,
+    d_h_out: torch.Tensor | None = None,
 ) -> tuple[
     torch.Tensor,
     torch.Tensor,
@@ -193,14 +220,41 @@ def _run_chunked_triton(
     # so we skip lm_head forward + backward GEMMs entirely for masked prompt positions.
     active_idx: torch.Tensor | None = None
     work_rows = n_rows
-    if n_rows >= _COMPACT_MIN_ROWS and not torch.cuda.is_current_stream_capturing():
+    if precomputed_active_idx is not None and not torch.cuda.is_current_stream_capturing():
+        n_active = precomputed_active_idx.numel()
+        if n_active == 0:
+            zero_f = torch.zeros((), dtype=torch.float32, device=device)
+            zero_i = torch.zeros((), dtype=torch.int64, device=device)
+            zero_d = torch.zeros((), dtype=torch.float64, device=device)
+            if need_dh:
+                if d_h_out is not None:
+                    d_h_out.zero_()
+                    d_h_zero = d_h_out
+                else:
+                    d_h_zero = torch.zeros_like(hidden_2d)
+            else:
+                d_h_zero = None
+            d_w_zero = torch.zeros_like(weight, dtype=torch.float32) if need_dw else None
+            d_b_zero = torch.zeros_like(bias, dtype=torch.float32) if need_db else None
+            return zero_f, zero_i, zero_d, zero_i, d_h_zero, d_w_zero, d_b_zero, zero_f
+        if n_active < n_rows:
+            active_idx = precomputed_active_idx
+            work_rows = n_active
+    elif n_rows >= _COMPACT_MIN_ROWS and not torch.cuda.is_current_stream_capturing():
         candidate = (targets_1d != ignore_index).nonzero(as_tuple=False).squeeze(-1)
         n_active = candidate.numel()
         if n_active == 0:
             zero_f = torch.zeros((), dtype=torch.float32, device=device)
             zero_i = torch.zeros((), dtype=torch.int64, device=device)
             zero_d = torch.zeros((), dtype=torch.float64, device=device)
-            d_h_zero = torch.zeros_like(hidden_2d) if need_dh else None
+            if need_dh:
+                if d_h_out is not None:
+                    d_h_out.zero_()
+                    d_h_zero = d_h_out
+                else:
+                    d_h_zero = torch.zeros_like(hidden_2d)
+            else:
+                d_h_zero = None
             d_w_zero = torch.zeros_like(weight, dtype=torch.float32) if need_dw else None
             d_b_zero = torch.zeros_like(bias, dtype=torch.float32) if need_db else None
             return zero_f, zero_i, zero_d, zero_i, d_h_zero, d_w_zero, d_b_zero, zero_f
@@ -208,11 +262,15 @@ def _run_chunked_triton(
             active_idx = candidate
             work_rows = n_active
 
-    d_h = (
-        (torch.zeros_like(hidden_2d) if active_idx is not None else torch.empty_like(hidden_2d))
-        if need_dh
-        else None
-    )
+    if need_dh:
+        if d_h_out is not None:
+            d_h = d_h_out
+            if active_idx is not None:
+                d_h.zero_()
+        else:
+            d_h = torch.zeros_like(hidden_2d) if active_idx is not None else torch.empty_like(hidden_2d)
+    else:
+        d_h = None
     d_w = torch.zeros_like(weight, dtype=torch.float32) if need_dw else None
     d_b = torch.zeros_like(bias, dtype=torch.float32) if need_db else None
 
@@ -221,7 +279,8 @@ def _run_chunked_triton(
     row_entropy = torch.empty((work_rows,), dtype=torch.float32, device=device)
     row_active = torch.empty((work_rows,), dtype=torch.int32, device=device)
 
-    eff_chunk = min(max(1, chunk_size), work_rows)
+    resolved_chunk = resolve_adaptive_chunk_size(chunk_size, work_rows, vocab_size, w_dtype, device)
+    eff_chunk = min(max(1, resolved_chunk), work_rows)
     logits_buf = torch.empty((eff_chunk, vocab_size), dtype=w_dtype, device=device)
     dh_chunk_buf = (
         torch.empty((eff_chunk, hidden_dim), dtype=w_dtype, device=device)
@@ -306,7 +365,8 @@ class _FusedSoftcapLinearCE(torch.autograd.Function):
         softcap: float | None,
         ignore_index: int,
         num_items_in_batch: torch.Tensor | int | None,
-        chunk_size: int,
+        chunk_size: int | None,
+        precomputed_active_idx: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         need_dh = ctx.needs_input_grad[0]
         need_dw = ctx.needs_input_grad[1]
@@ -325,6 +385,7 @@ class _FusedSoftcapLinearCE(torch.autograd.Function):
             need_dh=need_dh,
             need_dw=need_dw,
             need_db=need_db,
+            precomputed_active_idx=precomputed_active_idx,
         )
 
         ctx.save_for_backward(
@@ -343,7 +404,7 @@ class _FusedSoftcapLinearCE(torch.autograd.Function):
     @once_differentiable
     def backward(ctx, grad_loss, *_unused):
         if grad_loss is None:
-            return None, None, None, None, None, None, None, None, None
+            return None, None, None, None, None, None, None, None, None, None
         d_h, d_w, d_b, inv_denom = ctx.saved_tensors
         need_dh, need_dw, need_db = ctx.flags
         w_dtype, b_dtype = ctx.dtypes
@@ -351,7 +412,7 @@ class _FusedSoftcapLinearCE(torch.autograd.Function):
         grad_h = d_h.mul_(scale) if need_dh else None
         grad_w = (d_w * scale).to(w_dtype) if need_dw else None
         grad_b = (d_b * scale).to(b_dtype) if need_db else None
-        return grad_h, grad_w, grad_b, None, None, None, None, None, None
+        return grad_h, grad_w, grad_b, None, None, None, None, None, None, None
 
 
 def _shift_inputs(
@@ -428,7 +489,8 @@ def fused_softcap_linear_ce(
     ignore_index: int = LABEL_IGNORE_INDEX,
     num_items_in_batch: torch.Tensor | int | None = None,
     shift: bool = True,
-    chunk_size: int = _DEFAULT_CHUNK_SIZE,
+    chunk_size: int | None = None,
+    precomputed_active_idx: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Chunked ``lm_head`` GEMM + fp32 logit scale + softcap + CE + exact token accuracy and Shannon entropy."""
     if not (
@@ -486,6 +548,7 @@ def fused_softcap_linear_ce(
             ignore_index,
             num_items_in_batch,
             chunk_size,
+            precomputed_active_idx,
         )
     loss, correct_sum, entropy_sum, token_count, *_ = _run_chunked_triton(
         hidden_2d,
@@ -500,7 +563,123 @@ def fused_softcap_linear_ce(
         need_dh=False,
         need_dw=False,
         need_db=False,
+        precomputed_active_idx=precomputed_active_idx,
     )
+    return loss, correct_sum, entropy_sum, token_count
+
+
+@torch.no_grad()
+def fused_softcap_linear_ce_direct_bwd(
+    hidden_states: torch.Tensor,
+    weight: torch.Tensor,
+    labels: torch.Tensor,
+    out_dh: torch.Tensor,
+    *,
+    bias: torch.Tensor | None = None,
+    logit_scale: float | None = None,
+    softcap: float | None = None,
+    ignore_index: int = LABEL_IGNORE_INDEX,
+    num_items_in_batch: torch.Tensor | int | None = None,
+    shift: bool = True,
+    chunk_size: int | None = None,
+    precomputed_active_idx: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Zero-copy Split-CG head forward+backward: computes ``(loss, correct, entropy, tokens)`` with active-token
+    compaction enabled and writes scaled ``d_hidden`` directly into ``out_dh`` (avoiding a 416 MB grad copy)."""
+    if not (
+        triton is not None
+        and hidden_states.is_cuda
+        and weight.is_cuda
+        and labels.is_cuda
+        and hidden_states.dtype in _SUPPORTED_DTYPES
+        and weight.dtype in _SUPPORTED_DTYPES
+        and (bias is None or (bias.is_cuda and bias.dtype in _SUPPORTED_DTYPES))
+        and weight.ndim == 2
+        and weight.shape[0] > 0
+    ):
+        with torch.enable_grad():
+            h_leaf = hidden_states.detach().requires_grad_(True)
+            loss, correct, entropy, tokens = fused_softcap_linear_ce_eager(
+                h_leaf,
+                weight,
+                labels,
+                bias=bias,
+                logit_scale=logit_scale,
+                softcap=softcap,
+                ignore_index=ignore_index,
+                num_items_in_batch=num_items_in_batch,
+                shift=shift,
+            )
+            loss.backward()
+            out_dh.copy_(h_leaf.grad)
+        return loss.detach(), correct, entropy, tokens
+
+    h_eff, y_eff = _shift_inputs(hidden_states, labels, shift)
+    n_rows = y_eff.numel()
+    if n_rows == 0:
+        out_dh.zero_()
+        return (
+            hidden_states.new_zeros((), dtype=torch.float32),
+            hidden_states.new_zeros((), dtype=torch.int64),
+            hidden_states.new_zeros((), dtype=torch.float64),
+            hidden_states.new_zeros((), dtype=torch.int64),
+        )
+
+    hidden_2d = h_eff.reshape(n_rows, h_eff.shape[-1]).contiguous()
+    targets_1d = y_eff.reshape(n_rows).to(torch.int64).contiguous()
+    need_dw = bool(weight.requires_grad)
+    need_db = bias is not None and bool(bias.requires_grad)
+
+    # For shift=True with batch==1, out_dh[:, :-1, :] is contiguous so we write directly into it!
+    direct_dh_buf: torch.Tensor | None = None
+    if not shift and out_dh.is_contiguous() and out_dh.dtype == hidden_2d.dtype:
+        direct_dh_buf = out_dh.view(n_rows, hidden_2d.shape[-1])
+    elif shift and out_dh.shape[0] == 1 and out_dh.is_contiguous() and out_dh.dtype == hidden_2d.dtype:
+        offset = hidden_states.shape[1] - labels.shape[1]
+        if offset > 0:
+            out_dh[:, :offset, :].zero_()
+        out_dh[:, -1:, :].zero_()
+        direct_dh_buf = out_dh[:, offset:-1, :].view(n_rows, hidden_2d.shape[-1])
+
+    loss, correct_sum, entropy_sum, token_count, d_h, d_w, d_b, inv_denom = _run_chunked_triton(
+        hidden_2d,
+        weight,
+        bias,
+        targets_1d,
+        logit_scale,
+        softcap,
+        ignore_index,
+        num_items_in_batch,
+        chunk_size,
+        need_dh=True,
+        need_dw=need_dw,
+        need_db=need_db,
+        precomputed_active_idx=precomputed_active_idx,
+        d_h_out=direct_dh_buf,
+    )
+    if d_h is not None:
+        d_h.mul_(inv_denom)
+        if direct_dh_buf is None:
+            if shift:
+                offset = hidden_states.shape[1] - labels.shape[1]
+                if offset > 0:
+                    out_dh[:, :offset, :].zero_()
+                out_dh[:, -1:, :].zero_()
+                out_dh[:, offset:-1, :].copy_(d_h.view(h_eff.shape))
+            else:
+                out_dh.copy_(d_h.view(out_dh.shape))
+    if need_dw and d_w is not None:
+        gw = (d_w * inv_denom).to(weight.dtype)
+        if weight.grad is None:
+            weight.grad = gw
+        else:
+            weight.grad.add_(gw)
+    if need_db and bias is not None and d_b is not None:
+        gb = (d_b * inv_denom).to(bias.dtype)
+        if bias.grad is None:
+            bias.grad = gb
+        else:
+            bias.grad.add_(gb)
     return loss, correct_sum, entropy_sum, token_count
 
 

@@ -18,7 +18,9 @@ from halo.kernels.fast_lora import (
     pack_muse_glimmer_lora_weights,
     try_fused_muse_gate_up_lora,
     try_fused_muse_qkvg_lora,
+    try_fused_swiglu_down_lora,
 )
+from halo.kernels.fp8_frozen_linear import fp8_base_enabled, quantize_muse_glimmer_frozen_weights
 from halo.kernels.fused_glu import GluCombine, is_silu_activation
 from halo.kernels.muse_glimmer_ops import (
     centered_rms_norm,
@@ -30,10 +32,19 @@ from halo.kernels.muse_glimmer_ops import (
     warm_muse_glimmer_op_kernels,
 )
 from halo.kernels.softcap_linear_ce import fused_softcap_linear_ce, warm_softcap_linear_ce_kernels
-from halo.models.gradient_checkpointing import patch_layer_forward
+from halo.models.adaptive_sac import (
+    AdaptiveSACController,
+    can_use_skip_down_proj,
+    run_skip_down_proj_layer,
+)
+from halo.models.gradient_checkpointing import _declares_non_reentrant, patch_layer_forward
 from halo.models.kernel_warmups import register_kernel_warmup
 from halo.models.segment_markers import positions_restart
-from halo.models.upstream.upstream_guard import resolve_cache_name, takes_legacy_cache_names, verify_upstream_parameters
+from halo.models.upstream.upstream_guard import (
+    resolve_cache_name,
+    takes_legacy_cache_names,
+    verify_upstream_parameters,
+)
 from halo.runtime.ranks import is_global_main_process
 
 logger = logging.getLogger(__name__)
@@ -48,6 +59,7 @@ UPSTREAM_CENTERED_NORM_FORWARD = muse_modeling.MuseGlimmerTextCenteredRMSNorm.fo
 UPSTREAM_MLP_FORWARD = muse_modeling.MuseGlimmerTextMLP.forward
 UPSTREAM_ATTENTION_FORWARD = muse_modeling.MuseGlimmerTextAttention.forward
 UPSTREAM_DECODER_LAYER_FORWARD = muse_modeling.MuseGlimmerTextDecoderLayer.forward
+UPSTREAM_TEXT_MODEL_FORWARD = muse_modeling.MuseGlimmerTextModel.forward
 UPSTREAM_MODEL_FORWARD = muse_modeling.MuseGlimmerModel.forward
 UPSTREAM_GET_IMAGE_FEATURES = muse_modeling.MuseGlimmerModel.get_image_features
 UPSTREAM_COND_GEN_FORWARD = muse_modeling.MuseGlimmerForConditionalGeneration.forward
@@ -61,6 +73,10 @@ def _is_plain_unhooked_norm(mod: nn.Module) -> bool:
         and isinstance(mod.weight, torch.Tensor)
         and not hasattr(mod.weight, "_local_tensor")
     )
+
+
+def _is_plain_unhooked_centered_norm(mod: nn.Module) -> bool:
+    return type(mod) is muse_modeling.MuseGlimmerTextCenteredRMSNorm and _is_plain_unhooked_norm(mod)
 
 
 def _rms_norm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
@@ -86,6 +102,9 @@ def _mlp_forward(self, x: torch.Tensor) -> torch.Tensor:
     if x.is_cuda:
         packed_gu = try_fused_muse_gate_up_lora(self, x)
         if packed_gu is not None:
+            fused_out = try_fused_swiglu_down_lora(self.down_proj, packed_gu)
+            if fused_out is not None:
+                return fused_out
             return fast_lora_linear(self.down_proj, GluCombine.silu().packed(packed_gu))
         gate = fast_lora_linear(self.gate_proj, x)
         up = fast_lora_linear(self.up_proj, x)
@@ -162,10 +181,21 @@ def _build_attention_forward(upstream, cache_name: str):
         input_shape = hidden_states.shape[:-1]
         hidden_shape = (*input_shape, -1, self.head_dim)
 
-        fused_qkvg = try_fused_muse_qkvg_lora(self, hidden_states)
+        qk_norm_plain = (
+            type(self.qk_norm) is muse_modeling.MuseGlimmerRMSNorm
+            and not self.qk_norm.with_scale
+            and not self.qk_norm._forward_hooks
+            and not self.qk_norm._forward_pre_hooks
+        )
+        # Share a pre-allocated dy_all slot between sigmoid_gate_mul.bwd, qk_norm_rope.bwd, and QKVG.bwd
+        # so dq, dk, dg write directly into dy_all [T, 8704] without torch.cat.
+        dy_all_slot = {} if (qk_norm_plain and torch.is_grad_enabled()) else None
+
+        fused_qkvg = try_fused_muse_qkvg_lora(self, hidden_states, dy_all_slot=dy_all_slot)
         if fused_qkvg is not None:
             q_lin, k_lin, v_lin, gate_lin = fused_qkvg
         else:
+            dy_all_slot = None
             q_lin = fast_lora_linear(self.q_proj, hidden_states)
             k_lin = fast_lora_linear(self.k_proj, hidden_states)
             v_lin = fast_lora_linear(self.v_proj, hidden_states)
@@ -178,15 +208,9 @@ def _build_attention_forward(upstream, cache_name: str):
         cos = position_embeddings[0] if position_embeddings is not None else None
         sin = position_embeddings[1] if position_embeddings is not None else None
 
-        qk_norm_plain = (
-            type(self.qk_norm) is muse_modeling.MuseGlimmerRMSNorm
-            and not self.qk_norm.with_scale
-            and not self.qk_norm._forward_hooks
-            and not self.qk_norm._forward_pre_hooks
-        )
         if qk_norm_plain:
             q_bshd, k_bshd = fused_qk_norm_rope_bshd(
-                q_bshd, k_bshd, cos, sin, self.qk_scale_factor, self.qk_norm.eps
+                q_bshd, k_bshd, cos, sin, self.qk_scale_factor, self.qk_norm.eps, dy_all_slot=dy_all_slot
             )
             dropout = self.attention_dropout if self.training else 0.0
             if _can_run_direct_bshd_flash(
@@ -254,7 +278,7 @@ def _build_attention_forward(upstream, cache_name: str):
 
         attn_flat = attn_output.reshape(*input_shape, -1)
         gate = gate_lin if gate_lin is not None else self.gate_proj(hidden_states)
-        gated = sigmoid_gate_mul(attn_flat, gate)
+        gated = sigmoid_gate_mul(attn_flat, gate, dy_all_slot=dy_all_slot)
         return fast_lora_linear(self.o_proj, gated), attn_weights
 
     return forward
@@ -271,8 +295,60 @@ def _build_decoder_layer_forward(cache_name: str):
         cache=None,
         **kwargs,
     ) -> torch.Tensor:
+        pre_normed_hidden = kwargs.pop("_halo_pre_normed_hidden", None)
+        next_input_norm = kwargs.pop("_halo_next_input_norm", None)
+        next_normed_box = kwargs.pop("_halo_next_normed_box", None)
+
+        # Level-1 Adaptive SAC (Skip-down_proj): custom checkpoint skipping down_proj forward GEMM recompute.
+        if (
+            getattr(self, "_halo_sac_mode", None) == "skip_down"
+            and self.training
+            and torch.is_grad_enabled()
+            and cache is None
+            and pre_normed_hidden is None
+            and next_input_norm is None
+            and can_use_skip_down_proj(self, allow_cpu=not hidden_states.is_cuda)
+        ):
+            def _prefix_fn(h: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+                res = h
+                h_in = self.input_layernorm(h)
+                attn_out, _ = self.self_attn(
+                    hidden_states=h_in,
+                    position_embeddings=position_embeddings,
+                    attention_mask=attention_mask,
+                    position_ids=position_ids,
+                    **{cache_name: None},
+                    **kwargs,
+                )
+                if (
+                    attn_out.is_cuda
+                    and _is_plain_unhooked_norm(self.post_attention_layernorm)
+                    and _is_plain_unhooked_norm(self.pre_feedforward_layernorm)
+                ):
+                    res_mid, mlp_in = fused_sandwich_norm_residual(
+                        res,
+                        attn_out,
+                        self.post_attention_layernorm.weight,
+                        self.post_attention_layernorm.eps,
+                        self.pre_feedforward_layernorm.weight,
+                        self.pre_feedforward_layernorm.eps,
+                    )
+                else:
+                    res_mid = res + self.post_attention_layernorm(attn_out)
+                    mlp_in = self.pre_feedforward_layernorm(res_mid)
+                packed_gu = try_fused_muse_gate_up_lora(self.mlp, mlp_in) if mlp_in.is_cuda else None
+                if packed_gu is None:
+                    gate = fast_lora_linear(self.mlp.gate_proj, mlp_in)
+                    up = fast_lora_linear(self.mlp.up_proj, mlp_in)
+                    packed_gu = torch.cat((gate, up), dim=-1)
+                return res_mid, packed_gu
+
+            return run_skip_down_proj_layer(
+                self, hidden_states, _prefix_fn, allow_cpu=not hidden_states.is_cuda
+            )
+
         residual = hidden_states
-        hidden_states = self.input_layernorm(hidden_states)
+        hidden_states = pre_normed_hidden if pre_normed_hidden is not None else self.input_layernorm(hidden_states)
 
         hidden_states, _ = self.self_attn(
             hidden_states=hidden_states,
@@ -304,7 +380,23 @@ def _build_decoder_layer_forward(cache_name: str):
 
         hidden_states = self.mlp(hidden_states)
 
-        if hidden_states.is_cuda and _is_plain_unhooked_norm(self.post_feedforward_layernorm):
+        if (
+            next_input_norm is not None
+            and next_normed_box is not None
+            and hidden_states.is_cuda
+            and _is_plain_unhooked_centered_norm(self.post_feedforward_layernorm)
+            and _is_plain_unhooked_centered_norm(next_input_norm)
+        ):
+            hidden_states, next_normed = fused_sandwich_norm_residual(
+                residual,
+                hidden_states,
+                self.post_feedforward_layernorm.weight,
+                self.post_feedforward_layernorm.eps,
+                next_input_norm.weight,
+                next_input_norm.eps,
+            )
+            next_normed_box["val"] = next_normed
+        elif hidden_states.is_cuda and _is_plain_unhooked_norm(self.post_feedforward_layernorm):
             hidden_states = fused_post_norm_residual_add(
                 residual,
                 hidden_states,
@@ -315,6 +407,147 @@ def _build_decoder_layer_forward(cache_name: str):
             hidden_states = self.post_feedforward_layernorm(hidden_states)
             hidden_states = residual + hidden_states
         return hidden_states
+
+    return forward
+
+
+def _can_cross_layer_fuse(layer_i: nn.Module, layer_next: nn.Module) -> bool:
+    """True when consecutive uncheckpointed layers can fuse ``post_ffn_norm(L_i) + res + input_layernorm(L_{i+1})``."""
+    return (
+        not getattr(layer_i, "gradient_checkpointing", False)
+        and not getattr(layer_next, "gradient_checkpointing", False)
+        and getattr(layer_i, "_halo_sac_mode", None) != "skip_down"
+        and getattr(layer_next, "_halo_sac_mode", None) != "skip_down"
+        and not layer_i._forward_hooks
+        and not layer_i._forward_pre_hooks
+        and not layer_next._forward_hooks
+        and not layer_next._forward_pre_hooks
+        and _is_plain_unhooked_centered_norm(layer_i.post_feedforward_layernorm)
+        and _is_plain_unhooked_centered_norm(layer_next.input_layernorm)
+    )
+
+
+def _build_text_model_forward(upstream, cache_name: str):
+    @takes_legacy_cache_names
+    def forward(
+        self,
+        input_ids: torch.LongTensor | None = None,
+        attention_mask: torch.Tensor | None = None,
+        position_ids: torch.LongTensor | None = None,
+        cache=None,
+        inputs_embeds: torch.FloatTensor | None = None,
+        use_cache: bool | None = None,
+        **kwargs,
+    ):
+        # Fast path only for training/CUDA standard decoder forwards without cache/diagnostic outputs.
+        if (
+            cache is not None
+            or use_cache
+            or kwargs.get("output_attentions", False)
+            or kwargs.get("output_hidden_states", False)
+            or kwargs.get("return_dict") is False
+            or self._forward_hooks
+        ):
+            return upstream(
+                self,
+                input_ids=input_ids,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                **{cache_name: cache},
+                inputs_embeds=inputs_embeds,
+                use_cache=use_cache,
+                **kwargs,
+            )
+
+        if (input_ids is None) ^ (inputs_embeds is not None):
+            raise ValueError("You must specify exactly one of input_ids or inputs_embeds")
+
+        if inputs_embeds is None:
+            inputs_embeds = self.embed_tokens(input_ids)
+
+        hidden_states = inputs_embeds
+        if not hidden_states.is_cuda:
+            return upstream(
+                self,
+                input_ids=None,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                **{cache_name: cache},
+                inputs_embeds=inputs_embeds,
+                use_cache=use_cache,
+                **kwargs,
+            )
+
+        if position_ids is None:
+            position_ids = torch.arange(hidden_states.shape[1], device=hidden_states.device).unsqueeze(0)
+
+        # Configure 2-Level Adaptive SAC once (at step 2, before Split-CG captures at step 3).
+        if self.training and torch.is_grad_enabled():
+            sac_ctrl = getattr(self, "_halo_sac_controller", None)
+            if sac_ctrl is None:
+                sac_ctrl = AdaptiveSACController(self)
+                self._halo_sac_controller = sac_ctrl
+            sac_ctrl.maybe_configure(int(hidden_states.shape[0] * hidden_states.shape[1]), hidden_states.device)
+
+            # Layer-0 dead dx skip: when embed_tokens is frozen and inputs_embeds is a leaf whose requires_grad was
+            # only flipped by enable_input_require_grads(), detaching it skips dead Layer-0 input_norm + QKVG dx.
+            layers_list = self.layers[: self.config.num_hidden_layers]
+            if (
+                layers_list
+                and hidden_states.grad_fn is None
+                and hidden_states.requires_grad
+                and not any(p.requires_grad for p in self.embed_tokens.parameters())
+            ):
+                l0 = layers_list[0]
+                l0_reentrant = bool(
+                    getattr(l0, "gradient_checkpointing", False)
+                    and not _declares_non_reentrant(getattr(l0, "_gradient_checkpointing_func", None))
+                )
+                if not l0_reentrant:
+                    hidden_states = hidden_states.detach()
+
+        if not isinstance(causal_mask_mapping := attention_mask, dict):
+            mask_kwargs = {
+                "config": self.config,
+                "inputs_embeds": hidden_states,
+                "attention_mask": attention_mask,
+                "cache": cache,
+                "position_ids": position_ids,
+            }
+            causal_mask_mapping = {
+                "full_attention": muse_modeling.create_causal_mask(**mask_kwargs),
+                "sliding_attention": muse_modeling.create_sliding_window_causal_mask(**mask_kwargs),
+            }
+
+        position_embeddings = self.rotary_emb(hidden_states, position_ids)
+        layers = self.layers[: self.config.num_hidden_layers]
+        num_layers = len(layers)
+        pre_normed: torch.Tensor | None = None
+
+        for i, decoder_layer in enumerate(layers):
+            layer_kwargs = kwargs
+            fuse_next = (i + 1 < num_layers) and _can_cross_layer_fuse(decoder_layer, layers[i + 1])
+            next_box = {} if fuse_next else None
+            if pre_normed is not None or fuse_next:
+                layer_kwargs = dict(kwargs)
+                if pre_normed is not None:
+                    layer_kwargs["_halo_pre_normed_hidden"] = pre_normed
+                if fuse_next:
+                    layer_kwargs["_halo_next_input_norm"] = layers[i + 1].input_layernorm
+                    layer_kwargs["_halo_next_normed_box"] = next_box
+
+            hidden_states = decoder_layer(
+                hidden_states,
+                attention_mask=causal_mask_mapping[self.config.layer_types[i]],
+                position_embeddings=position_embeddings if self.config.layer_rope_theta[i] else None,
+                position_ids=position_ids,
+                **{cache_name: cache},
+                **layer_kwargs,
+            )
+            pre_normed = next_box.get("val") if next_box is not None else None
+
+        hidden_states = self.norm(hidden_states)
+        return muse_modeling.BaseModelOutputWithPast(last_hidden_state=hidden_states, **{cache_name: cache})
 
     return forward
 
@@ -461,9 +694,7 @@ def _build_model_forward(upstream, cache_name: str, output_cls):
             inputs_embeds = self.get_input_embeddings()(llm_input_ids)
 
         # Avoid per-layer _is_packed_sequence host syncs in flash attention when batch is single-doc unpacked.
-        if position_ids is None:
-            unpacked_flash = True
-        elif position_ids.shape[0] > 1:
+        if position_ids is None or position_ids.shape[0] > 1:
             unpacked_flash = True
         elif torch.cuda.is_available() and torch.cuda.is_current_stream_capturing():
             unpacked_flash = False
@@ -675,8 +906,11 @@ def warm_muse_glimmer_kernels(model: nn.Module) -> None:
 
 
 def prepare_muse_glimmer_for_training(model: nn.Module, *, offload_vision: bool = True) -> None:
-    """Post-wrap setup for Muse Glimmer: pre-pack frozen LoRA base projections and offload unused frozen vision."""
+    """Post-wrap setup for Muse Glimmer: pre-pack frozen LoRA base projections, optionally quantize interior
+    frozen base weights to 128x128 FP8 (when ``HALO_MUSE_FP8_BASE=1``), and offload unused frozen vision."""
     pack_muse_glimmer_lora_weights(model)
+    if fp8_base_enabled():
+        quantize_muse_glimmer_frozen_weights(model)
     if offload_vision:
         for mod in model.modules():
             if isinstance(mod, muse_modeling.MuseGlimmerModel):
@@ -694,11 +928,13 @@ def apply_muse_glimmer_patches() -> None:
     mlp_cls = muse_modeling.MuseGlimmerTextMLP
     attn_cls = muse_modeling.MuseGlimmerTextAttention
     layer_cls = muse_modeling.MuseGlimmerTextDecoderLayer
+    text_model_cls = muse_modeling.MuseGlimmerTextModel
     model_cls = muse_modeling.MuseGlimmerModel
     cond_gen_cls = muse_modeling.MuseGlimmerForConditionalGeneration
 
     attn_cache = resolve_cache_name(attn_cls.forward)
     layer_cache = resolve_cache_name(layer_cls.forward)
+    text_model_cache = resolve_cache_name(text_model_cls.forward)
     model_cache = resolve_cache_name(model_cls.forward)
     cond_gen_cache = resolve_cache_name(cond_gen_cls.forward)
 
@@ -714,6 +950,11 @@ def apply_muse_glimmer_patches() -> None:
         layer_cls.forward,
         ("self", "hidden_states", "position_embeddings", "attention_mask", "position_ids", layer_cache, "kwargs"),
         "_build_decoder_layer_forward",
+    )
+    verify_upstream_parameters(
+        text_model_cls.forward,
+        ("self", "input_ids", "attention_mask", "position_ids", text_model_cache, "inputs_embeds", "use_cache", "kwargs"),
+        "_build_text_model_forward",
     )
     verify_upstream_parameters(
         model_cls.get_image_features,
@@ -766,6 +1007,7 @@ def apply_muse_glimmer_patches() -> None:
     patch_layer_forward(mlp_cls, _mlp_forward)
     patch_layer_forward(attn_cls, _build_attention_forward(attn_cls.forward, attn_cache))
     patch_layer_forward(layer_cls, _build_decoder_layer_forward(layer_cache))
+    patch_layer_forward(text_model_cls, _build_text_model_forward(text_model_cls.forward, text_model_cache))
     model_cls.get_image_features = _build_get_image_features(model_cls.get_image_features)
     patch_layer_forward(
         model_cls,

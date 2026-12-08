@@ -1,11 +1,18 @@
-"""Fast cuBLAS ``addmm_`` LoRA execution and zero-VRAM horizontal frozen-base projection fusion for
-Muse Glimmer attention (Q/K/V/Gate) and SwiGLU MLP (Gate/Up) modules, supporting both zero and non-zero LoRA dropout."""
+"""Fast cuBLAS/FP8 LoRA execution, Philox-replayed zero-mask dropout, fused SwiGLU+Dropout+down_proj, and
+zero-VRAM horizontal frozen-base projection fusion for Muse Glimmer attention (Q/K/V/Gate) and SwiGLU MLP
+(Gate/Up + Down) modules."""
 
 from __future__ import annotations
+
+import contextlib
+import threading
 
 import torch
 import torch.nn as nn
 from torch.autograd.function import once_differentiable
+
+from halo.env import env_flag
+from halo.kernels.fp8_frozen_linear import FrozenFP8Weight, fp8_frozen_mm_nn, fp8_frozen_mm_nt
 
 try:
     import triton
@@ -17,10 +24,414 @@ except ImportError:  # pragma: no cover - CPU-only hosts without Triton
 _SUPPORTED_DTYPES = (torch.bfloat16, torch.float16, torch.float32)
 _MASKED_ADD_BLOCK = 1024
 _MASKED_ADD_WARPS = 8
-# Chunk backward dx_lora on very large [M, K] activations (e.g. down_proj at 65k x 40k) to bound peak VRAM.
+# Chunk backward dx_lora / da_replay on large [M, K] activations to keep scratch inside L2 and bound peak VRAM.
 _DX_LORA_CHUNK_ELEMS = 256 * 1024 * 1024
+_DA_REPLAY_CHUNK_ROWS = 4096
+_SWIGLU_BWD_CHUNK_ROWS = 4096
+
+# ---------------------------------------------------------------------------
+# Thread-local Philox seed context (CUDA-Graph-safe & bit-exact across recompute)
+# ---------------------------------------------------------------------------
+
+_philox_tls = threading.local()
+_salt_lock = threading.Lock()
+_next_salt_id = 1
+
+
+def philox_lora_enabled() -> bool:
+    """Use compact Philox (seed, salt) dropout replay instead of saving BF16 ``x_drop`` + bool masks."""
+    return env_flag("HALO_PHILOX_LORA", True)
+
+
+def get_philox_site_salt(mod: nn.Module | None, sub_index: int = 0) -> int:
+    """Assign a deterministic, unique positive 31-bit integer salt per LoRA projection site."""
+    global _next_salt_id
+    if mod is None:
+        return (sub_index + 1) * 0x1F123BB5 & 0x7FFFFFFF
+    salt = getattr(mod, "_halo_philox_salt", None)
+    if salt is None:
+        with _salt_lock:
+            salt = getattr(mod, "_halo_philox_salt", None)
+            if salt is None:
+                salt = _next_salt_id
+                _next_salt_id += 1
+                mod._halo_philox_salt = salt
+    return ((salt * 0x9E3779B + (sub_index + 1) * 0x45D9F3B) & 0x7FFFFFFF) or 1
+
+
+@contextlib.contextmanager
+def philox_seed_context(seed_tensor: torch.Tensor):
+    """Bind a 1-element int64 GPU/CPU seed tensor for all Philox-LoRA dropouts inside this scope.
+
+    Used by Split-CG (pointing to a static GPU step counter incremented once per ``graph_fwd`` replay so
+    ``graph_fwd`` and ``graph_bwd`` — including checkpoint recompute — observe identical masks per step and
+    fresh IID masks every step) and by Level-1 Skip-down_proj SAC for zero-overhead exact recompute."""
+    stack = getattr(_philox_tls, "stack", None)
+    if stack is None:
+        stack = _philox_tls.stack = []
+    stack.append(seed_tensor)
+    try:
+        yield seed_tensor
+    finally:
+        stack.pop()
+
+
+def active_philox_seed() -> torch.Tensor | None:
+    stack = getattr(_philox_tls, "stack", None)
+    return stack[-1] if stack else None
+
+
+def resolve_philox_seed(device: torch.device) -> torch.Tensor:
+    """Return the active context's 1-element int64 seed tensor, or draw a fresh one via PyTorch RNG."""
+    bound = active_philox_seed()
+    if bound is not None:
+        return bound if bound.device == device else bound.to(device=device)
+    return torch.empty((1,), dtype=torch.int64, device=device).random_()
+
+
+def _mix_philox_seed_py(step_seed: int, site_salt: int) -> tuple[int, int]:
+    """Pure-Python/int32 Wang-hash seed mixer matching Triton ``_mix_philox_seed`` bit-for-bit."""
+    mask32 = 0xFFFFFFFF
+
+    def _s32(v: int) -> int:
+        v &= mask32
+        return v - 0x100000000 if v >= 0x80000000 else v
+
+    lo = _s32(step_seed & mask32)
+    hi = _s32((step_seed >> 32) & mask32)
+    salt = _s32(site_salt)
+    s = _s32(lo ^ hi ^ salt)
+    s = _s32((s ^ (s >> 16)) * 0x45D9F3B)
+    s = _s32((s ^ (s >> 16)) * 0x45D9F3B)
+    s = _s32(s ^ (s >> 16))
+    o = _s32((_s32(lo + _s32(salt * 0x27D4EB2D))) ^ hi)
+    o = _s32((o ^ (o >> 15)) * 0x2C1B3C6D)
+    o = _s32(o ^ (o >> 12))
+    return s, o
+
+
+def philox_dropout_reference(
+    x: torch.Tensor, p: float, seed: int | torch.Tensor, site_salt: int = 1
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Deterministic counter-based reference Philox dropout for CPU testing (exact IID Bernoulli ``1 - p``).
+    Uses a fast stateless counter hash over ``(seed_i32, off_salt ^ idx)`` so CPU tests verify determinism,
+    mask statistics, and step-to-step independence without requiring Triton/CUDA."""
+    if p <= 0.0:
+        return x, torch.ones_like(x, dtype=torch.bool)
+    step_seed = int(seed.item()) if isinstance(seed, torch.Tensor) else int(seed)
+    seed_i32, off_salt = _mix_philox_seed_py(step_seed, site_salt)
+    n = x.numel()
+    # Stateless 3-round SplitMix32 hash over element offsets (matching Triton's per-element counter property).
+    idx = torch.arange(n, dtype=torch.int64, device=x.device)
+    v = (idx ^ (off_salt & 0xFFFFFFFF)) + (seed_i32 & 0xFFFFFFFF)
+    v = ((v ^ (v >> 16)) * 0x45D9F3B) & 0xFFFFFFFF
+    v = ((v ^ (v >> 16)) * 0x45D9F3B) & 0xFFFFFFFF
+    v = (v ^ (v >> 16)) & 0xFFFFFFFF
+    u = v.to(torch.float32) * (1.0 / 4294967296.0)
+    keep = (u >= float(p)).view(x.shape)
+    inv_keep = 1.0 / (1.0 - float(p))
+    out = torch.where(keep, x.float() * inv_keep, 0.0).to(x.dtype)
+    return out, keep
+
+
+# ---------------------------------------------------------------------------
+# Triton kernels: Philox dropout, fused rank-r LoRA dx, fused SwiGLU+Dropout
+# ---------------------------------------------------------------------------
 
 if triton is not None:
+
+    @triton.jit
+    def _mix_philox_seed(seed_ptr, site_salt):
+        """Derive uncorrelated 32-bit ``(philox_seed, offset_salt)`` from a GPU ``int64`` step counter and site salt."""
+        raw = tl.load(seed_ptr).to(tl.int64)
+        lo = (raw & 0xFFFFFFFF).to(tl.int32)
+        hi = ((raw >> 32) & 0xFFFFFFFF).to(tl.int32)
+        s = lo ^ hi ^ site_salt
+        s = (s ^ (s >> 16)) * 0x45D9F3B
+        s = (s ^ (s >> 16)) * 0x45D9F3B
+        s = s ^ (s >> 16)
+        o = (lo + site_salt * 0x27D4EB2D) ^ hi
+        o = (o ^ (o >> 15)) * 0x2C1B3C6D
+        o = o ^ (o >> 12)
+        return s, o
+
+    @triton.jit(do_not_specialize=["n_elements", "p", "inv_keep", "base_elem_offset", "site_salt"])
+    def _philox_dropout_fwd_kernel(
+        x_ptr,
+        out_ptr,
+        seed_ptr,
+        site_salt,
+        p,
+        inv_keep,
+        base_elem_offset,
+        n_elements,
+        BLOCK: tl.constexpr,
+    ):
+        pid = tl.program_id(0).to(tl.int64)
+        offs = pid * BLOCK + tl.arange(0, BLOCK).to(tl.int64)
+        m = offs < n_elements
+        seed_i32, off_salt = _mix_philox_seed(seed_ptr, site_salt)
+        r = tl.rand(seed_i32, ((base_elem_offset + offs).to(tl.int32) ^ off_salt))
+        keep = r >= p
+        x = tl.load(x_ptr + offs, mask=m, other=0.0).to(tl.float32)
+        y = tl.where(keep, x * inv_keep, 0.0)
+        tl.store(out_ptr + offs, y.to(out_ptr.dtype.element_ty), mask=m)
+
+    @triton.jit(do_not_specialize=["n_elements", "p1", "scale1", "base_elem_offset", "salt1"])
+    def _philox_masked_add1_inplace_kernel(
+        dst_ptr,
+        src1_ptr,
+        seed_ptr,
+        salt1,
+        p1,
+        scale1,
+        base_elem_offset,
+        n_elements,
+        BLOCK: tl.constexpr,
+    ):
+        pid = tl.program_id(0).to(tl.int64)
+        offs = pid * BLOCK + tl.arange(0, BLOCK).to(tl.int64)
+        m = offs < n_elements
+        seed1, off1 = _mix_philox_seed(seed_ptr, salt1)
+        keep1 = tl.rand(seed1, ((base_elem_offset + offs).to(tl.int32) ^ off1)) >= p1
+        acc = tl.load(dst_ptr + offs, mask=m, other=0.0).to(tl.float32)
+        s1 = tl.load(src1_ptr + offs, mask=m, other=0.0).to(tl.float32)
+        acc = acc + tl.where(keep1, s1 * scale1, 0.0)
+        tl.store(dst_ptr + offs, acc.to(dst_ptr.dtype.element_ty), mask=m)
+
+    @triton.jit(
+        do_not_specialize=[
+            "M",
+            "K",
+            "r1",
+            "r2",
+            "r3",
+            "salt1",
+            "salt2",
+            "salt3",
+            "p1",
+            "p2",
+            "p3",
+            "alpha1",
+            "alpha2",
+            "alpha3",
+        ]
+    )
+    def _philox_lora_dx_add_kernel(
+        dx_ptr,
+        dh1_ptr,
+        a1_ptr,
+        r1,
+        salt1,
+        p1,
+        alpha1,
+        dh2_ptr,
+        a2_ptr,
+        r2,
+        salt2,
+        p2,
+        alpha2,
+        dh3_ptr,
+        a3_ptr,
+        r3,
+        salt3,
+        p3,
+        alpha3,
+        seed_ptr,
+        M,
+        K,
+        stride_dxm,
+        stride_dh1m,
+        stride_a1r,
+        stride_dh2m,
+        stride_a2r,
+        stride_dh3m,
+        stride_a3r,
+        N_PROJS: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+        BLOCK_R: tl.constexpr,
+    ):
+        """Fused in-place ``dx += sum_{j=1..N_PROJS} where(philox_keep_j, (dh_j @ A_j) * alpha_j, 0)``.
+        Eliminates all intermediate ``[M, K]`` ``dx_lora`` buffers and reads/writes ``dx`` once."""
+        pid_m = tl.program_id(0).to(tl.int64)
+        pid_n = tl.program_id(1).to(tl.int64)
+        rm = pid_m * BLOCK_M + tl.arange(0, BLOCK_M).to(tl.int64)
+        rn = pid_n * BLOCK_N + tl.arange(0, BLOCK_N).to(tl.int64)
+        m_mask = rm < M
+        n_mask = rn < K
+        mn_mask = m_mask[:, None] & n_mask[None, :]
+        elem_idx = (rm[:, None] * K + rn[None, :]).to(tl.int32)
+
+        dx_acc = tl.load(dx_ptr + rm[:, None] * stride_dxm + rn[None, :], mask=mn_mask, other=0.0).to(tl.float32)
+
+        # Projection 1
+        acc1 = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+        for k0 in range(0, r1, BLOCK_R):
+            rk = k0 + tl.arange(0, BLOCK_R)
+            r_mask = rk < r1
+            dh_tile = tl.load(
+                dh1_ptr + rm[:, None] * stride_dh1m + rk[None, :],
+                mask=m_mask[:, None] & r_mask[None, :],
+                other=0.0,
+            )
+            a_tile = tl.load(
+                a1_ptr + rk[:, None].to(tl.int64) * stride_a1r + rn[None, :],
+                mask=r_mask[:, None] & n_mask[None, :],
+                other=0.0,
+            )
+            acc1 = tl.dot(dh_tile, a_tile, acc1, out_dtype=tl.float32)
+        if p1 > 0.0:
+            s1, o1 = _mix_philox_seed(seed_ptr, salt1)
+            keep1 = tl.rand(s1, elem_idx ^ o1) >= p1
+            dx_acc += tl.where(keep1, acc1 * alpha1, 0.0)
+        else:
+            dx_acc += acc1 * alpha1
+
+        if N_PROJS >= 2:
+            acc2 = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+            for k0 in range(0, r2, BLOCK_R):
+                rk = k0 + tl.arange(0, BLOCK_R)
+                r_mask = rk < r2
+                dh_tile = tl.load(
+                    dh2_ptr + rm[:, None] * stride_dh2m + rk[None, :],
+                    mask=m_mask[:, None] & r_mask[None, :],
+                    other=0.0,
+                )
+                a_tile = tl.load(
+                    a2_ptr + rk[:, None].to(tl.int64) * stride_a2r + rn[None, :],
+                    mask=r_mask[:, None] & n_mask[None, :],
+                    other=0.0,
+                )
+                acc2 = tl.dot(dh_tile, a_tile, acc2, out_dtype=tl.float32)
+            if p2 > 0.0:
+                s2, o2 = _mix_philox_seed(seed_ptr, salt2)
+                keep2 = tl.rand(s2, elem_idx ^ o2) >= p2
+                dx_acc += tl.where(keep2, acc2 * alpha2, 0.0)
+            else:
+                dx_acc += acc2 * alpha2
+
+        if N_PROJS >= 3:
+            acc3 = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+            for k0 in range(0, r3, BLOCK_R):
+                rk = k0 + tl.arange(0, BLOCK_R)
+                r_mask = rk < r3
+                dh_tile = tl.load(
+                    dh3_ptr + rm[:, None] * stride_dh3m + rk[None, :],
+                    mask=m_mask[:, None] & r_mask[None, :],
+                    other=0.0,
+                )
+                a_tile = tl.load(
+                    a3_ptr + rk[:, None].to(tl.int64) * stride_a3r + rn[None, :],
+                    mask=r_mask[:, None] & n_mask[None, :],
+                    other=0.0,
+                )
+                acc3 = tl.dot(dh_tile, a_tile, acc3, out_dtype=tl.float32)
+            if p3 > 0.0:
+                s3, o3 = _mix_philox_seed(seed_ptr, salt3)
+                keep3 = tl.rand(s3, elem_idx ^ o3) >= p3
+                dx_acc += tl.where(keep3, acc3 * alpha3, 0.0)
+            else:
+                dx_acc += acc3 * alpha3
+
+        tl.store(dx_ptr + rm[:, None] * stride_dxm + rn[None, :], dx_acc.to(dx_ptr.dtype.element_ty), mask=mn_mask)
+
+    @triton.jit(do_not_specialize=["n_rows", "site_salt", "p", "inv_keep"])
+    def _swiglu_philox_dropout_fwd_kernel(
+        gate_up_ptr,
+        y_ptr,
+        y_drop_ptr,
+        seed_ptr,
+        site_salt,
+        p,
+        inv_keep,
+        n_rows,
+        width,
+        stride_gu,
+        HAS_DROPOUT: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        ROWS: tl.constexpr,
+    ):
+        """Fused packed SwiGLU + Philox Dropout: reads ``gate_up [T, 2*I]`` once and writes ``y`` and ``y_drop``."""
+        row0 = tl.program_id(0).to(tl.int64) * ROWS
+        cols = tl.program_id(1) * BLOCK_M + tl.arange(0, BLOCK_M)
+        col_mask = cols < width
+        if HAS_DROPOUT:
+            seed_i32, off_salt = _mix_philox_seed(seed_ptr, site_salt)
+        for r in tl.static_range(ROWS):
+            row = row0 + r
+            mask = col_mask & (row < n_rows)
+            g_base = gate_up_ptr + row * stride_gu
+            gate = tl.load(g_base + cols, mask=mask, other=0.0).to(tl.float32)
+            up = tl.load(g_base + width + cols, mask=mask, other=0.0).to(tl.float32)
+            y = gate * tl.sigmoid(gate) * up
+            out_off = row * width + cols
+            tl.store(y_ptr + out_off, y.to(y_ptr.dtype.element_ty), mask=mask)
+            if HAS_DROPOUT:
+                keep = tl.rand(seed_i32, (out_off.to(tl.int32) ^ off_salt)) >= p
+                yd = tl.where(keep, y * inv_keep, 0.0)
+                tl.store(y_drop_ptr + out_off, yd.to(y_drop_ptr.dtype.element_ty), mask=mask)
+
+    @triton.jit(do_not_specialize=["n_rows", "row_offset", "site_salt", "p", "inv_keep", "alpha"])
+    def _swiglu_philox_lora_bwd_kernel(
+        gate_up_ptr,
+        dy_base_ptr,
+        dx_lora_ptr,
+        d_gate_up_ptr,
+        y_drop_out_ptr,
+        seed_ptr,
+        site_salt,
+        p,
+        inv_keep,
+        alpha,
+        n_rows,
+        row_offset,
+        width,
+        stride_gu,
+        stride_dy,
+        stride_dxl,
+        stride_dgu,
+        HAS_DROPOUT: tl.constexpr,
+        HAS_DX_LORA: tl.constexpr,
+        WRITE_DGU: tl.constexpr,
+        WRITE_Y_DROP: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        ROWS: tl.constexpr,
+    ):
+        """Fused SwiGLU backward + Philox LoRA ``dx`` add + optional ``y_drop`` recompute for ``dA`` in ONE pass."""
+        row0 = tl.program_id(0).to(tl.int64) * ROWS
+        cols = tl.program_id(1) * BLOCK_M + tl.arange(0, BLOCK_M)
+        col_mask = cols < width
+        if HAS_DROPOUT:
+            seed_i32, off_salt = _mix_philox_seed(seed_ptr, site_salt)
+        for r in tl.static_range(ROWS):
+            row = row0 + r
+            mask = col_mask & (row < n_rows)
+            g_base = gate_up_ptr + row * stride_gu
+            gate = tl.load(g_base + cols, mask=mask, other=0.0).to(tl.float32)
+            up = tl.load(g_base + width + cols, mask=mask, other=0.0).to(tl.float32)
+            sig = tl.sigmoid(gate)
+            act = gate * sig
+
+            if HAS_DROPOUT:
+                elem_idx = ((row_offset + row) * width + cols).to(tl.int32)
+                keep = tl.rand(seed_i32, elem_idx ^ off_salt) >= p
+
+            if WRITE_Y_DROP:
+                y = act * up
+                yd = tl.where(keep, y * inv_keep, 0.0) if HAS_DROPOUT else y
+                tl.store(y_drop_out_ptr + row * width + cols, yd.to(y_drop_out_ptr.dtype.element_ty), mask=mask)
+
+            if WRITE_DGU:
+                dout = tl.load(dy_base_ptr + row * stride_dy + cols, mask=mask, other=0.0).to(tl.float32)
+                if HAS_DX_LORA:
+                    dxl = tl.load(dx_lora_ptr + row * stride_dxl + cols, mask=mask, other=0.0).to(tl.float32)
+                    dout = dout + (tl.where(keep, dxl * alpha, 0.0) if HAS_DROPOUT else dxl * alpha)
+                dgate = dout * up * (sig * (1.0 + gate * (1.0 - sig)))
+                dup = dout * act
+                dg_base = d_gate_up_ptr + row * stride_dgu
+                tl.store(dg_base + cols, dgate.to(d_gate_up_ptr.dtype.element_ty), mask=mask)
+                tl.store(dg_base + width + cols, dup.to(d_gate_up_ptr.dtype.element_ty), mask=mask)
 
     @triton.jit(do_not_specialize=["n_elements", "scale1"])
     def _masked_add1_inplace_kernel(dst_ptr, src1_ptr, mask1_ptr, scale1, n_elements, BLOCK: tl.constexpr):
@@ -35,15 +446,7 @@ if triton is not None:
 
     @triton.jit(do_not_specialize=["n_elements", "scale1", "scale2"])
     def _masked_add2_inplace_kernel(
-        dst_ptr,
-        src1_ptr,
-        mask1_ptr,
-        scale1,
-        src2_ptr,
-        mask2_ptr,
-        scale2,
-        n_elements,
-        BLOCK: tl.constexpr,
+        dst_ptr, src1_ptr, mask1_ptr, scale1, src2_ptr, mask2_ptr, scale2, n_elements, BLOCK: tl.constexpr
     ):
         pid = tl.program_id(0).to(tl.int64)
         offs = pid * BLOCK + tl.arange(0, BLOCK).to(tl.int64)
@@ -90,6 +493,203 @@ if triton is not None:
         tl.store(dst_ptr + offs, acc.to(dst_ptr.dtype.element_ty), mask=m)
 
 
+# ---------------------------------------------------------------------------
+# Host launch helpers
+# ---------------------------------------------------------------------------
+
+
+def _swiglu_tile(width: int) -> tuple[int, int, int]:
+    if width >= 8192:
+        return 1024, 4, 8
+    if width <= 1024:
+        return 1024, 4, 4
+    return 512, 8, 4
+
+
+def _philox_dropout_into(
+    x_2d: torch.Tensor,
+    out_2d: torch.Tensor,
+    seed_t: torch.Tensor,
+    site_salt: int,
+    p: float,
+    *,
+    base_elem_offset: int = 0,
+) -> torch.Tensor:
+    n = x_2d.numel()
+    if n == 0 or p <= 0.0:
+        out_2d.copy_(x_2d)
+        return out_2d
+    inv_keep = 1.0 / (1.0 - p)
+    if triton is not None and x_2d.is_cuda and x_2d.is_contiguous() and out_2d.is_contiguous():
+        grid = ((n + _MASKED_ADD_BLOCK - 1) // _MASKED_ADD_BLOCK,)
+        _philox_dropout_fwd_kernel[grid](
+            x_2d,
+            out_2d,
+            seed_t,
+            int(site_salt),
+            float(p),
+            float(inv_keep),
+            int(base_elem_offset),
+            n,
+            BLOCK=_MASKED_ADD_BLOCK,
+            num_warps=_MASKED_ADD_WARPS,
+        )
+        return out_2d
+    y, _ = philox_dropout_reference(x_2d, p, seed_t, site_salt)
+    out_2d.copy_(y)
+    return out_2d
+
+
+def _philox_da_chunked(
+    dh: torch.Tensor,
+    x_2d: torch.Tensor,
+    seed_t: torch.Tensor,
+    site_salt: int,
+    p: float,
+    scaling: float,
+    out_dtype: torch.dtype,
+    scratch: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Compute ``(dh^T @ dropout_philox(x_2d)) * scaling`` using an L2-resident chunk scratch buffer."""
+    m_rows, k_cols = x_2d.shape
+    if p <= 0.0:
+        da = torch.mm(dh.t(), x_2d).to(out_dtype)
+        if scaling != 1.0:
+            da.mul_(scaling)
+        return da
+
+    chunk_rows = min(m_rows, _DA_REPLAY_CHUNK_ROWS)
+    if scratch is None or scratch.shape[0] < chunk_rows or scratch.shape[1] != k_cols or scratch.dtype != x_2d.dtype:
+        scratch = torch.empty((chunk_rows, k_cols), dtype=x_2d.dtype, device=x_2d.device)
+
+    if chunk_rows == m_rows:
+        buf = scratch[:m_rows]
+        _philox_dropout_into(x_2d, buf, seed_t, site_salt, p, base_elem_offset=0)
+        da = torch.mm(dh.t(), buf).to(out_dtype)
+        if scaling != 1.0:
+            da.mul_(scaling)
+        return da
+
+    da_acc = torch.zeros((dh.shape[1], k_cols), dtype=torch.float32, device=x_2d.device)
+    for start in range(0, m_rows, chunk_rows):
+        end = min(start + chunk_rows, m_rows)
+        c = end - start
+        buf = scratch[:c]
+        _philox_dropout_into(x_2d[start:end], buf, seed_t, site_salt, p, base_elem_offset=start * k_cols)
+        da_acc.add_(torch.mm(dh[start:end].t(), buf))
+    if scaling != 1.0:
+        da_acc.mul_(scaling)
+    return da_acc.to(out_dtype)
+
+
+def _philox_lora_dx_add_inplace_(
+    dx_2d: torch.Tensor,
+    seed_t: torch.Tensor,
+    projs: list[tuple[torch.Tensor, torch.Tensor, int, float, float]],
+) -> None:
+    """In-place ``dx_2d += sum_j where(philox_keep_j, (dh_j @ A_j) * (s_j / (1 - p_j)), 0)``.
+    ``projs`` is a list of 1..3 tuples ``(dh, a_c, site_salt, dropout_p, scaling)``."""
+    if not projs or dx_2d.numel() == 0:
+        return
+    m_rows, k_cols = dx_2d.shape
+    # Use fused Tensor-Core tl.dot Triton kernel on BF16/FP16 CUDA tensors (zero intermediate dx_lora buffers!).
+    can_fused_dot = (
+        triton is not None
+        and dx_2d.is_cuda
+        and dx_2d.is_contiguous()
+        and dx_2d.dtype in (torch.bfloat16, torch.float16)
+        and 1 <= len(projs) <= 3
+        and all(dh.is_contiguous() and a.is_contiguous() and dh.shape[1] >= 1 for dh, a, _, _, _ in projs)
+    )
+    if can_fused_dot:
+        dummy = dx_2d.new_empty((1,))
+        p_args = []
+        for idx in range(3):
+            if idx < len(projs):
+                dh, a_c, salt, p, s = projs[idx]
+                alpha = s / (1.0 - p) if p > 0.0 else s
+                p_args.append((dh, a_c, dh.shape[1], int(salt), float(p), float(alpha), dh.stride(0), a_c.stride(0)))
+            else:
+                p_args.append((dummy, dummy, 0, 0, 0.0, 0.0, 0, 0))
+        block_m, block_n, block_r = 64, 128, 32
+        max_r = max(x[2] for x in p_args)
+        if max_r <= 16:
+            block_r = 16
+        grid = (triton.cdiv(m_rows, block_m), triton.cdiv(k_cols, block_n))
+        _philox_lora_dx_add_kernel[grid](
+            dx_2d,
+            p_args[0][0],
+            p_args[0][1],
+            p_args[0][2],
+            p_args[0][3],
+            p_args[0][4],
+            p_args[0][5],
+            p_args[1][0],
+            p_args[1][1],
+            p_args[1][2],
+            p_args[1][3],
+            p_args[1][4],
+            p_args[1][5],
+            p_args[2][0],
+            p_args[2][1],
+            p_args[2][2],
+            p_args[2][3],
+            p_args[2][4],
+            p_args[2][5],
+            seed_t,
+            m_rows,
+            k_cols,
+            dx_2d.stride(0),
+            p_args[0][6],
+            p_args[0][7],
+            p_args[1][6],
+            p_args[1][7],
+            p_args[2][6],
+            p_args[2][7],
+            N_PROJS=len(projs),
+            BLOCK_M=block_m,
+            BLOCK_N=block_n,
+            BLOCK_R=block_r,
+            num_warps=4,
+            num_stages=2,
+        )
+        return
+
+    # Exact fallback (FP32 / non-Triton): chunked mm + Philox masked add.
+    for dh, a_c, salt, p, s in projs:
+        if p <= 0.0:
+            dx_2d.addmm_(dh, a_c, alpha=s, beta=1.0)
+            continue
+        alpha = s / (1.0 - p)
+        if m_rows * k_cols <= _DX_LORA_CHUNK_ELEMS:
+            tmp = torch.mm(dh, a_c)
+            if triton is not None and dx_2d.is_cuda and dx_2d.is_contiguous():
+                n = dx_2d.numel()
+                grid = ((n + _MASKED_ADD_BLOCK - 1) // _MASKED_ADD_BLOCK,)
+                _philox_masked_add1_inplace_kernel[grid](
+                    dx_2d, tmp, seed_t, int(salt), float(p), float(alpha), 0, n,
+                    BLOCK=_MASKED_ADD_BLOCK, num_warps=_MASKED_ADD_WARPS,
+                )
+            else:
+                _, keep = philox_dropout_reference(tmp, p, seed_t, salt)
+                dx_2d.add_(torch.where(keep, tmp * alpha, 0))
+        else:
+            chunk_rows = max(1, _DX_LORA_CHUNK_ELEMS // max(1, k_cols))
+            for start in range(0, m_rows, chunk_rows):
+                end = min(start + chunk_rows, m_rows)
+                tmp = torch.mm(dh[start:end], a_c)
+                if triton is not None and dx_2d.is_cuda:
+                    n = tmp.numel()
+                    grid = ((n + _MASKED_ADD_BLOCK - 1) // _MASKED_ADD_BLOCK,)
+                    _philox_masked_add1_inplace_kernel[grid](
+                        dx_2d[start:end], tmp, seed_t, int(salt), float(p), float(alpha), start * k_cols, n,
+                        BLOCK=_MASKED_ADD_BLOCK, num_warps=_MASKED_ADD_WARPS,
+                    )
+                else:
+                    _, keep = philox_dropout_reference(tmp, p, seed_t, salt)
+                    dx_2d[start:end].add_(torch.where(keep, tmp * alpha, 0))
+
+
 def _fused_masked_add1_(dst: torch.Tensor, src1: torch.Tensor, mask1: torch.Tensor, scale1: float) -> None:
     n = dst.numel()
     if n == 0:
@@ -126,16 +726,8 @@ def _fused_masked_add2_(
     ):
         grid = ((n + _MASKED_ADD_BLOCK - 1) // _MASKED_ADD_BLOCK,)
         _masked_add2_inplace_kernel[grid](
-            dst,
-            src1,
-            mask1,
-            float(scale1),
-            src2,
-            mask2,
-            float(scale2),
-            n,
-            BLOCK=_MASKED_ADD_BLOCK,
-            num_warps=_MASKED_ADD_WARPS,
+            dst, src1, mask1, float(scale1), src2, mask2, float(scale2), n,
+            BLOCK=_MASKED_ADD_BLOCK, num_warps=_MASKED_ADD_WARPS,
         )
         return
     dst.add_(torch.where(mask1, src1 * scale1, 0))
@@ -170,24 +762,18 @@ def _fused_masked_add3_(
     ):
         grid = ((n + _MASKED_ADD_BLOCK - 1) // _MASKED_ADD_BLOCK,)
         _masked_add3_inplace_kernel[grid](
-            dst,
-            src1,
-            mask1,
-            float(scale1),
-            src2,
-            mask2,
-            float(scale2),
-            src3,
-            mask3,
-            float(scale3),
-            n,
-            BLOCK=_MASKED_ADD_BLOCK,
-            num_warps=_MASKED_ADD_WARPS,
+            dst, src1, mask1, float(scale1), src2, mask2, float(scale2), src3, mask3, float(scale3), n,
+            BLOCK=_MASKED_ADD_BLOCK, num_warps=_MASKED_ADD_WARPS,
         )
         return
     dst.add_(torch.where(mask1, src1 * scale1, 0))
     dst.add_(torch.where(mask2, src2 * scale2, 0))
     dst.add_(torch.where(mask3, src3 * scale3, 0))
+
+
+# ---------------------------------------------------------------------------
+# LoRA inspection + base weight packing/FP8 helpers
+# ---------------------------------------------------------------------------
 
 
 def _is_plain_frozen_linear(mod: nn.Module) -> bool:
@@ -203,10 +789,12 @@ def _is_plain_frozen_linear(mod: nn.Module) -> bool:
 
 def _extract_fast_lora_parts(
     mod: nn.Module,
+    *,
+    allow_cpu: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, float, float] | None:
     """Return ``(base_w, lora_a_w, lora_b_w, scaling, active_dropout_p)`` for a single-active-adapter vanilla PEFT LoRA
-    linear over a frozen bias-free ``nn.Linear`` with plain ``nn.Identity`` or ``nn.Dropout`` (``0 <= p < 1``) and no
-    hooks or DTensors; else ``None``."""
+    linear over a frozen bias-free ``nn.Linear`` (BF16/FP16/FP32 or quantized FP8) with plain ``nn.Identity`` or
+    ``nn.Dropout`` (``0 <= p < 1``) and no hooks or DTensors; else ``None``."""
     if not hasattr(mod, "lora_A") or not hasattr(mod, "base_layer"):
         return None
     if mod._forward_hooks or mod._forward_pre_hooks:
@@ -253,21 +841,45 @@ def _extract_fast_lora_parts(
     ):
         return None
     base_w = base.weight
-    if base_w.dtype not in _SUPPORTED_DTYPES or not base_w.is_cuda:
+    if base_w.dtype not in _SUPPORTED_DTYPES and base_w.dtype != torch.float8_e4m3fn:
+        return None
+    if not allow_cpu and not base_w.is_cuda:
         return None
     return base_w, lora_a.weight, lora_b.weight, float(mod.scaling[adapter]), dropout_p
 
 
 def _prep_2d(t: torch.Tensor, cols: int, dtype: torch.dtype) -> torch.Tensor:
-    t2 = t.reshape(-1, cols)
+    if t.ndim == 2:
+        t2 = t
+    else:
+        try:
+            t2 = t.view(-1, cols)
+        except RuntimeError:
+            t2 = t.reshape(-1, cols)
     if t2.dtype != dtype:
         t2 = t2.to(dtype)
     return t2 if t2.stride(-1) == 1 else t2.contiguous()
 
 
+def _base_mm_fwd(x_2d: torch.Tensor, base_w: torch.Tensor, fp8_w: FrozenFP8Weight | None) -> torch.Tensor:
+    if fp8_w is not None:
+        return fp8_frozen_mm_nt(x_2d, fp8_w, out_dtype=x_2d.dtype)
+    return torch.mm(x_2d, base_w.t())
+
+
+def _base_mm_bwd(dy_2d: torch.Tensor, base_w: torch.Tensor, fp8_w: FrozenFP8Weight | None) -> torch.Tensor:
+    if fp8_w is not None:
+        return fp8_frozen_mm_nn(dy_2d, fp8_w, out_dtype=dy_2d.dtype)
+    return torch.mm(dy_2d, base_w)
+
+
+# ---------------------------------------------------------------------------
+# 1. Single-projection Fast LoRA (Philox-compact + FP8-capable)
+# ---------------------------------------------------------------------------
+
+
 class _FastLoraLinear(torch.autograd.Function):
-    """Frozen base linear + single vanilla LoRA adapter (with optional exact ``aten.native_dropout``) in 3 cuBLAS
-    calls fwd / 4 cuBLAS calls bwd with fused in-place masked backward accumulation."""
+    """Frozen base linear (BF16 or 128x128 FP8) + single vanilla LoRA adapter with Philox-replayed dropout."""
 
     @staticmethod
     def forward(
@@ -278,25 +890,37 @@ class _FastLoraLinear(torch.autograd.Function):
         lora_b_w: torch.Tensor,
         scaling: float,
         dropout_p: float,
+        site_salt: int,
+        fp8_w: FrozenFP8Weight | None,
     ) -> torch.Tensor:
         in_shape = x.shape
-        compute_dtype = base_w.dtype
+        compute_dtype = fp8_w.orig_dtype if fp8_w is not None else base_w.dtype
         x_2d = _prep_2d(x, in_shape[-1], compute_dtype)
 
         a_c = lora_a_w if lora_a_w.dtype == compute_dtype else lora_a_w.to(compute_dtype)
         b_c = lora_b_w if lora_b_w.dtype == compute_dtype else lora_b_w.to(compute_dtype)
 
-        y = torch.mm(x_2d, base_w.t())
-        if dropout_p > 0.0:
-            x_drop, mask = torch.ops.aten.native_dropout(x_2d, dropout_p, True)
-            h = torch.mm(x_drop, a_c.t())
+        y = _base_mm_fwd(x_2d, base_w, fp8_w)
+        use_philox = dropout_p > 0.0 and philox_lora_enabled()
+        if use_philox:
+            seed_t = resolve_philox_seed(x_2d.device)
+            x_tmp = torch.empty_like(x_2d)
+            _philox_dropout_into(x_2d, x_tmp, seed_t, site_salt, dropout_p)
+            h = torch.mm(x_tmp, a_c.t())
+            del x_tmp
+            saved_x, mask = x_2d, None
+        elif dropout_p > 0.0:
+            seed_t = None
+            saved_x, mask = torch.ops.aten.native_dropout(x_2d, dropout_p, True)
+            h = torch.mm(saved_x, a_c.t())
         else:
-            x_drop, mask = x_2d, None
+            seed_t, saved_x, mask = None, x_2d, None
             h = torch.mm(x_2d, a_c.t())
         y.addmm_(h, b_c.t(), alpha=scaling, beta=1.0)
 
-        ctx.save_for_backward(x_drop, h, base_w, a_c, b_c, mask)
-        ctx.meta = (in_shape, scaling, dropout_p, x.dtype, lora_a_w.dtype, lora_b_w.dtype)
+        ctx.save_for_backward(saved_x, h, base_w, a_c, b_c, mask, seed_t)
+        ctx.fp8_w = fp8_w
+        ctx.meta = (in_shape, scaling, dropout_p, site_salt, use_philox, compute_dtype, x.dtype, lora_a_w.dtype, lora_b_w.dtype)
         ctx.set_materialize_grads(False)
         return y.view(*in_shape[:-1], base_w.shape[0])
 
@@ -304,23 +928,25 @@ class _FastLoraLinear(torch.autograd.Function):
     @once_differentiable
     def backward(ctx, grad_out: torch.Tensor | None):
         if grad_out is None:
-            return None, None, None, None, None, None
+            return None, None, None, None, None, None, None, None
         need_dx, _, need_da, need_db = ctx.needs_input_grad[:4]
         if not (need_dx or need_da or need_db):
-            return None, None, None, None, None, None
+            return None, None, None, None, None, None, None, None
 
-        x_drop, h, base_w, a_c, b_c, mask = ctx.saved_tensors
-        in_shape, scaling, dropout_p, x_dtype, a_dtype, b_dtype = ctx.meta
-        compute_dtype = base_w.dtype
+        saved_x, h, base_w, a_c, b_c, mask, seed_t = ctx.saved_tensors
+        fp8_w = ctx.fp8_w
+        in_shape, scaling, dropout_p, site_salt, use_philox, compute_dtype, x_dtype, a_dtype, b_dtype = ctx.meta
 
         dy_2d = _prep_2d(grad_out, base_w.shape[0], compute_dtype)
         dh = torch.mm(dy_2d, b_c) if (need_dx or need_da) else None
 
         dx = None
         if need_dx:
-            dx_2d = torch.mm(dy_2d, base_w)
-            if mask is None:
+            dx_2d = _base_mm_bwd(dy_2d, base_w, fp8_w)
+            if dropout_p <= 0.0:
                 dx_2d.addmm_(dh, a_c, alpha=scaling, beta=1.0)
+            elif use_philox:
+                _philox_lora_dx_add_inplace_(dx_2d, seed_t, [(dh, a_c, site_salt, dropout_p, scaling)])
             else:
                 alpha = scaling / (1.0 - dropout_p)
                 m_rows, k_cols = dx_2d.shape
@@ -345,22 +971,402 @@ class _FastLoraLinear(torch.autograd.Function):
 
         da = None
         if need_da:
-            da = torch.mm(dh.t(), x_drop).to(a_dtype)
-            if scaling != 1.0:
-                da.mul_(scaling)
+            if use_philox:
+                da = _philox_da_chunked(dh, saved_x, seed_t, site_salt, dropout_p, scaling, a_dtype)
+            else:
+                da = torch.mm(dh.t(), saved_x).to(a_dtype)
+                if scaling != 1.0:
+                    da.mul_(scaling)
 
-        return dx, None, da, db, None, None
+        return dx, None, da, db, None, None, None, None
 
 
 def fast_lora_linear(mod: nn.Module, x: torch.Tensor) -> torch.Tensor:
-    """Fast cuBLAS ``addmm_`` LoRA path for a plain single-adapter vanilla PEFT LoRA linear on CUDA, else ``mod(x)``."""
+    """Fast cuBLAS/FP8 LoRA path for a plain single-adapter vanilla PEFT LoRA linear on CUDA, else ``mod(x)``."""
     if x.is_cuda and x.dtype in _SUPPORTED_DTYPES and not hasattr(x, "_local_tensor"):
         parts = _extract_fast_lora_parts(mod)
         if parts is not None:
             base_w, lora_a_w, lora_b_w, scaling, dropout_p = parts
-            if x.dtype == base_w.dtype:
-                return _FastLoraLinear.apply(x, base_w, lora_a_w, lora_b_w, scaling, dropout_p)
+            fp8_w = getattr(mod, "_halo_fp8_w_base", None)
+            if fp8_w is not None and isinstance(fp8_w, FrozenFP8Weight):
+                if x.dtype == fp8_w.orig_dtype:
+                    salt = get_philox_site_salt(mod, 0)
+                    return _FastLoraLinear.apply(x, base_w, lora_a_w, lora_b_w, scaling, dropout_p, salt, fp8_w)
+            elif x.dtype == base_w.dtype:
+                salt = get_philox_site_salt(mod, 0)
+                return _FastLoraLinear.apply(x, base_w, lora_a_w, lora_b_w, scaling, dropout_p, salt, None)
     return mod(x)
+
+
+# ---------------------------------------------------------------------------
+# 2. Fused SwiGLU + Philox Dropout + down_proj LoRA (Zero y/y_drop/mask Saved!)
+# ---------------------------------------------------------------------------
+
+
+def _swiglu_philox_fwd(
+    gate_up_2d: torch.Tensor, seed_t: torch.Tensor | None, site_salt: int, dropout_p: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Compute ``(y, y_drop)`` from packed ``gate_up_2d [T, 2*I]`` in ONE Triton kernel pass."""
+    n_rows = gate_up_2d.shape[0]
+    width = gate_up_2d.shape[1] // 2
+    y = torch.empty((n_rows, width), dtype=gate_up_2d.dtype, device=gate_up_2d.device)
+    has_drop = dropout_p > 0.0 and seed_t is not None
+    y_drop = torch.empty_like(y) if has_drop else y
+    if triton is not None and gate_up_2d.is_cuda:
+        block_m, rows, num_warps = _swiglu_tile(width)
+        grid = (triton.cdiv(n_rows, rows), triton.cdiv(width, block_m))
+        _swiglu_philox_dropout_fwd_kernel[grid](
+            gate_up_2d,
+            y,
+            y_drop,
+            seed_t if has_drop else y.new_empty((1,), dtype=torch.int64),
+            int(site_salt),
+            float(dropout_p),
+            float(1.0 / (1.0 - dropout_p)) if has_drop else 1.0,
+            n_rows,
+            width,
+            gate_up_2d.stride(0),
+            HAS_DROPOUT=has_drop,
+            BLOCK_M=block_m,
+            ROWS=rows,
+            num_warps=num_warps,
+        )
+        return y, y_drop
+    gate, up = gate_up_2d[:, :width], gate_up_2d[:, width:]
+    y = (torch.nn.functional.silu(gate.float()) * up.float()).to(gate_up_2d.dtype)
+    if has_drop:
+        y_drop, _ = philox_dropout_reference(y, dropout_p, seed_t, site_salt)
+    else:
+        y_drop = y
+    return y, y_drop
+
+
+def _swiglu_philox_lora_bwd_chunked(
+    gate_up_2d: torch.Tensor,
+    dy_base_2d: torch.Tensor | None,
+    dh: torch.Tensor | None,
+    a_c: torch.Tensor,
+    seed_t: torch.Tensor | None,
+    site_salt: int,
+    dropout_p: float,
+    scaling: float,
+    a_dtype: torch.dtype,
+    *,
+    need_dgu: bool,
+    need_da: bool,
+) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+    """Fused chunked SwiGLU backward + Philox LoRA ``dx`` add + ``dA`` accumulation without materializing full
+    ``[T, I]`` ``dx_lora`` or ``y_drop`` tensors."""
+    n_rows = gate_up_2d.shape[0]
+    width = gate_up_2d.shape[1] // 2
+    has_drop = dropout_p > 0.0 and seed_t is not None
+    inv_keep = 1.0 / (1.0 - dropout_p) if has_drop else 1.0
+    alpha = scaling * inv_keep
+
+    d_gate_up = (
+        torch.empty((n_rows, 2 * width), dtype=gate_up_2d.dtype, device=gate_up_2d.device) if need_dgu else None
+    )
+    da_acc = torch.zeros((a_c.shape[0], width), dtype=torch.float32, device=gate_up_2d.device) if need_da else None
+
+    chunk_rows = min(n_rows, _SWIGLU_BWD_CHUNK_ROWS)
+    if triton is not None and gate_up_2d.is_cuda:
+        dx_lora_buf = (
+            torch.empty((chunk_rows, width), dtype=gate_up_2d.dtype, device=gate_up_2d.device)
+            if (need_dgu and dh is not None)
+            else None
+        )
+        y_drop_buf = (
+            torch.empty((chunk_rows, width), dtype=gate_up_2d.dtype, device=gate_up_2d.device) if need_da else None
+        )
+        dummy_i64 = gate_up_2d.new_empty((1,), dtype=torch.int64)
+        dummy_f = gate_up_2d.new_empty((1,))
+        block_m, rows, num_warps = _swiglu_tile(width)
+
+        for start in range(0, n_rows, chunk_rows):
+            end = min(start + chunk_rows, n_rows)
+            c = end - start
+            gu_c = gate_up_2d[start:end]
+            dxl_c = None
+            if dx_lora_buf is not None:
+                dxl_c = dx_lora_buf[:c]
+                torch.mm(dh[start:end], a_c, out=dxl_c)
+            yd_c = y_drop_buf[:c] if y_drop_buf is not None else None
+            dgu_c = d_gate_up[start:end] if d_gate_up is not None else None
+            dyb_c = dy_base_2d[start:end] if dy_base_2d is not None else None
+
+            grid = (triton.cdiv(c, rows), triton.cdiv(width, block_m))
+            _swiglu_philox_lora_bwd_kernel[grid](
+                gu_c,
+                dyb_c if dyb_c is not None else dummy_f,
+                dxl_c if dxl_c is not None else dummy_f,
+                dgu_c if dgu_c is not None else dummy_f,
+                yd_c if yd_c is not None else dummy_f,
+                seed_t if has_drop else dummy_i64,
+                int(site_salt),
+                float(dropout_p),
+                float(inv_keep),
+                float(alpha),
+                c,
+                start,
+                width,
+                gu_c.stride(0),
+                dyb_c.stride(0) if dyb_c is not None else 0,
+                dxl_c.stride(0) if dxl_c is not None else 0,
+                dgu_c.stride(0) if dgu_c is not None else 0,
+                HAS_DROPOUT=has_drop,
+                HAS_DX_LORA=dxl_c is not None,
+                WRITE_DGU=need_dgu,
+                WRITE_Y_DROP=need_da,
+                BLOCK_M=block_m,
+                ROWS=rows,
+                num_warps=num_warps,
+            )
+            if need_da and dh is not None:
+                if chunk_rows == n_rows:
+                    da = torch.mm(dh.t(), yd_c).to(a_dtype)
+                    if scaling != 1.0:
+                        da.mul_(scaling)
+                    return d_gate_up, da
+                da_acc.add_(torch.mm(dh[start:end].t(), yd_c))
+        da = None
+        if need_da:
+            if scaling != 1.0:
+                da_acc.mul_(scaling)
+            da = da_acc.to(a_dtype)
+        return d_gate_up, da
+
+    # Exact CPU / non-Triton reference.
+    gate = gate_up_2d[:, :width].float()
+    up = gate_up_2d[:, width:].float()
+    sig = torch.sigmoid(gate)
+    act = gate * sig
+    y = act * up
+    if has_drop:
+        y_drop_ref, keep = philox_dropout_reference(y.to(gate_up_2d.dtype), dropout_p, seed_t, site_salt)
+    else:
+        y_drop_ref, keep = y.to(gate_up_2d.dtype), None
+    if need_dgu:
+        dout = dy_base_2d.float()
+        if dh is not None:
+            dxl = torch.mm(dh, a_c).float()
+            dout = dout + (torch.where(keep, dxl * alpha, 0.0) if keep is not None else dxl * alpha)
+        dgate = dout * up * (sig * (1.0 + gate * (1.0 - sig)))
+        dup = dout * act
+        d_gate_up = torch.cat((dgate, dup), dim=-1).to(gate_up_2d.dtype)
+    da = None
+    if need_da and dh is not None:
+        da = torch.mm(dh.t(), y_drop_ref).to(a_dtype)
+        if scaling != 1.0:
+            da.mul_(scaling)
+    return d_gate_up, da
+
+
+class _FusedSwiGLUDownLora(torch.autograd.Function):
+    """Fused packed ``SwiGLU + Philox Dropout + down_proj (frozen base BF16/FP8 + LoRA)``.
+    Saves ONLY ``gate_up [T, 2*I]`` and ``h_down [T, r]`` (+ 8B Philox seed) — eliminating saved ``y [T, I]``,
+    ``y_drop [T, I]``, and ``mask [T, I]`` (``-59.9 KiB/tok/layer`` = ``-1.96 GB/layer`` at 32k)."""
+
+    @staticmethod
+    def forward(
+        ctx,
+        gate_up: torch.Tensor,
+        base_w: torch.Tensor,
+        lora_a_w: torch.Tensor,
+        lora_b_w: torch.Tensor,
+        scaling: float,
+        dropout_p: float,
+        site_salt: int,
+        fp8_w: FrozenFP8Weight | None,
+    ) -> torch.Tensor:
+        in_shape = gate_up.shape
+        compute_dtype = fp8_w.orig_dtype if fp8_w is not None else base_w.dtype
+        gu_2d = _prep_2d(gate_up, in_shape[-1], compute_dtype)
+
+        a_c = lora_a_w if lora_a_w.dtype == compute_dtype else lora_a_w.to(compute_dtype)
+        b_c = lora_b_w if lora_b_w.dtype == compute_dtype else lora_b_w.to(compute_dtype)
+
+        seed_t = resolve_philox_seed(gu_2d.device) if dropout_p > 0.0 else None
+        y_act, y_drop = _swiglu_philox_fwd(gu_2d, seed_t, site_salt, dropout_p)
+        y_out = _base_mm_fwd(y_act, base_w, fp8_w)
+        h = torch.mm(y_drop, a_c.t())
+        del y_act, y_drop
+        y_out.addmm_(h, b_c.t(), alpha=scaling, beta=1.0)
+
+        ctx.save_for_backward(gu_2d, h, base_w, a_c, b_c, seed_t)
+        ctx.fp8_w = fp8_w
+        ctx.meta = (in_shape, scaling, dropout_p, site_salt, compute_dtype, gate_up.dtype, lora_a_w.dtype, lora_b_w.dtype)
+        ctx.set_materialize_grads(False)
+        return y_out.view(*in_shape[:-1], base_w.shape[0])
+
+    @staticmethod
+    @once_differentiable
+    def backward(ctx, grad_out: torch.Tensor | None):
+        if grad_out is None:
+            return None, None, None, None, None, None, None, None
+        need_dgu, _, need_da, need_db = ctx.needs_input_grad[:4]
+        if not (need_dgu or need_da or need_db):
+            return None, None, None, None, None, None, None, None
+
+        gu_2d, h, base_w, a_c, b_c, seed_t = ctx.saved_tensors
+        fp8_w = ctx.fp8_w
+        in_shape, scaling, dropout_p, site_salt, compute_dtype, gu_dtype, a_dtype, b_dtype = ctx.meta
+
+        dy_2d = _prep_2d(grad_out, base_w.shape[0], compute_dtype)
+        dh = torch.mm(dy_2d, b_c) if (need_dgu or need_da) else None
+
+        db = None
+        if need_db:
+            db = torch.mm(dy_2d.t(), h).to(b_dtype)
+            if scaling != 1.0:
+                db.mul_(scaling)
+
+        dy_base = _base_mm_bwd(dy_2d, base_w, fp8_w) if need_dgu else None
+        d_gu_2d, da = _swiglu_philox_lora_bwd_chunked(
+            gu_2d,
+            dy_base,
+            dh,
+            a_c,
+            seed_t,
+            site_salt,
+            dropout_p,
+            scaling,
+            a_dtype,
+            need_dgu=need_dgu,
+            need_da=need_da,
+        )
+        d_gu = None
+        if d_gu_2d is not None:
+            if d_gu_2d.dtype != gu_dtype:
+                d_gu_2d = d_gu_2d.to(gu_dtype)
+            d_gu = d_gu_2d.view(in_shape)
+
+        return d_gu, None, da, db, None, None, None, None
+
+
+def try_fused_swiglu_down_lora(down_proj: nn.Module, gate_up: torch.Tensor) -> torch.Tensor | None:
+    """Fused packed ``SwiGLU + Philox Dropout + down_proj`` when ``down_proj`` is an eligible fast-LoRA layer."""
+    if not (
+        gate_up.is_cuda
+        and gate_up.dtype in _SUPPORTED_DTYPES
+        and not hasattr(gate_up, "_local_tensor")
+        and philox_lora_enabled()
+    ):
+        return None
+    parts = _extract_fast_lora_parts(down_proj)
+    if parts is None:
+        return None
+    base_w, lora_a_w, lora_b_w, scaling, dropout_p = parts
+    fp8_w = getattr(down_proj, "_halo_fp8_w_base", None)
+    if fp8_w is not None and isinstance(fp8_w, FrozenFP8Weight):
+        if gate_up.dtype != fp8_w.orig_dtype:
+            return None
+    else:
+        fp8_w = None
+        if gate_up.dtype != base_w.dtype:
+            return None
+    salt = get_philox_site_salt(down_proj, 0)
+    return _FusedSwiGLUDownLora.apply(gate_up, base_w, lora_a_w, lora_b_w, scaling, dropout_p, salt, fp8_w)
+
+
+def swiglu_down_lora_fwd_no_grad(
+    down_proj: nn.Module, gate_up: torch.Tensor, seed_t: torch.Tensor | None
+) -> tuple[torch.Tensor, torch.Tensor] | None:
+    """No-grad forward for Level-1 Skip-down_proj SAC returning ``(y_down, h_down)``."""
+    parts = _extract_fast_lora_parts(down_proj, allow_cpu=True)
+    if parts is None:
+        return None
+    base_w, lora_a_w, lora_b_w, scaling, dropout_p = parts
+    fp8_w = getattr(down_proj, "_halo_fp8_w_base", None)
+    if not isinstance(fp8_w, FrozenFP8Weight):
+        fp8_w = None
+    in_shape = gate_up.shape
+    compute_dtype = fp8_w.orig_dtype if fp8_w is not None else base_w.dtype
+    gu_2d = _prep_2d(gate_up, in_shape[-1], compute_dtype)
+    a_c = lora_a_w if lora_a_w.dtype == compute_dtype else lora_a_w.to(compute_dtype)
+    b_c = lora_b_w if lora_b_w.dtype == compute_dtype else lora_b_w.to(compute_dtype)
+    salt = get_philox_site_salt(down_proj, 0)
+    y_act, y_drop = _swiglu_philox_fwd(gu_2d, seed_t if dropout_p > 0.0 else None, salt, dropout_p)
+    y_out = _base_mm_fwd(y_act, base_w, fp8_w)
+    h = torch.mm(y_drop, a_c.t())
+    del y_act, y_drop
+    y_out.addmm_(h, b_c.t(), alpha=scaling, beta=1.0)
+    return y_out.view(*in_shape[:-1], base_w.shape[0]), h
+
+
+def swiglu_down_lora_bwd_stage1_no_recompute(
+    down_proj: nn.Module,
+    dy_down: torch.Tensor,
+    h_down: torch.Tensor,
+    *,
+    need_dgu: bool,
+    need_da: bool,
+    need_db: bool,
+) -> tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None]:
+    """Level-1 Skip-down_proj backward Stage 1 (BEFORE prefix recompute): computes ``(dy_base, dh, dB_down)``
+    immediately from saved ``h_down`` and incoming ``dy_down`` without touching ``gate_up``."""
+    parts = _extract_fast_lora_parts(down_proj, allow_cpu=True)
+    assert parts is not None
+    base_w, lora_a_w, lora_b_w, scaling, _ = parts
+    fp8_w = getattr(down_proj, "_halo_fp8_w_base", None)
+    if not isinstance(fp8_w, FrozenFP8Weight):
+        fp8_w = None
+    compute_dtype = fp8_w.orig_dtype if fp8_w is not None else base_w.dtype
+    b_c = lora_b_w if lora_b_w.dtype == compute_dtype else lora_b_w.to(compute_dtype)
+    dy_2d = _prep_2d(dy_down, base_w.shape[0], compute_dtype)
+
+    dh = torch.mm(dy_2d, b_c) if (need_dgu or need_da) else None
+    db = None
+    if need_db:
+        db = torch.mm(dy_2d.t(), h_down).to(lora_b_w.dtype)
+        if scaling != 1.0:
+            db.mul_(scaling)
+    dy_base = _base_mm_bwd(dy_2d, base_w, fp8_w) if need_dgu else None
+    return dy_base, dh, db
+
+
+def swiglu_down_lora_bwd_stage2_from_recomputed_gu(
+    down_proj: nn.Module,
+    gate_up: torch.Tensor,
+    dy_base: torch.Tensor | None,
+    dh: torch.Tensor | None,
+    seed_t: torch.Tensor | None,
+    *,
+    need_dgu: bool,
+    need_da: bool,
+) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+    """Level-1 Skip-down_proj backward Stage 2 (AFTER prefix recompute): fuses SwiGLU bwd + Philox LoRA ``dx`` +
+    ``dA_down`` directly from recomputed ``gate_up`` without EVER recomputing ``y_down = swiglu @ W_down^T``!"""
+    parts = _extract_fast_lora_parts(down_proj, allow_cpu=True)
+    assert parts is not None
+    base_w, lora_a_w, _, scaling, dropout_p = parts
+    fp8_w = getattr(down_proj, "_halo_fp8_w_base", None)
+    if not isinstance(fp8_w, FrozenFP8Weight):
+        fp8_w = None
+    in_shape = gate_up.shape
+    compute_dtype = fp8_w.orig_dtype if fp8_w is not None else base_w.dtype
+    gu_2d = _prep_2d(gate_up, in_shape[-1], compute_dtype)
+    a_c = lora_a_w if lora_a_w.dtype == compute_dtype else lora_a_w.to(compute_dtype)
+    salt = get_philox_site_salt(down_proj, 0)
+    d_gu_2d, da = _swiglu_philox_lora_bwd_chunked(
+        gu_2d,
+        dy_base,
+        dh,
+        a_c,
+        seed_t if dropout_p > 0.0 else None,
+        salt,
+        dropout_p,
+        scaling,
+        lora_a_w.dtype,
+        need_dgu=need_dgu,
+        need_da=need_da,
+    )
+    d_gu = d_gu_2d.to(gate_up.dtype).view(in_shape) if d_gu_2d is not None else None
+    return d_gu, da
+
+
+# ---------------------------------------------------------------------------
+# 3. Horizontal Packed Weights + Zero-Cat QKVG & Gate+Up LoRA
+# ---------------------------------------------------------------------------
 
 
 def _get_fused_base_weight(cache_holder: nn.Module, attr: str, weights: tuple[torch.Tensor, ...]) -> torch.Tensor:
@@ -382,10 +1388,21 @@ def _get_fused_base_weight(cache_holder: nn.Module, attr: str, weights: tuple[to
     return w_cat
 
 
+def _slice_matches_dy_all(t2: torch.Tensor, dy_all: torch.Tensor, col_offset: int, width: int) -> bool:
+    """True when ``t2`` is already a zero-copy view of ``dy_all[:, col_offset : col_offset + width]``."""
+    return (
+        t2.dtype == dy_all.dtype
+        and t2.device == dy_all.device
+        and t2.shape == (dy_all.shape[0], width)
+        and t2.stride(1) == 1
+        and t2.stride(0) == dy_all.stride(0)
+        and t2.data_ptr() == dy_all.data_ptr() + col_offset * dy_all.element_size()
+    )
+
+
 class _FusedMuseQKVG(torch.autograd.Function):
-    """Fused 4-way Muse Glimmer attention projection on shared ``x``:
-    ``q, k, v`` (frozen base + vanilla LoRA with optional independent per-projection dropout) and ``gate`` (frozen
-    plain linear) in ONE wide base GEMM in both forward and backward."""
+    """Fused 4-way Muse Glimmer attention projection on shared ``x`` with Philox-compact dropout replay,
+    zero-cat pre-allocated ``dy_all`` backward, and optional 128x128 FP8 frozen base GEMM."""
 
     @staticmethod
     def forward(
@@ -408,9 +1425,12 @@ class _FusedMuseQKVG(torch.autograd.Function):
         s_v: float,
         p_v: float,
         w_g: torch.Tensor,
+        salts: tuple[int, int, int],
+        dy_all_slot: dict | None,
+        fp8_w: FrozenFP8Weight | None,
     ):
         in_shape = x.shape
-        compute_dtype = w_cat.dtype
+        compute_dtype = fp8_w.orig_dtype if fp8_w is not None else w_cat.dtype
         x_2d = _prep_2d(x, in_shape[-1], compute_dtype)
 
         aq_c = a_q if a_q.dtype == compute_dtype else a_q.to(compute_dtype)
@@ -423,27 +1443,44 @@ class _FusedMuseQKVG(torch.autograd.Function):
         nq, nk, nv, ng = w_q.shape[0], w_k.shape[0], w_v.shape[0], w_g.shape[0]
         rq, rk, rv = aq_c.shape[0], ak_c.shape[0], av_c.shape[0]
 
-        y_all = torch.mm(x_2d, w_cat.t())
+        y_all = _base_mm_fwd(x_2d, w_cat, fp8_w)
         yq, yk, yv, yg = y_all.split((nq, nk, nv, ng), dim=-1)
 
-        if p_q == 0.0 and p_k == 0.0 and p_v == 0.0:
+        any_drop = (p_q > 0.0) or (p_k > 0.0) or (p_v > 0.0)
+        use_philox = any_drop and philox_lora_enabled()
+        seed_t = None
+
+        if not any_drop:
             a_qkv = torch.cat((aq_c, ak_c, av_c), dim=0)
             h_qkv = torch.mm(x_2d, a_qkv.t())
             hq, hk, hv = h_qkv.split((rq, rk, rv), dim=-1)
             xq, mq, xk, mk, xv, mv = x_2d, None, None, None, None, None
-        else:
+        elif use_philox:
+            seed_t = resolve_philox_seed(x_2d.device)
+            # Reuse ONE transient scratch tensor across Q, K, V -> saves 46.3 KiB/tok/layer!
+            x_tmp = torch.empty_like(x_2d)
             if p_q > 0.0:
-                xq, mq = torch.ops.aten.native_dropout(x_2d, p_q, True)
+                _philox_dropout_into(x_2d, x_tmp, seed_t, salts[0], p_q)
+                hq = torch.mm(x_tmp, aq_c.t())
             else:
-                xq, mq = x_2d, None
+                hq = torch.mm(x_2d, aq_c.t())
             if p_k > 0.0:
-                xk, mk = torch.ops.aten.native_dropout(x_2d, p_k, True)
+                _philox_dropout_into(x_2d, x_tmp, seed_t, salts[1], p_k)
+                hk = torch.mm(x_tmp, ak_c.t())
             else:
-                xk, mk = x_2d, None
+                hk = torch.mm(x_2d, ak_c.t())
             if p_v > 0.0:
-                xv, mv = torch.ops.aten.native_dropout(x_2d, p_v, True)
+                _philox_dropout_into(x_2d, x_tmp, seed_t, salts[2], p_v)
+                hv = torch.mm(x_tmp, av_c.t())
             else:
-                xv, mv = x_2d, None
+                hv = torch.mm(x_2d, av_c.t())
+            del x_tmp
+            h_qkv = None
+            xq, mq, xk, mk, xv, mv = x_2d, None, None, None, None, None
+        else:
+            xq, mq = torch.ops.aten.native_dropout(x_2d, p_q, True) if p_q > 0.0 else (x_2d, None)
+            xk, mk = torch.ops.aten.native_dropout(x_2d, p_k, True) if p_k > 0.0 else (x_2d, None)
+            xv, mv = torch.ops.aten.native_dropout(x_2d, p_v, True) if p_v > 0.0 else (x_2d, None)
             hq = torch.mm(xq, aq_c.t())
             hk = torch.mm(xk, ak_c.t())
             hv = torch.mm(xv, av_c.t())
@@ -455,12 +1492,18 @@ class _FusedMuseQKVG(torch.autograd.Function):
 
         if h_qkv is not None:
             ctx.save_for_backward(
-                xq, None, None, None, None, None, h_qkv, None, None, w_cat, w_q, aq_c, bq_c, w_k, ak_c, bk_c, w_v, av_c, bv_c, w_g
+                xq, None, None, None, None, None, h_qkv, None, None, seed_t, w_cat, w_q, aq_c, bq_c, w_k, ak_c, bk_c, w_v, av_c, bv_c, w_g
+            )
+        elif use_philox:
+            ctx.save_for_backward(
+                xq, None, None, None, None, None, hq, hk, hv, seed_t, w_cat, w_q, aq_c, bq_c, w_k, ak_c, bk_c, w_v, av_c, bv_c, w_g
             )
         else:
             ctx.save_for_backward(
-                xq, xk, xv, mq, mk, mv, hq, hk, hv, w_cat, w_q, aq_c, bq_c, w_k, ak_c, bk_c, w_v, av_c, bv_c, w_g
+                xq, xk, xv, mq, mk, mv, hq, hk, hv, None, w_cat, w_q, aq_c, bq_c, w_k, ak_c, bk_c, w_v, av_c, bv_c, w_g
             )
+        ctx.dy_all_slot = dy_all_slot
+        ctx.fp8_w = fp8_w
         ctx.meta = (
             in_shape,
             s_q,
@@ -473,6 +1516,9 @@ class _FusedMuseQKVG(torch.autograd.Function):
             rk,
             rv,
             h_qkv is not None,
+            use_philox,
+            salts,
+            compute_dtype,
             x.dtype,
             a_q.dtype,
             b_q.dtype,
@@ -504,6 +1550,7 @@ class _FusedMuseQKVG(torch.autograd.Function):
             h0,
             h1,
             h2,
+            seed_t,
             w_cat,
             w_q,
             aq_c,
@@ -528,6 +1575,9 @@ class _FusedMuseQKVG(torch.autograd.Function):
             rk,
             rv,
             stacked_h,
+            use_philox,
+            salts,
+            compute_dtype,
             x_dtype,
             aq_dt,
             bq_dt,
@@ -536,16 +1586,20 @@ class _FusedMuseQKVG(torch.autograd.Function):
             av_dt,
             bv_dt,
         ) = ctx.meta
+        fp8_w = ctx.fp8_w
+        slot = ctx.dy_all_slot
+        dy_all_pre = slot.pop("buf", None) if slot is not None else None
+
         need_dx = ctx.needs_input_grad[0]
         need_aq, need_bq = ctx.needs_input_grad[3], ctx.needs_input_grad[4]
         need_ak, need_bk = ctx.needs_input_grad[8], ctx.needs_input_grad[9]
         need_av, need_bv = ctx.needs_input_grad[13], ctx.needs_input_grad[14]
-        compute_dtype = w_cat.dtype
 
-        dq2 = _prep_2d(dq, w_q.shape[0], compute_dtype) if dq is not None else None
-        dk2 = _prep_2d(dk, w_k.shape[0], compute_dtype) if dk is not None else None
-        dv2 = _prep_2d(dv, w_v.shape[0], compute_dtype) if dv is not None else None
-        dg2 = _prep_2d(dg, w_g.shape[0], compute_dtype) if dg is not None else None
+        nq, nk, nv, ng = w_q.shape[0], w_k.shape[0], w_v.shape[0], w_g.shape[0]
+        dq2 = _prep_2d(dq, nq, compute_dtype) if dq is not None else None
+        dk2 = _prep_2d(dk, nk, compute_dtype) if dk is not None else None
+        dv2 = _prep_2d(dv, nv, compute_dtype) if dv is not None else None
+        dg2 = _prep_2d(dg, ng, compute_dtype) if dg is not None else None
 
         dhq = torch.mm(dq2, bq_c) if (dq2 is not None and (need_dx or need_aq)) else None
         dhk = torch.mm(dk2, bk_c) if (dk2 is not None and (need_dx or need_ak)) else None
@@ -559,14 +1613,48 @@ class _FusedMuseQKVG(torch.autograd.Function):
         dx = None
         if need_dx:
             if dq2 is not None and dk2 is not None and dv2 is not None and dg2 is not None:
-                dy_all = torch.cat((dq2, dk2, dv2, dg2), dim=-1)
-                dx_2d = torch.mm(dy_all, w_cat)
+                total_cols = nq + nk + nv + ng
+                # Zero-cat path: dq/dk/dg were already written directly into dy_all_pre by qk_norm_rope & sigmoid_gate!
+                if (
+                    dy_all_pre is not None
+                    and dy_all_pre.shape == (dq2.shape[0], total_cols)
+                    and dy_all_pre.dtype == compute_dtype
+                    and dy_all_pre.is_contiguous()
+                ):
+                    if not _slice_matches_dy_all(dq2, dy_all_pre, 0, nq):
+                        dy_all_pre[:, 0:nq].copy_(dq2)
+                    if not _slice_matches_dy_all(dk2, dy_all_pre, nq, nk):
+                        dy_all_pre[:, nq : nq + nk].copy_(dk2)
+                    if not _slice_matches_dy_all(dv2, dy_all_pre, nq + nk, nv):
+                        dy_all_pre[:, nq + nk : nq + nk + nv].copy_(dv2)
+                    if not _slice_matches_dy_all(dg2, dy_all_pre, nq + nk + nv, ng):
+                        dy_all_pre[:, nq + nk + nv : total_cols].copy_(dg2)
+                    dy_all = dy_all_pre
+                else:
+                    dy_all = torch.cat((dq2, dk2, dv2, dg2), dim=-1)
+                dx_2d = _base_mm_bwd(dy_all, w_cat, fp8_w)
             else:
-                dx_2d = None
-                for dy_t, w_t in ((dq2, w_q), (dk2, w_k), (dv2, w_v), (dg2, w_g)):
-                    if dy_t is None:
-                        continue
-                    dx_2d = torch.mm(dy_t, w_t) if dx_2d is None else dx_2d.addmm_(dy_t, w_t)
+                if fp8_w is not None:
+                    # Assemble zero-padded dy_all so single packed FP8 weight handles partial grads too.
+                    ref_t = next((t for t in (dq2, dk2, dv2, dg2) if t is not None), None)
+                    dx_2d = None
+                    if ref_t is not None:
+                        dy_all = torch.zeros((ref_t.shape[0], nq + nk + nv + ng), dtype=compute_dtype, device=ref_t.device)
+                        if dq2 is not None:
+                            dy_all[:, 0:nq].copy_(dq2)
+                        if dk2 is not None:
+                            dy_all[:, nq : nq + nk].copy_(dk2)
+                        if dv2 is not None:
+                            dy_all[:, nq + nk : nq + nk + nv].copy_(dv2)
+                        if dg2 is not None:
+                            dy_all[:, nq + nk + nv :].copy_(dg2)
+                        dx_2d = _base_mm_bwd(dy_all, w_cat, fp8_w)
+                else:
+                    dx_2d = None
+                    for dy_t, w_t in ((dq2, w_q), (dk2, w_k), (dv2, w_v), (dg2, w_g)):
+                        if dy_t is None:
+                            continue
+                        dx_2d = torch.mm(dy_t, w_t) if dx_2d is None else dx_2d.addmm_(dy_t, w_t)
 
             if no_dropout:
                 if dh_qkv is not None:
@@ -587,28 +1675,26 @@ class _FusedMuseQKVG(torch.autograd.Function):
                                 dx_2d.mul_(alpha)
                         else:
                             dx_2d.addmm_(dh_t, a_t, alpha=alpha, beta=1.0)
-            else:
-                if (
-                    dx_2d is not None
-                    and all_lora_dh
-                    and mq is not None
-                    and mk is not None
-                    and mv is not None
+            elif use_philox:
+                projs = []
+                for dh_t, a_t, salt_t, p_t, s_t in (
+                    (dhq, aq_c, salts[0], p_q, s_q),
+                    (dhk, ak_c, salts[1], p_k, s_k),
+                    (dhv, av_c, salts[2], p_v, s_v),
                 ):
+                    if dh_t is not None:
+                        projs.append((dh_t, a_t, salt_t, p_t, s_t))
+                if projs:
+                    if dx_2d is None:
+                        dx_2d = torch.zeros((xq.shape[0], xq.shape[1]), dtype=compute_dtype, device=xq.device)
+                    _philox_lora_dx_add_inplace_(dx_2d, seed_t, projs)
+            else:
+                if dx_2d is not None and all_lora_dh and mq is not None and mk is not None and mv is not None:
                     dx_q = torch.mm(dhq, aq_c)
                     dx_k = torch.mm(dhk, ak_c)
                     dx_v = torch.mm(dhv, av_c)
                     _fused_masked_add3_(
-                        dx_2d,
-                        dx_q,
-                        mq,
-                        s_q / (1.0 - p_q),
-                        dx_k,
-                        mk,
-                        s_k / (1.0 - p_k),
-                        dx_v,
-                        mv,
-                        s_v / (1.0 - p_v),
+                        dx_2d, dx_q, mq, s_q / (1.0 - p_q), dx_k, mk, s_k / (1.0 - p_k), dx_v, mv, s_v / (1.0 - p_v)
                     )
                 else:
                     for dh_t, a_t, m_t, s_t, p_t in (
@@ -627,10 +1713,9 @@ class _FusedMuseQKVG(torch.autograd.Function):
                                 dx_2d.addmm_(dh_t, a_t, alpha=s_t, beta=1.0)
                         else:
                             tmp = torch.mm(dh_t, a_t)
-                            alpha = s_t / (1.0 - p_t)
                             if dx_2d is None:
                                 dx_2d = torch.zeros_like(tmp)
-                            _fused_masked_add1_(dx_2d, tmp, m_t, alpha)
+                            _fused_masked_add1_(dx_2d, tmp, m_t, s_t / (1.0 - p_t))
             if dx_2d is not None:
                 dx = (dx_2d if dx_2d.dtype == x_dtype else dx_2d.to(x_dtype)).view(in_shape)
 
@@ -644,6 +1729,28 @@ class _FusedMuseQKVG(torch.autograd.Function):
                 daq.mul_(s_q)
                 dak.mul_(s_k)
                 dav.mul_(s_v)
+        elif use_philox:
+            chunk_rows = min(xq.shape[0], _DA_REPLAY_CHUNK_ROWS)
+            scratch = (
+                torch.empty((chunk_rows, xq.shape[1]), dtype=xq.dtype, device=xq.device)
+                if (need_aq or need_ak or need_av)
+                else None
+            )
+            daq = (
+                _philox_da_chunked(dhq, xq, seed_t, salts[0], p_q, s_q, aq_dt, scratch)
+                if (need_aq and dhq is not None)
+                else None
+            )
+            dak = (
+                _philox_da_chunked(dhk, xq, seed_t, salts[1], p_k, s_k, ak_dt, scratch)
+                if (need_ak and dhk is not None)
+                else None
+            )
+            dav = (
+                _philox_da_chunked(dhv, xq, seed_t, salts[2], p_v, s_v, av_dt, scratch)
+                if (need_av and dhv is not None)
+                else None
+            )
         else:
             xk_eff = xq if no_dropout else xk
             xv_eff = xq if no_dropout else xv
@@ -677,13 +1784,15 @@ class _FusedMuseQKVG(torch.autograd.Function):
             None,
             None,
             None,
+            None,
+            None,
+            None,
         )
 
 
 class _FusedMuseGateUp(torch.autograd.Function):
-    """Fused 2-way Muse Glimmer MLP ``[gate_proj | up_proj]`` projection returning a packed ``[..., 2*I]`` buffer
-    directly consumable by ``GluCombine.silu().packed()`` with a single wide backward base GEMM and optional exact
-    independent per-projection LoRA dropout."""
+    """Fused 2-way Muse Glimmer MLP ``[gate_proj | up_proj]`` projection with Philox-compact dropout replay and
+    optional 128x128 FP8 frozen base GEMM."""
 
     @staticmethod
     def forward(
@@ -700,9 +1809,11 @@ class _FusedMuseGateUp(torch.autograd.Function):
         b_u: torch.Tensor,
         s_u: float,
         p_u: float,
+        salts: tuple[int, int],
+        fp8_w: FrozenFP8Weight | None,
     ) -> torch.Tensor:
         in_shape = x.shape
-        compute_dtype = w_cat.dtype
+        compute_dtype = fp8_w.orig_dtype if fp8_w is not None else w_cat.dtype
         x_2d = _prep_2d(x, in_shape[-1], compute_dtype)
 
         ag_c = a_g if a_g.dtype == compute_dtype else a_g.to(compute_dtype)
@@ -713,21 +1824,35 @@ class _FusedMuseGateUp(torch.autograd.Function):
         ng, nu = w_g.shape[0], w_u.shape[0]
         rg, ru = ag_c.shape[0], au_c.shape[0]
 
-        y_gu = torch.mm(x_2d, w_cat.t())
-        if p_g == 0.0 and p_u == 0.0:
+        y_gu = _base_mm_fwd(x_2d, w_cat, fp8_w)
+        any_drop = (p_g > 0.0) or (p_u > 0.0)
+        use_philox = any_drop and philox_lora_enabled()
+        seed_t = None
+
+        if not any_drop:
             a_gu = torch.cat((ag_c, au_c), dim=0)
             h_gu = torch.mm(x_2d, a_gu.t())
             hg, hu = h_gu.split((rg, ru), dim=-1)
             xg, mg, xu, mu = x_2d, None, None, None
-        else:
+        elif use_philox:
+            seed_t = resolve_philox_seed(x_2d.device)
+            x_tmp = torch.empty_like(x_2d)
             if p_g > 0.0:
-                xg, mg = torch.ops.aten.native_dropout(x_2d, p_g, True)
+                _philox_dropout_into(x_2d, x_tmp, seed_t, salts[0], p_g)
+                hg = torch.mm(x_tmp, ag_c.t())
             else:
-                xg, mg = x_2d, None
+                hg = torch.mm(x_2d, ag_c.t())
             if p_u > 0.0:
-                xu, mu = torch.ops.aten.native_dropout(x_2d, p_u, True)
+                _philox_dropout_into(x_2d, x_tmp, seed_t, salts[1], p_u)
+                hu = torch.mm(x_tmp, au_c.t())
             else:
-                xu, mu = x_2d, None
+                hu = torch.mm(x_2d, au_c.t())
+            del x_tmp
+            h_gu = None
+            xg, mg, xu, mu = x_2d, None, None, None
+        else:
+            xg, mg = torch.ops.aten.native_dropout(x_2d, p_g, True) if p_g > 0.0 else (x_2d, None)
+            xu, mu = torch.ops.aten.native_dropout(x_2d, p_u, True) if p_u > 0.0 else (x_2d, None)
             hg = torch.mm(xg, ag_c.t())
             hu = torch.mm(xu, au_c.t())
             h_gu = None
@@ -736,9 +1861,12 @@ class _FusedMuseGateUp(torch.autograd.Function):
         y_gu[:, ng:].addmm_(hu, bu_c.t(), alpha=s_u, beta=1.0)
 
         if h_gu is not None:
-            ctx.save_for_backward(xg, None, None, None, h_gu, None, w_cat, ag_c, bg_c, au_c, bu_c)
+            ctx.save_for_backward(xg, None, None, None, h_gu, None, seed_t, w_cat, ag_c, bg_c, au_c, bu_c)
+        elif use_philox:
+            ctx.save_for_backward(xg, None, None, None, hg, hu, seed_t, w_cat, ag_c, bg_c, au_c, bu_c)
         else:
-            ctx.save_for_backward(xg, xu, mg, mu, hg, hu, w_cat, ag_c, bg_c, au_c, bu_c)
+            ctx.save_for_backward(xg, xu, mg, mu, hg, hu, None, w_cat, ag_c, bg_c, au_c, bu_c)
+        ctx.fp8_w = fp8_w
         ctx.meta = (
             in_shape,
             ng,
@@ -750,6 +1878,9 @@ class _FusedMuseGateUp(torch.autograd.Function):
             s_u,
             p_u,
             h_gu is not None,
+            use_philox,
+            salts,
+            compute_dtype,
             x.dtype,
             a_g.dtype,
             b_g.dtype,
@@ -763,8 +1894,8 @@ class _FusedMuseGateUp(torch.autograd.Function):
     @once_differentiable
     def backward(ctx, dy_gu: torch.Tensor | None):
         if dy_gu is None:
-            return None, None, None, None, None, None, None, None, None, None, None, None
-        xg, xu, mg, mu, h0, h1, w_cat, ag_c, bg_c, au_c, bu_c = ctx.saved_tensors
+            return None, None, None, None, None, None, None, None, None, None, None, None, None, None
+        xg, xu, mg, mu, h0, h1, seed_t, w_cat, ag_c, bg_c, au_c, bu_c = ctx.saved_tensors
         (
             in_shape,
             ng,
@@ -776,19 +1907,22 @@ class _FusedMuseGateUp(torch.autograd.Function):
             s_u,
             p_u,
             stacked_h,
+            use_philox,
+            salts,
+            compute_dtype,
             x_dtype,
             ag_dt,
             bg_dt,
             au_dt,
             bu_dt,
         ) = ctx.meta
+        fp8_w = ctx.fp8_w
         need_dx = ctx.needs_input_grad[0]
         need_ag, need_bg = ctx.needs_input_grad[3], ctx.needs_input_grad[4]
         need_au, need_bu = ctx.needs_input_grad[8], ctx.needs_input_grad[9]
         if not (need_dx or need_ag or need_bg or need_au or need_bu):
-            return None, None, None, None, None, None, None, None, None, None, None, None
+            return None, None, None, None, None, None, None, None, None, None, None, None, None, None
 
-        compute_dtype = w_cat.dtype
         dy_2d = _prep_2d(dy_gu, ng + nu, compute_dtype)
         dy_g = dy_2d[:, :ng]
         dy_u = dy_2d[:, ng:]
@@ -806,7 +1940,7 @@ class _FusedMuseGateUp(torch.autograd.Function):
 
         dx = None
         if need_dx:
-            dx_2d = torch.mm(dy_2d, w_cat)
+            dx_2d = _base_mm_bwd(dy_2d, w_cat, fp8_w)
             if no_dropout:
                 if dh_gu is not None:
                     a_gu = torch.cat((ag_c, au_c), dim=0)
@@ -816,6 +1950,14 @@ class _FusedMuseGateUp(torch.autograd.Function):
                         dx_2d.addmm_(dh_g, ag_c, alpha=s_g, beta=1.0)
                     if dh_u is not None:
                         dx_2d.addmm_(dh_u, au_c, alpha=s_u, beta=1.0)
+            elif use_philox:
+                projs = []
+                if dh_g is not None:
+                    projs.append((dh_g, ag_c, salts[0], p_g, s_g))
+                if dh_u is not None:
+                    projs.append((dh_u, au_c, salts[1], p_u, s_u))
+                if projs:
+                    _philox_lora_dx_add_inplace_(dx_2d, seed_t, projs)
             else:
                 if dh_g is not None and dh_u is not None and mg is not None and mu is not None:
                     dx_g = torch.mm(dh_g, ag_c)
@@ -842,6 +1984,23 @@ class _FusedMuseGateUp(torch.autograd.Function):
             if s_g != 1.0:
                 dag.mul_(s_g)
                 dau.mul_(s_u)
+        elif use_philox:
+            chunk_rows = min(xg.shape[0], _DA_REPLAY_CHUNK_ROWS)
+            scratch = (
+                torch.empty((chunk_rows, xg.shape[1]), dtype=xg.dtype, device=xg.device)
+                if (need_ag or need_au)
+                else None
+            )
+            dag = (
+                _philox_da_chunked(dh_g, xg, seed_t, salts[0], p_g, s_g, ag_dt, scratch)
+                if (need_ag and dh_g is not None)
+                else None
+            )
+            dau = (
+                _philox_da_chunked(dh_u, xg, seed_t, salts[1], p_u, s_u, au_dt, scratch)
+                if (need_au and dh_u is not None)
+                else None
+            )
         else:
             xu_eff = xg if no_dropout else xu
             dag = (torch.mm(dh_g.t(), xg).to(ag_dt).mul_(s_g)) if (need_ag and dh_g is not None) else None
@@ -853,11 +2012,11 @@ class _FusedMuseGateUp(torch.autograd.Function):
             hg, hu = h0, h1
         dbg = (torch.mm(dy_g.t(), hg).to(bg_dt).mul_(s_g)) if need_bg else None
         dbu = (torch.mm(dy_u.t(), hu).to(bu_dt).mul_(s_u)) if need_bu else None
-        return dx, None, None, dag, dbg, None, None, None, dau, dbu, None, None
+        return dx, None, None, dag, dbg, None, None, None, dau, dbu, None, None, None, None
 
 
 def try_fused_muse_qkvg_lora(
-    attn_mod: nn.Module, hidden_states: torch.Tensor
+    attn_mod: nn.Module, hidden_states: torch.Tensor, *, dy_all_slot: dict | None = None
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor] | None:
     """Horizontally fuse ``q_proj``, ``k_proj``, ``v_proj`` (vanilla LoRA) and frozen ``gate_proj`` when eligible."""
     if not hidden_states.is_cuda or hidden_states.dtype not in _SUPPORTED_DTYPES or hasattr(hidden_states, "_local_tensor"):
@@ -873,9 +2032,33 @@ def try_fused_muse_qkvg_lora(
     w_v, a_v, b_v, s_v, p_v = v_parts
     w_g = gate_mod.weight
     dt = hidden_states.dtype
-    if not (w_q.dtype == w_k.dtype == w_v.dtype == w_g.dtype == dt):
-        return None
-    w_cat = _get_fused_base_weight(attn_mod, "_halo_w_qkvg", (w_q, w_k, w_v, w_g))
+    fp8_w = getattr(attn_mod, "_halo_fp8_w_qkvg", None)
+    if isinstance(fp8_w, FrozenFP8Weight):
+        if fp8_w.orig_dtype != dt:
+            return None
+        w_cat = fp8_w.data
+    else:
+        fp8_w = None
+        if not (w_q.dtype == w_k.dtype == w_v.dtype == w_g.dtype == dt):
+            return None
+        w_cat = _get_fused_base_weight(attn_mod, "_halo_w_qkvg", (w_q, w_k, w_v, w_g))
+
+    if dy_all_slot is not None:
+        nq, nk, nv, ng = w_q.shape[0], w_k.shape[0], w_v.shape[0], w_g.shape[0]
+        dy_all_slot["nq"] = nq
+        dy_all_slot["nk"] = nk
+        dy_all_slot["nv"] = nv
+        dy_all_slot["ng"] = ng
+        dy_all_slot["offset_g"] = nq + nk + nv
+        dy_all_slot["total_cols"] = nq + nk + nv + ng
+        dy_all_slot["dtype"] = dt
+        dy_all_slot["buf"] = None
+
+    salts = (
+        get_philox_site_salt(attn_mod.q_proj, 0),
+        get_philox_site_salt(attn_mod.k_proj, 1),
+        get_philox_site_salt(attn_mod.v_proj, 2),
+    )
     return _FusedMuseQKVG.apply(
         hidden_states,
         w_cat,
@@ -895,6 +2078,9 @@ def try_fused_muse_qkvg_lora(
         s_v,
         p_v,
         w_g,
+        salts,
+        dy_all_slot,
+        fp8_w,
     )
 
 
@@ -909,9 +2095,23 @@ def try_fused_muse_gate_up_lora(mlp_mod: nn.Module, hidden_states: torch.Tensor)
     w_g, a_g, b_g, s_g, p_g = g_parts
     w_u, a_u, b_u, s_u, p_u = u_parts
     dt = hidden_states.dtype
-    if not (w_g.dtype == w_u.dtype == dt and w_g.shape[0] == w_u.shape[0]):
+    if w_g.shape[0] != w_u.shape[0]:
         return None
-    w_cat = _get_fused_base_weight(mlp_mod, "_halo_w_gate_up", (w_g, w_u))
+    fp8_w = getattr(mlp_mod, "_halo_fp8_w_gate_up", None)
+    if isinstance(fp8_w, FrozenFP8Weight):
+        if fp8_w.orig_dtype != dt:
+            return None
+        w_cat = fp8_w.data
+    else:
+        fp8_w = None
+        if not (w_g.dtype == w_u.dtype == dt):
+            return None
+        w_cat = _get_fused_base_weight(mlp_mod, "_halo_w_gate_up", (w_g, w_u))
+
+    salts = (
+        get_philox_site_salt(mlp_mod.gate_proj, 0),
+        get_philox_site_salt(mlp_mod.up_proj, 1),
+    )
     return _FusedMuseGateUp.apply(
         hidden_states,
         w_cat,
@@ -925,6 +2125,8 @@ def try_fused_muse_gate_up_lora(mlp_mod: nn.Module, hidden_states: torch.Tensor)
         b_u,
         s_u,
         p_u,
+        salts,
+        fp8_w,
     )
 
 
@@ -947,7 +2149,7 @@ def pack_muse_glimmer_lora_weights(model: nn.Module) -> int:
                 and _is_plain_frozen_linear(gate_mod)
             ):
                 w_q, w_k, w_v, w_g = q_parts[0], k_parts[0], v_parts[0], gate_mod.weight
-                if w_q.dtype == w_k.dtype == w_v.dtype == w_g.dtype:
+                if w_q.dtype == w_k.dtype == w_v.dtype == w_g.dtype and w_q.dtype in _SUPPORTED_DTYPES:
                     _get_fused_base_weight(mod, "_halo_w_qkvg", (w_q, w_k, w_v, w_g))
                     packed += 1
         elif cls_name == "MuseGlimmerTextMLP":
@@ -955,7 +2157,7 @@ def pack_muse_glimmer_lora_weights(model: nn.Module) -> int:
             u_parts = _extract_fast_lora_parts(mod.up_proj)
             if g_parts is not None and u_parts is not None:
                 w_g, w_u = g_parts[0], u_parts[0]
-                if w_g.dtype == w_u.dtype and w_g.shape[0] == w_u.shape[0]:
+                if w_g.dtype == w_u.dtype and w_g.dtype in _SUPPORTED_DTYPES and w_g.shape[0] == w_u.shape[0]:
                     _get_fused_base_weight(mod, "_halo_w_gate_up", (w_g, w_u))
                     packed += 1
     if packed and torch.cuda.is_available():

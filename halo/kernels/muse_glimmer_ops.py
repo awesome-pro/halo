@@ -32,7 +32,14 @@ def _dummy_of(t: torch.Tensor) -> torch.Tensor:
 
 def _norm_block(d: int) -> tuple[int, int]:
     block_d = 1 << (d - 1).bit_length()
-    num_warps = 8 if block_d >= 4096 else (4 if block_d >= 1024 else 2)
+    if block_d >= 8192:
+        num_warps = 16
+    elif block_d >= 4096:
+        num_warps = 8
+    elif block_d >= 1024:
+        num_warps = 4
+    else:
+        num_warps = 2
     return block_d, num_warps
 
 
@@ -419,6 +426,7 @@ if triton is not None:
         stride_h,
         stride_dt,
         stride_dh,
+        stride_out_t,
         c1,
         c2,
         s1,
@@ -438,7 +446,7 @@ if triton is not None:
 
         in_base = in_ptr + tok * stride_t + h_offs[:, None].to(tl.int64) * stride_h
         dout_base = dout_ptr + tok * stride_dt + h_offs[:, None].to(tl.int64) * stride_dh
-        dx_base = dx_ptr + (tok * n_heads + h_offs[:, None].to(tl.int64)) * HEAD_DIM
+        dx_base = dx_ptr + tok * stride_out_t + h_offs[:, None].to(tl.int64) * HEAD_DIM
         rstd = tl.load(rstd_ptr + tok * n_heads + h_offs, mask=h_mask, other=0.0)
 
         dy1 = tl.load(dout_base + d_offs[None, :], mask=mask, other=0.0).to(tl.float32)
@@ -585,6 +593,8 @@ if triton is not None:
         stride_dqh,
         stride_dkt,
         stride_dkh,
+        stride_dq_out_t,
+        stride_dk_out_t,
         stride_cb,
         stride_cs,
         stride_sb,
@@ -634,6 +644,7 @@ if triton is not None:
                     stride_qh,
                     stride_dqt,
                     stride_dqh,
+                    stride_dq_out_t,
                     c1,
                     c2,
                     s1,
@@ -658,6 +669,7 @@ if triton is not None:
                     stride_kh,
                     stride_dkt,
                     stride_dkh,
+                    stride_dk_out_t,
                     c1,
                     c2,
                     s1,
@@ -704,6 +716,7 @@ if triton is not None:
         stride_a,
         stride_g,
         stride_dy,
+        stride_dg,
         need_a,
         need_g,
         BLOCK_W: tl.constexpr,
@@ -722,7 +735,7 @@ if triton is not None:
                 tl.store(da_ptr + row * width + cols, (dy * s).to(da_ptr.dtype.element_ty), mask=mask)
             if need_g != 0:
                 a = tl.load(a_ptr + row * stride_a + cols, mask=mask, other=0.0).to(tl.float32)
-                tl.store(dg_ptr + row * width + cols, (dy * a * s * (1.0 - s)).to(dg_ptr.dtype.element_ty), mask=mask)
+                tl.store(dg_ptr + row * stride_dg + cols, (dy * a * s * (1.0 - s)).to(dg_ptr.dtype.element_ty), mask=mask)
 
 
 # ---------------------------------------------------------------------------
@@ -949,6 +962,90 @@ def rms_norm(
 def centered_rms_norm(x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
     """Muse Glimmer ``(1 + w) * rms_norm(x)`` in FP32."""
     return rms_norm(x, weight, eps, offset=1.0)
+
+
+def post_norm_residual_add_fwd_with_rstd(
+    residual: torch.Tensor, x: torch.Tensor, weight: torch.Tensor, eps: float, *, offset: float = 1.0
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """No-grad forward of ``residual + centered_rms_norm(x, weight, eps)`` returning ``(out, rstd)`` for SAC."""
+    r_2d = _as_2d_rows(residual)
+    x_2d = _as_2d_rows(x)
+    n_rows, width = x_2d.shape
+    if (
+        triton is not None
+        and residual.is_cuda
+        and x.is_cuda
+        and weight.is_cuda
+        and not _is_dtensor(residual)
+        and not _is_dtensor(x)
+        and not _is_dtensor(weight)
+        and x.dtype in _SUPPORTED_DTYPES
+        and 0 < width <= _MAX_NORM_D
+    ):
+        out = torch.empty((n_rows, width), dtype=x.dtype, device=x.device)
+        rstd = torch.empty((n_rows,), dtype=torch.float32, device=x.device)
+        block_d, num_warps = _norm_block(width)
+        _post_norm_res_add_fwd_kernel[(n_rows,)](
+            r_2d,
+            x_2d,
+            weight,
+            out,
+            rstd,
+            n_rows,
+            width,
+            r_2d.stride(0),
+            x_2d.stride(0),
+            float(eps),
+            OFFSET=float(offset),
+            BLOCK_D=block_d,
+            num_warps=num_warps,
+        )
+        return out.view(x.shape), rstd
+    xf = x_2d.float()
+    rstd = torch.rsqrt(xf.pow(2).mean(-1) + float(eps))
+    w = weight.float() if offset == 0.0 else (float(offset) + weight.float())
+    y = (xf * rstd.unsqueeze(-1) * w).type_as(x_2d)
+    return (r_2d + y).view(x.shape), rstd
+
+
+def rms_norm_bwd_direct(
+    x: torch.Tensor,
+    weight: torch.Tensor,
+    grad_out: torch.Tensor,
+    rstd: torch.Tensor,
+    *,
+    offset: float = 1.0,
+    need_dx: bool = True,
+    need_dw: bool = False,
+) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+    """Direct RMSNorm backward from saved ``(x, rstd)`` used by Level-1 Skip-down_proj SAC."""
+    x_2d = _as_2d_rows(x)
+    dy_2d = _as_2d_rows(grad_out)
+    n_rows, width = x_2d.shape
+    if (
+        triton is not None
+        and x.is_cuda
+        and weight.is_cuda
+        and not _is_dtensor(x)
+        and not _is_dtensor(weight)
+        and x.dtype in _SUPPORTED_DTYPES
+        and 0 < width <= _MAX_NORM_D
+    ):
+        dx_2d, dw = _run_rms_norm_bwd(
+            x_2d, weight, dy_2d, rstd, offset=float(offset), need_dx=need_dx, need_dw=need_dw
+        )
+        return (dx_2d.view(x.shape) if dx_2d is not None else None), dw
+    xf = x_2d.float()
+    dyf = dy_2d.float()
+    x_norm = xf * rstd.unsqueeze(-1)
+    w = weight.float() if offset == 0.0 else (float(offset) + weight.float())
+    dw = (dyf * x_norm).sum(dim=0).to(weight.dtype) if need_dw else None
+    dx = None
+    if need_dx:
+        u = dyf * w
+        dot = (u * x_norm).mean(dim=-1, keepdim=True)
+        dx = (rstd.unsqueeze(-1) * (u - x_norm * dot)).to(x.dtype).view(x.shape)
+    return dx, dw
 
 
 class _FusedPostNormResidualAdd(torch.autograd.Function):
@@ -1304,6 +1401,7 @@ class _FusedQKNormRopeBSHD(torch.autograd.Function):
         sin: torch.Tensor | None,
         qk_scale: float,
         eps: float,
+        dy_all_slot: dict | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         batch, seq_len, n_q_heads, head_dim = q.shape
         n_k_heads = k.shape[2]
@@ -1366,6 +1464,7 @@ class _FusedQKNormRopeBSHD(torch.autograd.Function):
             rstd_q,
             rstd_k,
         )
+        ctx.dy_all_slot = dy_all_slot
         ctx.meta = (
             batch,
             seq_len,
@@ -1391,11 +1490,11 @@ class _FusedQKNormRopeBSHD(torch.autograd.Function):
     @once_differentiable
     def backward(ctx, dq_out: torch.Tensor | None, dk_out: torch.Tensor | None):
         if dq_out is None and dk_out is None:
-            return None, None, None, None, None, None
+            return None, None, None, None, None, None, None
         need_dq = ctx.needs_input_grad[0] and dq_out is not None
         need_dk = ctx.needs_input_grad[1] and dk_out is not None
         if not (need_dq or need_dk):
-            return None, None, None, None, None, None
+            return None, None, None, None, None, None, None
 
         q_in, k_in, cos_in, sin_in, rstd_q, rstd_k = ctx.saved_tensors
         (
@@ -1417,20 +1516,55 @@ class _FusedQKNormRopeBSHD(torch.autograd.Function):
             qk_scale,
         ) = ctx.meta
         n_tokens = batch * seq_len
+        nq = n_q_heads * head_dim
+        nk = n_k_heads * head_dim
+
+        slot = ctx.dy_all_slot
+        use_slot = (
+            slot is not None
+            and slot.get("total_cols", 0) >= nq + nk
+            and slot.get("nq") == nq
+            and slot.get("nk") == nk
+            and slot.get("dtype") == q_in.dtype
+        )
+        dy_all = None
+        if use_slot:
+            dy_all = slot.get("buf")
+            if dy_all is None or dy_all.shape != (n_tokens, slot["total_cols"]):
+                dy_all = torch.empty((n_tokens, slot["total_cols"]), dtype=q_in.dtype, device=q_in.device)
+                slot["buf"] = dy_all
+            total_cols = slot["total_cols"]
+            dy_all_3d = dy_all.view(batch, seq_len, total_cols)
 
         if need_dq:
             dqo_in, stride_dqt, stride_dqh = _bshd_token_strides(dq_out)
-            dq = torch.empty((batch, seq_len, n_q_heads, head_dim), dtype=q_in.dtype, device=q_in.device)
+            if use_slot:
+                dq_ptr = dy_all[:, 0:nq]
+                dq_ret = dy_all_3d[:, :, 0:nq].view(batch, seq_len, n_q_heads, head_dim)
+                stride_dq_out_t = total_cols
+            else:
+                dq_ptr = dq_ret = torch.empty((batch, seq_len, n_q_heads, head_dim), dtype=q_in.dtype, device=q_in.device)
+                stride_dq_out_t = nq
         else:
-            dqo_in = dq = _dummy_of(q_in)
+            dqo_in = dq_ptr = _dummy_of(q_in)
+            dq_ret = None
             stride_dqt = stride_dqh = 0
+            stride_dq_out_t = nq
 
         if need_dk:
             dko_in, stride_dkt, stride_dkh = _bshd_token_strides(dk_out)
-            dk = torch.empty((batch, seq_len, n_k_heads, head_dim), dtype=k_in.dtype, device=k_in.device)
+            if use_slot:
+                dk_ptr = dy_all[:, nq : nq + nk]
+                dk_ret = dy_all_3d[:, :, nq : nq + nk].view(batch, seq_len, n_k_heads, head_dim)
+                stride_dk_out_t = total_cols
+            else:
+                dk_ptr = dk_ret = torch.empty((batch, seq_len, n_k_heads, head_dim), dtype=k_in.dtype, device=k_in.device)
+                stride_dk_out_t = nk
         else:
-            dko_in = dk = _dummy_of(k_in)
+            dko_in = dk_ptr = _dummy_of(k_in)
+            dk_ret = None
             stride_dkt = stride_dkh = 0
+            stride_dk_out_t = nk
 
         n_q_groups = triton.cdiv(n_q_heads, _HEADS_PER_BLK)
         n_k_groups = triton.cdiv(n_k_heads, _HEADS_PER_BLK)
@@ -1444,8 +1578,8 @@ class _FusedQKNormRopeBSHD(torch.autograd.Function):
             rstd_k,
             dqo_in,
             dko_in,
-            dq,
-            dk,
+            dq_ptr,
+            dk_ptr,
             n_tokens,
             seq_len,
             n_q_heads,
@@ -1459,6 +1593,8 @@ class _FusedQKNormRopeBSHD(torch.autograd.Function):
             stride_dqh,
             stride_dkt,
             stride_dkh,
+            stride_dq_out_t,
+            stride_dk_out_t,
             stride_cb,
             stride_cs,
             stride_sb,
@@ -1472,7 +1608,7 @@ class _FusedQKNormRopeBSHD(torch.autograd.Function):
             HEADS_PER_BLK=_HEADS_PER_BLK,
             num_warps=4,
         )
-        return (dq if need_dq else None), (dk if need_dk else None), None, None, None, None
+        return dq_ret, dk_ret, None, None, None, None, None
 
 
 @torch.compiler.disable
@@ -1483,6 +1619,8 @@ def fused_qk_norm_rope_bshd(
     sin: torch.Tensor | None,
     qk_scale: float,
     eps: float,
+    *,
+    dy_all_slot: dict | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Fused BSHD Q/K weightless RMSNorm + Q ``qk_scale`` + optional RoPE in one Triton kernel."""
     head_dim = q.shape[-1] if q.ndim == 4 else 0
@@ -1508,7 +1646,7 @@ def fused_qk_norm_rope_bshd(
     if not can_triton:
         return fused_qk_norm_rope_bshd_eager(q, k, cos, sin, qk_scale, eps)
     if torch.is_grad_enabled() and (q.requires_grad or k.requires_grad):
-        return _FusedQKNormRopeBSHD.apply(q, k, cos, sin, float(qk_scale), float(eps))
+        return _FusedQKNormRopeBSHD.apply(q, k, cos, sin, float(qk_scale), float(eps), dy_all_slot)
     # No-grad fast path.
     batch, seq_len, n_q_heads, _ = q.shape
     n_k_heads = k.shape[2]
@@ -1568,7 +1706,9 @@ def _sigmoid_2d_launch(n_rows: int, width: int) -> tuple[tuple[int, int], dict]:
 
 class _FusedSigmoidGateMul(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, attn_output: torch.Tensor, gate_logits: torch.Tensor) -> torch.Tensor:
+    def forward(
+        ctx, attn_output: torch.Tensor, gate_logits: torch.Tensor, dy_all_slot: dict | None = None
+    ) -> torch.Tensor:
         in_shape = attn_output.shape
         a_2d = _as_2d_rows(attn_output)
         g_2d = _as_2d_rows(gate_logits)
@@ -1580,6 +1720,7 @@ class _FusedSigmoidGateMul(torch.autograd.Function):
         )
         ctx.save_for_backward(a_2d, g_2d)
         ctx.in_shape = in_shape
+        ctx.dy_all_slot = dy_all_slot
         ctx.set_materialize_grads(False)
         return out.view(in_shape)
 
@@ -1587,27 +1728,54 @@ class _FusedSigmoidGateMul(torch.autograd.Function):
     @once_differentiable
     def backward(ctx, grad_out: torch.Tensor | None):
         if grad_out is None:
-            return None, None
-        need_a, need_g = ctx.needs_input_grad
+            return None, None, None
+        need_a, need_g = ctx.needs_input_grad[:2]
         if not (need_a or need_g):
-            return None, None
+            return None, None, None
         a_2d, g_2d = ctx.saved_tensors
         dy_2d = _as_2d_rows(grad_out)
         n_rows, width = a_2d.shape
         da = torch.empty((n_rows, width), dtype=a_2d.dtype, device=a_2d.device) if need_a else None
-        dg = torch.empty((n_rows, width), dtype=g_2d.dtype, device=g_2d.device) if need_g else None
+
+        dg_ptr = None
+        dg_ret = None
+        stride_dg = width
+        if need_g:
+            slot = ctx.dy_all_slot
+            if (
+                slot is not None
+                and slot.get("ng") == width
+                and slot.get("dtype") == g_2d.dtype
+                and slot.get("offset_g", -1) >= 0
+                and slot.get("offset_g", 0) + width <= slot.get("total_cols", 0)
+            ):
+                total_cols = slot["total_cols"]
+                offset_g = slot["offset_g"]
+                dy_all = slot.get("buf")
+                if dy_all is None or dy_all.shape != (n_rows, total_cols):
+                    dy_all = torch.empty((n_rows, total_cols), dtype=g_2d.dtype, device=g_2d.device)
+                    slot["buf"] = dy_all
+                dg_ptr = dy_all[:, offset_g : offset_g + width]
+                dg_ret = dy_all.view(*ctx.in_shape[:-1], total_cols)[..., offset_g : offset_g + width]
+                stride_dg = total_cols
+            else:
+                dg_ptr = torch.empty((n_rows, width), dtype=g_2d.dtype, device=g_2d.device)
+                dg_ret = dg_ptr.view(ctx.in_shape)
+                stride_dg = width
+
         grid, tile = _sigmoid_2d_launch(n_rows, width)
         _sigmoid_gate_2d_bwd_kernel[grid](
             a_2d,
             g_2d,
             dy_2d,
             da if da is not None else _dummy_of(a_2d),
-            dg if dg is not None else _dummy_of(g_2d),
+            dg_ptr if dg_ptr is not None else _dummy_of(g_2d),
             n_rows,
             width,
             a_2d.stride(0),
             g_2d.stride(0),
             dy_2d.stride(0),
+            stride_dg,
             int(need_a),
             int(need_g),
             **tile,
@@ -1615,12 +1783,15 @@ class _FusedSigmoidGateMul(torch.autograd.Function):
         )
         return (
             da.view(ctx.in_shape) if da is not None else None,
-            dg.view(ctx.in_shape) if dg is not None else None,
+            dg_ret,
+            None,
         )
 
 
 @torch.compiler.disable
-def sigmoid_gate_mul(attn_output: torch.Tensor, gate_logits: torch.Tensor) -> torch.Tensor:
+def sigmoid_gate_mul(
+    attn_output: torch.Tensor, gate_logits: torch.Tensor, *, dy_all_slot: dict | None = None
+) -> torch.Tensor:
     """Fused ``attn_output * sigmoid(gate_logits)`` supporting row-strided ``gate_logits`` without copying."""
     if attn_output.shape != gate_logits.shape:
         raise ValueError(
@@ -1639,7 +1810,7 @@ def sigmoid_gate_mul(attn_output: torch.Tensor, gate_logits: torch.Tensor) -> to
     ):
         return sigmoid_gate_mul_eager(attn_output, gate_logits)
     if torch.is_grad_enabled() and (attn_output.requires_grad or gate_logits.requires_grad):
-        return _FusedSigmoidGateMul.apply(attn_output, gate_logits)
+        return _FusedSigmoidGateMul.apply(attn_output, gate_logits, dy_all_slot)
     a_2d = _as_2d_rows(attn_output)
     g_2d = _as_2d_rows(gate_logits)
     n_rows, width = a_2d.shape

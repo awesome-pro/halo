@@ -175,6 +175,15 @@ class DistributedSFTTrainer(DistributedTrainerMixin, SFTTrainer):
         self._loss_metrics = {"train": WorldMetrics(), "eval": WorldMetrics()}
         self._cudagraph_runner = StaticSFTCudaGraphRunner(self, record_loss_metrics=_record_loss_metrics)
 
+    def _prepare_inputs(self, inputs):
+        runner = getattr(self, "_cudagraph_runner", None)
+        if runner is None or not isinstance(inputs, dict):
+            return super()._prepare_inputs(inputs)
+        cpu_snapshot = dict(inputs)
+        prepared = super()._prepare_inputs(inputs)
+        runner.prepare_cpu_batch_hints(cpu_snapshot, prepared)
+        return prepared
+
     def _try_static_cudagraph_step(self, model, inputs, num_items_in_batch=None):
         runner = getattr(self, "_cudagraph_runner", None)
         if runner is None:
