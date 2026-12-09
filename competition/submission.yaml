@@ -24,15 +24,22 @@ description: >-
   across four verifiable domains (SQLite analytics, strict JSON policy ledgers, bwrap-isolated Python systems
   algorithms, and exact discrete operations research) plus a 120-task out-of-domain math/code-tracing split.
   Evaluated across 14,400 verified rollouts (320 tasks x 3 seeds across {low, medium@2048, medium@4096,
-  medium@8192, high@2048, high@4096}) on Modal 1x B200 (halo:vllm-0.32.0): at 2,048 tokens Arm B R3 (medium)
-  reaches 75.50% on combined200 (+13.00 pp vs Base 62.50%, p=0.0001) at -46.7% analysis tokens (1,114.1 ->
-  594.2, p=0.0001; trunc 24.3% -> 9.2%) and causally beats matched Accuracy-Only Arm A R2 (-41.4% tokens,
-  +5.50 pp); at 4,096 tokens Arm B R3 still beats Base by +9.17 pp (79.17% vs 70.00%, p=0.0006) at -48.4%
-  tokens (1,412.0 -> 729.0); at 8,192 tokens Base recovers to 76.83% on combined200 (80.00% on fresh80 vs
-  Arm B R3 74.58%, p=0.2147 n.s.) by spending 1,796.7 tokens (2,007.3 on fresh80), while Arm B R3 reaches
-  81.17% (+4.33 pp, p=0.0978 n.s.) at -55.2% (2.23x) fewer tokens (805.1; -64.7% / 2.83x on fresh80, 0.0%
-  trunc). Retains 99.44% on ood120 (-29.0% tok) and 152/170 vs 155/170 on 4-pillar Hard GenCap (McNemar
-  p=0.5488 n.s., -39.9% zero-shot tok).
+  medium@8192, high@2048, high@4096}) on Modal 1x B200 (in-process vllm.LLM inside halo:vllm-0.32.0): at 2,048
+  max output tokens Arm B R3 (medium) reaches 75.50% on combined200 (+13.00 pp vs Base 62.50%, p=0.0001; unseen
+  fresh80 66.25% -> 72.50%, p=0.2252 n.s.) while cutting Harmony analysis tokens -46.7% (1,114.1 -> 594.2,
+  p=0.0001) and total output tokens -38.7% (1,285.9 -> 788.7; trunc 24.3% -> 9.2%). In causal ablation vs
+  Accuracy-Only Arm A R2 (2 rounds, 70.00%), matched 2-round Arm B R2 reaches 72.00% (+2.00 pp, p=0.3124 n.s.)
+  at -30.2% Harmony analysis (-24.9% total output) tokens, and unmatched 3-round Arm B R3 (+1 iteration) reaches
+  75.50% (+5.50 pp, p=0.0129) at -41.4% Harmony analysis (-34.3% total output) tokens. At 4,096 max tokens Arm B
+  R3 beats Base by +9.17 pp on combined200 (79.17% vs 70.00%, p=0.0006; fresh80 70.42% -> 73.33%, p=0.5286 n.s.)
+  at -48.4% Harmony analysis (1,412.0 -> 729.0, p=0.0001) / -42.3% total output tokens (1,602.4 -> 924.8). At
+  8,192 max tokens Base recovers to 76.83% on combined200 (80.00% on fresh80 vs Arm B R3 74.58%, p=0.2147 n.s.)
+  by spending 1,796.7 analysis / 1,993.3 total output tokens (2,007.3 analysis / 2,215.6 total on fresh80), while
+  Arm B R3 reaches 81.17% (+4.33 pp, p=0.0978 n.s.) at -55.2% (2.23x fewer) Harmony analysis tokens (805.1,
+  p=0.0001) / -49.7% total output tokens (1,002.2) — and on fresh80 -64.7% (2.83x fewer) Harmony analysis
+  (709.0, p=0.0001) / -58.3% total output tokens (923.6, 0.0% trunc). Retains 99.44% on ood120 (-29.0% Harmony
+  analysis / -28.3% total output tokens) and 152/170 vs 155/170 on 4-pillar Hard GenCap (McNemar p=0.5488 n.s.,
+  -39.9% zero-shot Harmony analysis / -34.2% total output tokens).
 base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 
 # ------------------------------------------------------------------------------------------------------------
@@ -63,51 +70,75 @@ result:
     jinja-templates/gpt-oss/gpt-oss-harmony.jinja, zero external API keys, 10,000-resample paired task bootstrap
     95% CIs and two-sided paired sign-flip permutation p-values across 14,400 verified evaluation rollouts
     (10,560 at 2K + high@4096 and 3,840 at 4K/8K) + 340 4-pillar Hard GenCap items).
-    Combined200 (n=200 x 3 = 600 rollouts):
-    Base (low)=53.83% [48.17,59.33] (363.9 mean / 242.0 med analysis tok, 14.0% trunc);
-    Base (medium)=62.50% [56.67,68.33] (1,114.1 mean / 981.5 med tok, 24.3% trunc);
-    Base (high@2048)=13.67% (1,917.7 tok, 86.3% trunc);
-    Base (high@4096)=29.83% (3,488.3 tok, 69.3% trunc);
-    Arm A R2 (Accuracy-Only control, medium)=70.00% [64.33,75.50] (1,013.9 mean / 890.0 med tok, 19.2% trunc);
-    Arm B R2 (Concise-Reasoning, medium)=72.00% [66.67,77.17] (707.9 mean / 516.0 med tok, 13.2% trunc);
-    Arm B R3 (shipped, medium)=75.50% [70.33,80.50] (594.2 mean / 387.5 med tok, 9.2% trunc);
-    Arm B R3 (shipped, low)=69.00% [63.50,74.33] (248.1 mean / 108.0 med tok, 0.3% trunc);
-    Arm B R3 (shipped, high@2048)=25.50% [20.50,30.67] (1,771.8 mean / 2,045.0 med tok, 73.7% trunc; ood120 93.61%).
-    Primary paired comparisons (B=10,000):
-    Arm B R3 (medium) vs Base (medium): combined200 +13.00 pp acc (p=0.0001), -46.7% analysis tok (p=0.0001),
-    -15.17 pp trunc (p=0.0001); dev120 60.00% -> 77.50% (+17.50 pp, p=0.0001), -44.1% tok (p=0.0001);
-    fresh80 (6 unseen schemas/families) 66.25% -> 72.50% (+6.25 pp, p=0.2252), -49.9% tok (1,250.1 -> 626.8,
-    p=0.0001), -20.00 pp trunc (27.1% -> 7.1%, p=0.0001); ood120 (unseen math & code-tracing) 99.17% -> 99.44%
-    (358/360, p=1.0000), -29.0% OOD analysis tok (578.4 -> 410.8, p=0.0001), 0.0% trunc.
-    Direct causal isolation vs matched Arm A R2 (Accuracy-Only):
-    Matched 2-round Arm B R2 vs Arm A R2 (medium): combined200 +2.00 pp acc (p=0.3124), -30.2% tok (p=0.0001),
-    -6.00 pp trunc (p=0.0001); fresh80 parity (70.00% vs 70.00%) at -30.7% tok (p=0.0001); ood120 -18.9% tok
-    (p=0.0001). Full Arm B R3 vs Arm A R2 (medium): combined200 +5.50 pp acc (p=0.0129), -41.4% tok (p=0.0001),
-    -10.00 pp trunc (p=0.0001); fresh80 +2.50 pp acc, -44.9% tok (p=0.0001); ood120 -26.0% tok (p=0.0001).
-    Per-domain combined200 (Base medium -> Arm B R3 medium): py_algo 76.67% -> 88.67% (775.5 -> 149.2 tok, -80.8%),
-    sql_analytics 61.33% -> 84.67% (936.4 -> 289.5 tok, -69.1%), or_constraints 31.33% -> 54.67% (1,763.9 ->
-    1,367.9 tok, trunc 66.7% -> 36.0%), json_policy 80.67% -> 74.00% (980.4 -> 570.3 tok, trunc 11.3% -> 0.7%).
+    Token accounting (harmony_parse.py): `analysis` tokens measure the parsed Harmony <|channel|>analysis body
+    re-encoded without special tokens; `total output` tokens measure full vLLM generated completion length
+    (len(token_ids): analysis + final + Harmony channel/control tokens). Permutation p-values for token deltas
+    are computed on paired Harmony analysis tokens (B=10,000); matching mean total output tokens are reported
+    directly alongside from the raw summary/artifact JSONs.
+    Combined200 (n=200 x 3 = 600 rollouts, 2,048 max tokens unless noted):
+    Base (low)=53.83% [48.17,59.33] (363.9 mean / 242.0 med analysis tok, 553.6 total output tok, 14.0% trunc);
+    Base (medium)=62.50% [56.67,68.33] (1,114.1 mean / 981.5 med analysis tok, 1,285.9 total output tok, 24.3% trunc);
+    Base (high@2048)=13.67% (1,917.7 analysis tok, 1,937.6 total output tok, 86.3% trunc);
+    Base (high@4096)=29.83% (3,488.3 analysis tok, 3,526.7 total output tok, 69.3% trunc);
+    Arm A R2 (Accuracy-Only 2-rd control, medium)=70.00% [64.33,75.50] (1,013.9 mean / 890.0 med analysis tok, 1,200.0 total output tok, 19.2% trunc);
+    Arm B R2 (Matched 2-rd Concise, medium)=72.00% [66.67,77.17] (707.9 mean / 516.0 med analysis tok, 900.7 total output tok, 13.2% trunc);
+    Arm B R3 (shipped 3-rd Concise, medium)=75.50% [70.33,80.50] (594.2 mean / 387.5 med analysis tok, 788.7 total output tok, 9.2% trunc);
+    Arm B R3 (shipped, low)=69.00% [63.50,74.33] (248.1 mean / 108.0 med analysis tok, 441.3 total output tok, 0.3% trunc);
+    Arm B R3 (shipped, high@2048)=25.50% [20.50,30.67] (1,771.8 mean / 2,045.0 med analysis tok, 1,823.0 total output tok, 73.7% trunc; ood120 93.61%).
+    Primary paired comparisons (B=10,000, 2,048 max tokens):
+    Arm B R3 (medium) vs Base (medium): combined200 62.50% -> 75.50% (375/600 -> 453/600, +13.00 pp acc,
+    p=0.0001), -46.7% Harmony analysis tok (1,114.1 -> 594.2, p=0.0001) / -38.7% total output tok (1,285.9 ->
+    788.7), -15.17 pp trunc (24.3% -> 9.2%, p=0.0001); dev120 60.00% -> 77.50% (216/360 -> 279/360, +17.50 pp,
+    p=0.0001), -44.1% analysis tok (1,023.3 -> 572.5, p=0.0001) / -36.5% total output tok (1,187.6 -> 754.2);
+    fresh80 (6 unseen schemas/families) 66.25% -> 72.50% (159/240 -> 174/240, +6.25 pp, p=0.2252 n.s.), -49.9%
+    analysis tok (1,250.1 -> 626.8, p=0.0001) / -41.4% total output tok (1,433.5 -> 840.4), -20.00 pp trunc
+    (27.1% -> 7.1%, p=0.0001); ood120 (unseen math & code-tracing) 99.17% -> 99.44% (357/360 -> 358/360,
+    +0.28 pp, p=1.0000), -29.0% OOD analysis tok (578.4 -> 410.8, p=0.0001) / -28.3% total output tok (594.6 ->
+    426.4), 0.0% trunc.
+    Direct causal isolation vs 2-round Accuracy-Only Arm A R2 (matched 2-round vs unmatched 3-round kept distinct):
+    Matched 2-round Arm B R2 vs Arm A R2 (medium): combined200 70.00% -> 72.00% (+2.00 pp acc, p=0.3124 n.s.),
+    -30.2% analysis tok (1,013.9 -> 707.9, p=0.0001) / -24.9% total output tok (1,200.0 -> 900.7), -6.00 pp
+    trunc (p=0.0001); fresh80 parity (70.00% vs 70.00%) at -30.7% analysis tok (1,137.9 -> 788.4, p=0.0001) /
+    -25.5% total output tok (1,336.1 -> 995.5); ood120 -18.9% analysis tok (p=0.0001) / -18.2% total output tok.
+    3-round Arm B R3 vs 2-round Arm A R2 (medium, extra training round): combined200 70.00% -> 75.50% (+5.50 pp
+    acc, p=0.0129), -41.4% analysis tok (1,013.9 -> 594.2, p=0.0001) / -34.3% total output tok (1,200.0 ->
+    788.7), -10.00 pp trunc (p=0.0001); fresh80 +2.50 pp acc (70.00% -> 72.50%), -44.9% analysis tok (p=0.0001)
+    / -37.1% total output tok; ood120 -26.0% analysis tok (p=0.0001) / -25.2% total output tok.
+    Per-domain combined200 (Base medium -> Arm B R3 medium): py_algo 76.67% -> 88.67% (analysis 775.5 -> 149.2,
+    -80.8% / total output 1,122.3 -> 546.5, -51.3%), sql_analytics 61.33% -> 84.67% (analysis 936.4 -> 289.5,
+    -69.1% / total output 1,192.1 -> 557.8, -53.2%), or_constraints 31.33% -> 54.67% (analysis 1,763.9 ->
+    1,367.9, -22.5% / total output 1,782.6 -> 1,406.5, -21.1%; trunc 66.7% -> 36.0%), json_policy 80.67% ->
+    74.00% (analysis 980.4 -> 570.3, -41.8% / total output 1,046.7 -> 644.0, -38.5%; trunc 11.3% -> 0.7%).
     Zero-shot effort-low Pareto gain: Arm B R3 (low) vs Base (medium) on combined200 is 69.00% vs 62.50%
-    (+6.50 pp, accuracy p=0.0742 n.s.) at -77.7% analysis tokens (248.1 vs 1,114.1, 4.49x fewer tokens, p=0.0001, 0.3% trunc).
+    (+6.50 pp, accuracy p=0.0742 n.s.) at -77.7% Harmony analysis tokens (1,114.1 -> 248.1, 4.49x fewer,
+    p=0.0001) / -65.7% total output tokens (1,285.9 -> 441.3, 2.91x fewer; 0.3% trunc).
     Relaxed Token-Budget Frontier (medium@4096 and medium@8192, max_model_len=10240, 3 seeds = 3,840 extra
     rollouts -> 14,400 total; budget_sweep_4k8k_report.json):
-    At 4,096 tokens: combined200 Base=70.00% (1,412.0 tok, 15.0% trunc) vs Arm B R3=79.17% (+9.17 pp,
-    p=0.0006; 729.0 tok = -48.4%, p=0.0001; 4.0% trunc); dev120 69.72% -> 83.06% (+13.33 pp, p=0.0001,
-    -44.0% tok); fresh80 70.42% -> 73.33% (+2.92 pp, p=0.5286 n.s., -53.9% tok, p=0.0001, trunc 18.3% -> 1.7%);
-    ood120 99.72% -> 98.89% (-0.83 pp, p=0.3780 n.s., -23.9% tok, p=0.0001).
-    At 8,192 tokens: combined200 Base=76.83% (1,796.7 tok, 6.7% trunc) vs Arm B R3=81.17% (+4.33 pp,
-    p=0.0978 n.s.; 805.1 tok = -55.2% / 2.23x fewer, p=0.0001; 1.0% trunc); dev120 74.72% -> 85.56%
-    (+10.83 pp, p=0.0006, -47.5% tok); fresh80 80.00% -> 74.58% (-5.42 pp, p=0.2147 n.s., 2,007.3 -> 709.0
-    tok = -64.7% / 2.83x fewer, p=0.0001, trunc 7.5% -> 0.0%); ood120 99.72% -> 99.17% (-0.56 pp, p=0.6234
-    n.s., -23.8% tok, p=0.0001). Notably Arm B R3@2048 (75.50%, 594.2 tok) beats Base@4096 (70.00%, 1,412.0
-    tok) by +5.50 pp at 2.38x fewer tokens and matches Base@8192 (76.83%) within 1.3 pp at 3.02x fewer tokens.
-    4-Pillar Hard General Capability Retention (n=170 greedy medium @ 2048, halo:vllm-0.32.0): Overall 155/170
-    (91.18%) -> 152/170 (89.41%, McNemar exact p=0.5488 n.s.) while cutting zero-shot analysis tokens -39.9%
-    (284.1 -> 170.7, med 177.0 -> 105.0, p=0.0001) and truncations -62.5% (8 -> 3): Hard Multi-Step Math
-    49/50 (98.0%) -> 50/50 (100.0%, +2.0 pp, -44.2% tok, 0 trunc); Graduate STEM/CS General Knowledge 39/40
-    (97.5%) -> 39/40 (97.5%, 0 flips, -41.6% tok); 8-Tool Enterprise Calling 34/40 (85.0%) -> 34/40 (85.0%,
-    -62.0% / 2.63x fewer tok, 0 trunc); Stacked 3-5 Constraint IFEval 33/40 (82.5%) -> 29/40 (72.5%, McNemar
-    p=0.1250 n.s., -30.7% tok, trunc 5 -> 3).
+    At 4,096 max tokens: combined200 Base=70.00% (1,412.0 analysis / 1,602.4 total output tok, 15.0% trunc) vs
+    Arm B R3=79.17% (+9.17 pp, p=0.0006; 729.0 analysis tok = -48.4% / 1.94x, p=0.0001; 924.8 total output tok
+    = -42.3% / 1.73x; 4.0% trunc); dev120 69.72% -> 83.06% (+13.33 pp, p=0.0001, -44.0% analysis / -38.6% total
+    output tok); fresh80 70.42% -> 73.33% (+2.92 pp, p=0.5286 n.s., analysis 1,554.5 -> 716.8 = -53.9%, p=0.0001
+    / total output 1,757.4 -> 930.3 = -47.1%, trunc 18.3% -> 1.7%); ood120 99.72% -> 98.89% (-0.83 pp, p=0.3780
+    n.s., -23.9% analysis, p=0.0001 / -23.5% total output tok).
+    At 8,192 max tokens: combined200 Base=76.83% (1,796.7 analysis / 1,993.3 total output tok, 6.7% trunc) vs
+    Arm B R3=81.17% (+4.33 pp, p=0.0978 n.s.; 805.1 analysis tok = -55.2% / 2.23x fewer, p=0.0001; 1,002.2 total
+    output tok = -49.7% / 1.99x fewer; 1.0% trunc); dev120 74.72% -> 85.56% (+10.83 pp, p=0.0006, -47.5%
+    analysis / -42.8% total output tok); fresh80 80.00% -> 74.58% (-5.42 pp, p=0.2147 n.s., analysis 2,007.3 ->
+    709.0 = -64.7% / 2.83x fewer, p=0.0001 / total output 2,215.6 -> 923.6 = -58.3% / 2.40x fewer, trunc 7.5%
+    -> 0.0%); ood120 99.72% -> 99.17% (-0.56 pp, p=0.6234 n.s., -23.8% analysis, p=0.0001 / -23.4% total output
+    tok). Cross-budget on combined200: Arm B R3@2048 (75.50%, 594.2 analysis / 788.7 total output tok) beats
+    Base@4096 (70.00%, 1,412.0 analysis / 1,602.4 total output tok) by +5.50 pp at 2.38x fewer analysis (2.03x
+    fewer total output) tokens and matches Base@8192 (76.83%, 1,796.7 analysis / 1,993.3 total output tok)
+    within 1.33 pp at 3.02x fewer analysis (2.53x fewer total output) tokens.
+    4-Pillar Hard General Capability Retention (n=170 greedy medium @ 2048, halo:vllm-0.32.0,
+    general_cap_hard_170.json): Overall 155/170 (91.18%) -> 152/170 (89.41%, McNemar exact p=0.5488 n.s.) while
+    cutting zero-shot Harmony analysis tokens -39.9% (284.1 -> 170.7, med 177.0 -> 105.0, p=0.0001), total output
+    tokens -34.2% (336.0 -> 221.2, med 232.5 -> 161.0), and truncations -62.5% (8 -> 3): Hard Multi-Step Math
+    49/50 (98.0%) -> 50/50 (100.0%, +2.00 pp, -44.2% analysis / -41.6% total output tok, 0 trunc); Graduate
+    STEM/CS General Knowledge 39/40 (97.5%) -> 39/40 (97.5%, 0 flips, -41.6% analysis / -28.3% total output
+    tok); 8-Tool Enterprise Calling 34/40 (85.0%) -> 34/40 (85.0%, -62.0% / 2.63x fewer analysis tok, -45.4%
+    total output tok, 0 trunc); Stacked 3-5 Constraint IFEval 33/40 (82.5%) -> 29/40 (72.5%, McNemar p=0.1250
+    n.s., -30.7% analysis / -28.6% total output tok, trunc 5 -> 3).
   points: []
 
 # ------------------------------------------------------------------------------------------------------------
@@ -183,13 +214,36 @@ notes: >-
   on 1x B200 (180 GiB / 192 GB VRAM) via host-orchestrated two-container handoff
   (public.ecr.aws/whitecircle/halo:vllm-0.32.0 with FT_GPT_OSS_ISOLATION=bwrap for data + rollouts and
   public.ecr.aws/whitecircle/halo:blackwell-1.3.0 for Offline GRPO training, sharing $PWD:/workspace; append
-  --dry-run to inspect). In environments without host `docker`, invoke `bash projects/ft_gpt_oss/run_iterative_pipeline.sh
-  --round {1|2|3} --phase {data|rollout|train}` directly inside each respective container (with empty
-  VLLM_IMAGE_EXEC / TRAIN_IMAGE_EXEC) over a shared volume; at train time the script copies
-  `projects/ft_gpt_oss/configs/offline_grpo_gptoss.yaml` and overrides `dataset`, `output_dir`, `model_name_or_path`,
-  `learning_rate`, and `kl_beta` per round. finetune.eval_command runs inside
-  public.ecr.aws/whitecircle/halo:vllm-0.32.0 in ~4 min on 1x B200 (zero API keys, FT_GPT_OSS_ISOLATION=bwrap)
-  and supports --model, --seeds, --efforts, and --eval-data overrides. Eval data scope: `finetune.eval_data`
+  --dry-run to inspect). In environments without host `docker` (no Docker-in-Docker), share a mounted filesystem
+  (`$VOL`, identical `OUT_ROOT=$VOL/checkpoints` and `ROLL_ROOT=$VOL/rollouts`, leaving `VLLM_IMAGE_EXEC` and
+  `TRAIN_IMAGE_EXEC` unset) and execute per phase directly inside each container: run `--phase data` (CPU or
+  `halo:vllm-0.32.0`), then for each round `r` in `{1, 2, 3}` run `bash projects/ft_gpt_oss/run_iterative_pipeline.sh
+  --round $r --phase rollout` inside `public.ecr.aws/whitecircle/halo:vllm-0.32.0` (`FT_GPT_OSS_ISOLATION=bwrap`)
+  followed by `bash projects/ft_gpt_oss/run_iterative_pipeline.sh --round $r --phase train` inside
+  `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`. At train time the script copies
+  `projects/ft_gpt_oss/configs/offline_grpo_gptoss.yaml`, overrides `dataset`, `output_dir`, `model_name_or_path`,
+  `learning_rate` (`6.0e-6`, `1.0e-5`, `1.0e-5`), and `kl_beta` (`0.05`, `0.03`, `0.03`), and merges the grouped
+  MoE + attention LoRA adapter automatically into a standalone BF16 HF checkpoint during `--phase train` via
+  `merge_expert_lora_on_save: true` (there is no separate `--phase merge` phase).
+  Evaluator runtime: `finetune.eval_command` (`projects/ft_gpt_oss/run_unified_eval.py`) constructs an
+  in-process `vllm.LLM` engine (`dtype=bfloat16`, `tensor_parallel_size=1`, `gpu_memory_utilization=0.90`, no
+  separate `vllm serve` server required) and MUST be executed inside `public.ecr.aws/whitecircle/halo:vllm-0.32.0`
+  with `FT_GPT_OSS_ISOLATION=bwrap` (~4 min on 1x B200, zero API keys; supports `--model`, `--seeds`,
+  `--efforts`, and `--eval-data`).
+  HF dataset vs rolling-round training JSONLs: `abhinandanbuilds/ft-gpt-oss-harmony-verify` publishes the
+  deterministic prompt splits (`data/{train,dev,fresh_unseen,ood_retention,pilot}.jsonl`) and the 2K unified
+  eval summary (`eval/bootstrap_95ci_report.json`). The 3 iterative offline-GRPO training rounds instead consume
+  scored on-policy completions (`$ROLL_ROOT/round1_base/offline_grpo_arm_b.jsonl`,
+  `$ROLL_ROOT/round2_arm_b/offline_grpo_arm_b.jsonl`, `$ROLL_ROOT/round3_arm_b/offline_grpo_arm_b.jsonl`; 320
+  prompts x G=8 = 2,560 rollouts/round, seeds 101/202/303, R1 `--arm both`, R2/R3 `--arm arm_b`) dynamically
+  generated and `bwrap`-verified by `run_iterative_pipeline.sh --round {1|2|3} --phase rollout`. Those ephemeral
+  intermediate completion JSONLs were not retained locally or uploaded to HF Hub (so no per-round SHA-256 hashes
+  are reported) and are reconstructed from `train.jsonl` using the script and fixed seeds above.
+  Base model & tokenizer revision: both weights and tokenizer used `unsloth/gpt-oss-20b-BF16` at its default HF
+  Hub `main` revision as of 2026-12-04 (unpinned at training time; no commit SHA was recorded in configs or
+  runtime logs). For strictly pinned reruns, pre-download via `hf download unsloth/gpt-oss-20b-BF16 --revision
+  <commit_sha> --local-dir <local_dir>` and pass `BASE_MODEL=<local_dir>` / `--model <local_dir>` (Halo's
+  `offline.py` also honors YAML `model_revision: <commit_sha>`). Eval data scope: `finetune.eval_data`
   points to `dev.jsonl` (120 tasks), paired with `extra.fresh_unseen_eval_data` (`fresh_unseen.jsonl`, 80 tasks)
   inside `run_unified_eval.py` for the headline `combined200` metric (200 tasks x 3 seeds = 600 rollouts).
   Data generation: `finetune.generated_with` is `[]` because zero external LLM synthetic teachers were used —
@@ -215,28 +269,34 @@ notes: >-
   lora_r=32 stabilized KL strictly within 0.011-0.016 nats across all three rounds.
 limitations: >-
   1) Arithmetic-heavy multi-line Decimal rounding (json_policy) loses -6.67 pp from Base (80.67% -> 74.00%)
-  under 3-round conciseness pressure (-41.8% tokens, trunc 11.3% -> 0.7%), whereas Arm A R2 reaches 84.00% at
-  922.8 tokens — indicating that multi-step decimal arithmetic still benefits from explicit scratchpad tokens or
-  a calculator tool, and per-domain budget floors are a natural next improvement.
+  under 3-round conciseness pressure (-41.8% Harmony analysis tokens, -38.5% total output tokens, trunc 11.3% ->
+  0.7%), whereas Arm A R2 reaches 84.00% at 922.8 analysis / 992.5 total output tokens — indicating that
+  multi-step decimal arithmetic still benefits from explicit scratchpad tokens or a calculator tool, and
+  per-domain budget floors are a natural next improvement.
   2) Budget-cap sensitivity & fresh80 accuracy uncertainty: token compression is highly consistent across every
-  budget and split (-46.7% at 2K, -48.4% at 4K, -55.2% at 8K on combined200; -49.9% / -53.9% / -64.7% on
-  fresh80; all p=0.0001), whereas accuracy lifts depend strongly on the serving budget. At 2K (+13.00 pp,
-  p=0.0001) and 4K (+9.17 pp, p=0.0006), Arm B R3 significantly beats Base on combined200 because Base suffers
-  heavy truncation (24.3% / 15.0%); at 8K, Base recovers to 76.83% combined200 (80.00% on unseen fresh80 vs
-  Arm B R3 74.58%, -5.42 pp, p=0.2147 n.s.) by spending 1,796.7 tokens (2,007.3 on fresh80). On fresh80 alone
-  (n=80), accuracy differences are non-significant across all three budgets (+6.25 pp p=0.2252 at 2K, +2.92 pp
-  p=0.5286 at 4K, -5.42 pp p=0.2147 at 8K) — so on unseen schemas the validated gain is cutting reasoning
-  tokens by 2.0x-2.8x while eliminating truncation (27.1%->7.1% at 2K, 18.3%->1.7% at 4K, 7.5%->0.0% at 8K).
+  budget and split (Harmony analysis tokens: -46.7% at 2K, -48.4% at 4K, -55.2% at 8K on combined200; -49.9% /
+  -53.9% / -64.7% on fresh80, all p=0.0001; matching total output tokens: -38.7% / -42.3% / -49.7% on
+  combined200 and -41.4% / -47.1% / -58.3% on fresh80), whereas accuracy lifts depend strongly on the serving
+  budget. At 2K (+13.00 pp, p=0.0001) and 4K (+9.17 pp, p=0.0006), Arm B R3 significantly beats Base on
+  combined200 because Base suffers heavy truncation (24.3% / 15.0%); at 8K, Base recovers to 76.83% combined200
+  (80.00% on unseen fresh80 vs Arm B R3 74.58%, -5.42 pp, p=0.2147 n.s.) by spending 1,796.7 analysis / 1,993.3
+  total output tokens (2,007.3 analysis / 2,215.6 total on fresh80). On fresh80 alone (n=80), accuracy
+  differences are non-significant across all three budgets (+6.25 pp p=0.2252 at 2K, +2.92 pp p=0.5286 at 4K,
+  -5.42 pp p=0.2147 at 8K) — so on unseen schemas the validated gain is cutting Harmony analysis tokens by
+  2.0x-2.8x (total output tokens by 1.7x-2.4x) while eliminating truncation (27.1%->7.1% at 2K, 18.3%->1.7% at
+  4K, 7.5%->0.0% at 8K).
   3) Arm B R3 at effort=low trades -3.33 pp on OOD math/code-tracing (99.17% -> 95.83%, p=0.0031) for -52.7%
-  tokens, whereas the primary shipped operating point Arm B R3 (medium) keeps 99.44% OOD accuracy (358/360) with
-  -29.0% fewer OOD analysis tokens.
+  Harmony analysis (-51.3% total output) tokens, whereas the primary shipped operating point Arm B R3 (medium)
+  keeps 99.44% OOD accuracy (358/360) with -29.0% fewer OOD Harmony analysis (-28.3% total output) tokens.
   4) On our 170-item 4-pillar Hard General Capability check, Arm B R3 matches or beats Base on Math (50/50 vs
-  49/50), General Knowledge (39/40 vs 39/40), and 8-Tool Calling (34/40 vs 34/40) while cutting tokens -41.6%
-  to -62.0%, with a non-significant -4-item dip confined to mechanical character/word-counting stacked IFEval
-  (33/40 -> 29/40, McNemar exact p=0.1250; overall 155/170 -> 152/170, p=0.5488).
+  49/50), General Knowledge (39/40 vs 39/40), and 8-Tool Calling (34/40 vs 34/40) while cutting Harmony analysis
+  tokens -41.6% to -62.0% (total output tokens -28.3% to -45.4%), with a non-significant -4-item dip confined to
+  mechanical character/word-counting stacked IFEval (33/40 -> 29/40, McNemar exact p=0.1250; overall 155/170 ->
+  152/170, p=0.5488; -39.9% analysis / -34.2% total output tokens overall).
   5) Training used offline iterative rounds on a single B200 rather than multi-node async online GRPO.
 extra:
   model: "unsloth/gpt-oss-20b-BF16"
+  base_model_revision: "unpinned default HF main revision as of 2026-12-04 (no commit SHA recorded at train time)"
   fresh_unseen_eval_data: "projects/ft_gpt_oss/data/fresh_unseen.jsonl"
   ood_retention_eval_data: "projects/ft_gpt_oss/data/ood_retention.jsonl"
   bootstrap_script: "projects/ft_gpt_oss/compute_stats.py"
