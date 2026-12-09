@@ -124,8 +124,8 @@ finetune:
   dataset: "abhinandanbuilds/ft-nemotron-budget-rlvr-dataset"
   dataset_code: "projects/ft_nemotron/datasets_builder.py"
   generated_with: []
-  eval_command: 'bash projects/ft_nemotron/run_eval.sh --model abhinandanbuilds/nemotron-3.5-lightning-budget-rlvr --arm arm_c_r1 --budgets 2048,4096,6144 --seeds 101,202,303 --out-dir eval_out'
-  eval_data: "projects/ft_nemotron/datasets_builder.py"
+  eval_command: 'bash projects/ft_nemotron/run_eval.sh --model abhinandanbuilds/nemotron-3.5-lightning-budget-rlvr --arm arm_c_r1 --budgets 2048,4096,6144 --seeds 101,202,303 --isolation bwrap --eval-jsonl projects/ft_nemotron/data/eval_72_tasks.jsonl --out-dir eval_out'
+  eval_data: "projects/ft_nemotron/data/eval_72_tasks.jsonl"
   post: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -210,9 +210,16 @@ notes: >-
   rev 36a84cc2b2016b47bafec015b50446cab710b0ad). run_pipeline.sh defaults to USE_ARCHIVED_ROLLOUTS=1 (exact
   retrain against SHA-verified archived rollouts) and supports USE_ARCHIVED_ROLLOUTS=0 (fresh regeneration via
   collect_offline_grpo.py with exact 58/67/15 quotas). run_eval.sh honors VLLM_SERVER_URL or auto-launches vLLM
-  with exact measured flags, evaluates frozen committed projects/ft_nemotron/data/gencap_340.jsonl (sha256=60242db8...),
-  and runs both systems_code and HumanEval under isolated bwrap/rlimit execution. All per-trial JSONLs are committed
-  under competition/artifacts/trials/ so every task-level p-value and CI reproduces directly from git.
+  with exact measured flags, evaluates frozen committed projects/ft_nemotron/data/eval_72_tasks.jsonl
+  (965,092 bytes, sha256=c2fc1462544d581ed5cb76684755093f3e4a79413494288de3f5e9deb8ea4656; verbatim export of
+  build_mamba_lcr_eval_48(seed=9001) + build_systems_code_pilot_24(), matching all 72 task IDs in committed trial
+  logs) plus projects/ft_nemotron/data/gencap_340.jsonl (sha256=60242db8...), and defaults to fail-closed
+  `--isolation bwrap` (override explicitly via `--isolation auto|none` only where bubblewrap namespaces are
+  unavailable; eval_suite.py records `isolation_requested` and `isolation_backend` in summary and per-trial outputs).
+  Judges may pass `--seeds 101` for single-seed runs or substitute a fresh unseen suite via `--eval-jsonl` using the
+  JSONL schema (`task_id`, `track`, `family`, `prompt`, plus `expected` for `mamba_lcr`, `lang="python"` + `test_code`,
+  or `lang="sql"` + `setup_sql` + `oracle_sql`). All per-trial JSONLs are committed under competition/artifacts/trials/
+  so every task-level p-value and CI reproduces directly from git.
 limitations: >-
   1) Serving-budget vs. unbounded capability scope: accuracy gains (+33.3 pp @ 6K, +41.2 pp @ 4K, +8.24 pp on
   340-item GenCap @ 2K) are driven primarily by eliminating Base's truncation wall (69.4% / 98.6% / 15.0% trunc)
@@ -221,10 +228,11 @@ limitations: >-
   12K-16K comparisons were not run.
   2) Task-level scope & benchmark boundaries: mamba_lcr_48 tests disjoint-vocabulary unseen-entity instances of the
   same 3 structural reconciliation schemas used in training; systems_code_24 is a previously evaluated held-out
-  zero-shot coding slice (shared with Gate 1, never trained on) where the +9.72 pp gain at 6K is suggestive
+  coding slice (shared with Gate 1 diagnostics, never trained on — distinct from genuinely fresh judge-supplied tasks,
+  which can be evaluated directly via `--eval-jsonl`) where the +9.72 pp gain at 6K is suggestive
   (task-level p=0.125 n.s. at n=24) and 76.4% of trials still truncate at 6K after 1 RL round (Base truncates
-  83.3% even at 14.5K). Our 340-item capability suite covers GSM8K, MMLU, HumanEval, and 60 custom IFEval-style
-  programmatic constraints, and does not include a separate tool-calling pillar.
+  83.3% even at 14.5K). Our 340-item capability suite consists of HumanEval (80) + custom IFEval-style programmatic
+  constraints (60) + GSM8K (100) + MMLU (100) and does not include a separate tool-calling pillar.
   3) SFT over-compression tradeoff: aggressive 3-epoch short-CoT SFT (Arm B) outperforms Arm C-R1 on mamba_lcr_48
   at 2K/4K (79.2% vs 61.8% @ 4K in 339 tok) by heavily compressing <think>, but collapsed systems_code_24 to 5.6%;
   Arm C-R1 beats Arm B at 6K (+9.26 pp, task-level p=0.0362).
@@ -239,4 +247,6 @@ extra:
   stats_script: "projects/ft_nemotron/stats_eval.py"
   gencap_script: "projects/ft_nemotron/gencap_eval.py"
   eval_script: "projects/ft_nemotron/run_eval.sh"
+  eval_72_sha256: "c2fc1462544d581ed5cb76684755093f3e4a79413494288de3f5e9deb8ea4656"
+  dataset_builder: "projects/ft_nemotron/datasets_builder.py"
   modal_orchestrator: "projects/ft_nemotron/modal_orchestrator.py"

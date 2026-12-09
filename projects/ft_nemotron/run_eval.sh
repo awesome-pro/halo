@@ -6,13 +6,16 @@ set -euo pipefail
 # Modes:
 #   1. If VLLM_SERVER_URL is set (judge-managed vLLM server), evaluates directly against $VLLM_SERVER_URL.
 #   2. Otherwise starts local `vllm serve "$MODEL"` with the exact measured Nemotron-3.5 flags, waits for
-#      /health, runs both the 72-task unseen multi-seed/multi-budget suite and the frozen 340-item
-#      4-pillar GenCap suite (committed at projects/ft_nemotron/data/gencap_340.jsonl), and shuts down vLLM.
+#      /health, runs both the frozen 72-task multi-seed/multi-budget suite (committed at
+#      projects/ft_nemotron/data/eval_72_tasks.jsonl; override via --eval-jsonl for fresh tasks) and the
+#      frozen 340-item 4-pillar capability suite (committed at projects/ft_nemotron/data/gencap_340.jsonl),
+#      failing closed on bubblewrap isolation (--isolation bwrap) by default, and shuts down vLLM.
 #
 # Usage:
 #   bash projects/ft_nemotron/run_eval.sh \
 #     --model abhinandanbuilds/nemotron-3.5-lightning-budget-rlvr \
-#     --arm arm_c_r1 --seeds 101,202,303 --budgets 2048,4096,6144 --out-dir eval_out [--dry-run]
+#     --arm arm_c_r1 --seeds 101,202,303 --budgets 2048,4096,6144 \
+#     --isolation bwrap --eval-jsonl projects/ft_nemotron/data/eval_72_tasks.jsonl --out-dir eval_out [--dry-run]
 
 MODEL="abhinandanbuilds/nemotron-3.5-lightning-budget-rlvr"
 MODEL_REV=""
@@ -20,7 +23,8 @@ ARM="arm_c_r1"
 SEEDS="101,202,303"
 BUDGETS="2048,4096,6144"
 OUT_DIR="eval_out"
-ISOLATION="${FT_NEMOTRON_ISOLATION:-auto}"
+ISOLATION="${FT_NEMOTRON_ISOLATION:-bwrap}"
+EVAL_JSONL="projects/ft_nemotron/data/eval_72_tasks.jsonl"
 GENCAP_JSONL="projects/ft_nemotron/data/gencap_340.jsonl"
 SKIP_GENCAP=0
 DRY_RUN=0
@@ -34,6 +38,7 @@ while [ $# -gt 0 ]; do
     --budgets) BUDGETS="$2"; shift 2 ;;
     --out-dir) OUT_DIR="$2"; shift 2 ;;
     --isolation) ISOLATION="$2"; shift 2 ;;
+    --eval-jsonl) EVAL_JSONL="$2"; shift 2 ;;
     --items-jsonl) GENCAP_JSONL="$2"; shift 2 ;;
     --skip-gencap) SKIP_GENCAP=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
@@ -49,7 +54,7 @@ fi
 
 VLLM_LAUNCH_CMD="vllm serve \"$MODEL\" $REV_FLAG --served-model-name \"$SERVED_NAME\" --host 127.0.0.1 --port 8000 --tensor-parallel-size 1 --dtype bfloat16 --gpu-memory-utilization 0.85 --max-model-len 16384 --mamba-ssm-cache-dtype float32 --reasoning-parser nemotron_v3"
 BASE_URL="${VLLM_SERVER_URL:-http://127.0.0.1:8000/v1}"
-EVAL_CMD="python3 -m projects.ft_nemotron.eval_suite --arm \"$ARM\" --out-dir \"$OUT_DIR\" --base-url \"$BASE_URL\" --model \"$SERVED_NAME\" --budgets \"$BUDGETS\" --seeds \"$SEEDS\" --isolation \"$ISOLATION\""
+EVAL_CMD="python3 -m projects.ft_nemotron.eval_suite --arm \"$ARM\" --out-dir \"$OUT_DIR\" --base-url \"$BASE_URL\" --model \"$SERVED_NAME\" --budgets \"$BUDGETS\" --seeds \"$SEEDS\" --eval-jsonl \"$EVAL_JSONL\" --isolation \"$ISOLATION\""
 GENCAP_CMD="python3 -m projects.ft_nemotron.gencap_eval --arm \"$ARM\" --out-dir \"$OUT_DIR\" --base-url \"$BASE_URL\" --model \"$SERVED_NAME\" --max-tokens 2048 --items-jsonl \"$GENCAP_JSONL\" --isolation \"$ISOLATION\""
 
 if [ "$DRY_RUN" -eq 1 ]; then

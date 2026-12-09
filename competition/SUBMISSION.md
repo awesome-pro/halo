@@ -54,6 +54,8 @@ All primary `p`-values below are **exact two-sided task-level paired sign-flip p
 | **Custom IFEval-Style (`60`)** | `86.7%` (`1,183` tok) | `78.3%` | `98.3%` | **`96.67%`** (`992` tok) | `+10.00 pp` (`+8/-2`, `p=0.109` n.s.) | **`1.19×`** (`-16.2%`) |
 | **Overall Suite (`340`)** | **`83.24%`** (`97.6%` nt, `15.0%` tr) | `82.94%` | `88.82%` | **`91.47%`** (`96.6%` nt, `5.6%` tr) | **`+8.24 pp`** (`+32/-4`, **`p=1.94e-06`**) | **`1.38×`** (`913→664` tok) |
 
+*Scope note:* The 340-item capability suite consists of HumanEval (`80`) + custom IFEval-style programmatic constraints (`60`) + GSM8K (`100`) + MMLU (`100`), and does not include a separate tool-calling pillar.
+
 ## Reproducibility
 
 ```bash
@@ -66,15 +68,33 @@ bash projects/ft_nemotron/run_pipeline.sh --dry-run
 OUT_ROOT=checkpoints/ft-nemotron DATA_ROOT=data/ft-nemotron bash projects/ft_nemotron/run_pipeline.sh
 
 # 3. Clean-checkout judge evaluation (auto-launches vLLM with measured flags or honors VLLM_SERVER_URL)
+#    Defaults to fail-closed --isolation bwrap (errors out if bwrap is unavailable; pass --isolation auto|none only explicitly)
 bash projects/ft_nemotron/run_eval.sh \
   --model abhinandanbuilds/nemotron-3.5-lightning-budget-rlvr \
-  --arm arm_c_r1 --budgets 2048,4096,6144 --seeds 101,202,303 --out-dir eval_out
+  --arm arm_c_r1 --budgets 2048,4096,6144 --seeds 101,202,303 \
+  --isolation bwrap --eval-jsonl projects/ft_nemotron/data/eval_72_tasks.jsonl --out-dir eval_out
+
+#    Single-seed smoke run or fresh judge-supplied replacement suite:
+bash projects/ft_nemotron/run_eval.sh \
+  --model abhinandanbuilds/nemotron-3.5-lightning-budget-rlvr \
+  --arm judge_fresh --budgets 6144 --seeds 101 \
+  --isolation bwrap --eval-jsonl /path/to/fresh_tasks.jsonl --out-dir eval_fresh --skip-gencap
 
 # 4. Recompute every task-level p-value and 95% CI directly from committed per-trial logs
 python3 -m projects.ft_nemotron.stats_eval \
   --eval-dir competition/artifacts/trials --gencap-dir competition/artifacts/trials \
   --shipped-arm arm_c_r1 --out /tmp/recomputed_stats.json
 ```
+
+### Frozen 72-Task Suite & Custom `--eval-jsonl` Schema
+
+The committed headline evaluation artifact [`projects/ft_nemotron/data/eval_72_tasks.jsonl`](../projects/ft_nemotron/data/eval_72_tasks.jsonl) (`72` unique tasks, `965,092` bytes, SHA-256 `c2fc1462544d581ed5cb76684755093f3e4a79413494288de3f5e9deb8ea4656`) is a verbatim export of `build_mamba_lcr_eval_48(seed=9001)` (`48` disjoint-vocabulary `mamba_lcr` tasks) + `build_systems_code_pilot_24()` (`24` held-out `systems_code` tasks), verified to match all `72` unique `task_id`s in `competition/artifacts/trials/*.jsonl`. When `--eval-jsonl` points to this frozen file, `eval_suite.py` verifies its SHA-256 before calling vLLM; when omitted, `eval_suite.py` builds the identical 72 tasks in memory; when pointed at any external JSONL, judges can evaluate arbitrary brand-new unseen tasks (and single-seed runs via `--seeds 101`). Both `isolation_requested` and the resolved `isolation_backend` (`bwrap` vs `rlimit_subprocess`, or `in_process_json` for `mamba_lcr` per-trial rows) are written to `{arm}__summary.json` and each `{arm}__b{budget}.jsonl` trial line.
+
+| `track` | `lang` | Required JSONL fields | Optional metadata fields (ignored at inference) |
+| :--- | :---: | :--- | :--- |
+| `mamba_lcr` | *(none)* | `task_id` (unique `str`), `track`, `family` (`str`), `prompt` (OpenAI chat messages `list`), `expected` (`dict`) | `oracle_output`, `sft_assistant` |
+| `systems_code` | `python` | `task_id`, `track`, `family`, `prompt`, `lang`, `test_code` (`str` defining `run_tests(sol) -> {ok, passed, total, error}`) | `oracle_output` |
+| `systems_code` | `sql` | `task_id`, `track`, `family`, `prompt`, `lang`, `setup_sql` (`str`), `oracle_sql` (`str`) | `oracle_output` |
 
 ## Platforms used
 
@@ -100,7 +120,7 @@ Built on stock White Circle Halo `1.3.0` (`db5cca3f2f529557a50dc9c76d116469dfbbd
 ## Limitations
 
 1. **Serving-budget efficiency vs. unbounded capability:** Accuracy gains at `2K/4K/6K` come primarily from eliminating truncation; among completions that finish within budget, Base stays slightly higher or comparable (`100.0%` vs `92.0%` on `mamba_lcr_48` @ 6K; `97.58%` vs `96.57%` on 340-item GenCap @ 2K), and unbounded `12K–16K` comparisons were not run.
-2. **Benchmark & sample-size boundaries:** `mamba_lcr_48` uses disjoint-vocabulary entities on the same 3 reconciliation templates as training; `systems_code_24` is a previously evaluated held-out zero-shot coding slice (shared with Gate 1, never trained on) whose `+9.72 pp` lift at `6K` is suggestive (`task-level p = 0.125` n.s.) with `76.4%` truncation still open after 1 RL round. Our 340-item capability suite uses custom IFEval-style constraints and does not include a separate tool-calling benchmark.
+2. **Benchmark & sample-size boundaries:** `mamba_lcr_48` uses disjoint-vocabulary entities on the same 3 reconciliation templates as training; `systems_code_24` is a previously evaluated held-out coding slice (shared with Gate 1 diagnostics, never trained on — distinct from genuinely fresh judge-supplied tasks, which can be dropped into `run_eval.sh` via `--eval-jsonl`) whose `+9.72 pp` lift at `6K` is suggestive (`task-level p = 0.125` n.s.) with `76.4%` truncation still open after 1 RL round. Our 340-item capability suite consists of HumanEval (`80`) + custom IFEval-style programmatic constraints (`60`) + GSM8K (`100`) + MMLU (`100`), and does not include a separate tool-calling pillar.
 3. **SFT over-compression tradeoff:** Aggressive 3-epoch short-CoT SFT (`Arm B`) scores higher on `mamba_lcr_48` at `2K/4K` (`79.2%` vs `61.8%` @ 4K) by forcing 339-token traces, at the cost of collapsing `systems_code_24` to `5.56%`; `Arm C-R1` beats `Arm B` at `6K` (`+9.26 pp`, `p = 0.0362`).
 4. **Offline vs. online RL:** Halo `1.3.0` refuses online/async GRPO weight sync on `nemotron_h` (`weight_sync_refusal`), so all RLVR runs used Halo's official Offline GRPO pipeline (1 round before hitting personal Modal spend cap).
 

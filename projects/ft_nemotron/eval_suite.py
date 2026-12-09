@@ -12,9 +12,11 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import time
 from typing import Any
 import urllib.request
@@ -22,7 +24,87 @@ import urllib.request
 from projects.ft_nemotron.datasets_builder import build_mamba_lcr_eval_48
 from projects.ft_nemotron.mamba_lcr import verify_mamba_lcr
 from projects.ft_nemotron.rollout_and_eval import DEFAULT_MODEL, call_chat_completion
-from projects.ft_nemotron.systems_code import build_systems_code_pilot_24, verify_systems_code
+from projects.ft_nemotron.systems_code import (
+    build_systems_code_pilot_24,
+    check_bwrap_available,
+    verify_systems_code,
+)
+
+EVAL_72_DEFAULT_JSONL = Path(__file__).resolve().parent / "data" / "eval_72_tasks.jsonl"
+EVAL_72_PINNED_SHA256 = "c2fc1462544d581ed5cb76684755093f3e4a79413494288de3f5e9deb8ea4656"
+
+
+def load_eval_tasks(eval_jsonl: Path | None = None) -> list[dict[str, Any]]:
+    """Load evaluation tasks from a JSONL file, or fall back to built-in generators when omitted."""
+    if eval_jsonl is None:
+        return build_mamba_lcr_eval_48(seed=9001) + build_systems_code_pilot_24()
+    path = Path(eval_jsonl)
+    if not path.is_file():
+        raise FileNotFoundError(f"Eval task JSONL not found: {path}")
+    raw = path.read_bytes()
+    if path.resolve() == EVAL_72_DEFAULT_JSONL.resolve():
+        sha = hashlib.sha256(raw).hexdigest()
+        if sha != EVAL_72_PINNED_SHA256:
+            raise RuntimeError(f"Frozen {path} SHA-256 mismatch: {sha} != {EVAL_72_PINNED_SHA256}")
+    tasks: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for lineno, line in enumerate(raw.decode("utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        task = json.loads(line)
+        if not isinstance(task, dict):
+            raise ValueError(f"{path}:{lineno}: task record must be a JSON object")
+        for key in ("task_id", "track", "family", "prompt"):
+            if key not in task:
+                raise ValueError(f"{path}:{lineno}: missing required key {key!r}")
+        tid = task["task_id"]
+        if not isinstance(tid, str) or not tid:
+            raise ValueError(f"{path}:{lineno}: 'task_id' must be a non-empty string")
+        if tid in seen_ids:
+            raise ValueError(f"{path}:{lineno}: duplicate task_id {tid!r}")
+        seen_ids.add(tid)
+        if not isinstance(task["prompt"], list) or not task["prompt"]:
+            raise ValueError(f"{path}:{lineno}: 'prompt' must be a non-empty list of chat messages")
+        track = task["track"]
+        if track == "mamba_lcr":
+            if not isinstance(task.get("expected"), dict):
+                raise ValueError(f"{path}:{lineno}: mamba_lcr task {tid!r} requires dict key 'expected'")
+        elif track == "systems_code":
+            lang = task.get("lang")
+            if lang == "python":
+                if not isinstance(task.get("test_code"), str):
+                    raise ValueError(f"{path}:{lineno}: python task {tid!r} requires string key 'test_code'")
+            elif lang == "sql":
+                if not isinstance(task.get("setup_sql"), str) or not isinstance(task.get("oracle_sql"), str):
+                    raise ValueError(
+                        f"{path}:{lineno}: sql task {tid!r} requires string keys 'setup_sql' and 'oracle_sql'"
+                    )
+            else:
+                raise ValueError(f"{path}:{lineno}: systems_code task {tid!r} has unsupported lang {lang!r}")
+        else:
+            raise ValueError(f"{path}:{lineno}: task {tid!r} has unsupported track {track!r}")
+        tasks.append(task)
+    if not tasks:
+        raise ValueError(f"Eval task JSONL is empty: {path}")
+    return tasks
+
+
+def resolve_isolation_backend(isolation: str) -> str:
+    """Validate requested sandbox isolation mode and return the active code-execution backend."""
+    if isolation not in ("auto", "bwrap", "none"):
+        raise ValueError(f"Unsupported isolation mode: {isolation!r} (expected 'auto', 'bwrap', or 'none')")
+    if isolation == "none":
+        return "rlimit_subprocess"
+    bwrap_ok = shutil.which("bwrap") is not None and check_bwrap_available()
+    if isolation == "bwrap":
+        if not bwrap_ok:
+            raise RuntimeError(
+                "Isolation mode 'bwrap' requested, but bubblewrap (`bwrap`) is unavailable or unusable "
+                "in this environment (fail-closed). Install/enable `bwrap` or explicitly pass "
+                "`--isolation auto` or `--isolation none`."
+            )
+        return "bwrap"
+    return "bwrap" if bwrap_ok else "rlimit_subprocess"
 
 
 def _normalize_base_url(url: str) -> str:
@@ -57,13 +139,16 @@ def run_eval_suite(
     workers: int = 24,
     enable_thinking: bool = True,
     isolation: str = "auto",
+    eval_jsonl: Path | None = None,
 ) -> dict[str, Any]:
+    isolation_backend = resolve_isolation_backend(isolation)
+    effective_iso = "bwrap" if isolation_backend == "bwrap" else "none"
+    all_tasks = load_eval_tasks(eval_jsonl)
     base_url = _normalize_base_url(base_url)
     _assert_endpoint_ready(base_url)
     out_dir.mkdir(parents=True, exist_ok=True)
-    eval_lcr = build_mamba_lcr_eval_48(seed=9001)
-    eval_sys = build_systems_code_pilot_24()
-    all_tasks = eval_lcr + eval_sys  # 72 unseen tasks total!
+    n_lcr = sum(t["track"] == "mamba_lcr" for t in all_tasks)
+    n_sys = sum(t["track"] != "mamba_lcr" for t in all_tasks)
 
     all_budget_summaries: dict[str, Any] = {}
     for budget in budgets:
@@ -71,7 +156,7 @@ def run_eval_suite(
         jobs = [(t, s) for s in seeds for t in all_tasks]
         print(
             f"[eval:{arm_name}] budget={budget} seeds={seeds} -> {len(jobs)} eval calls "
-            f"(48 unseen mamba_lcr + 24 zero-shot systems_code)",
+            f"({n_lcr} mamba_lcr + {n_sys} systems_code, isolation={isolation}->{isolation_backend})",
             flush=True,
         )
         recs: list[dict[str, Any]] = []
@@ -92,7 +177,12 @@ def run_eval_suite(
                 ver = (
                     verify_mamba_lcr(task, gen["final_text"])
                     if task["track"] == "mamba_lcr"
-                    else verify_systems_code(task, gen["final_text"], isolation=isolation)
+                    else verify_systems_code(task, gen["final_text"], isolation=effective_iso)
+                )
+                trial_backend = (
+                    "in_process_json"
+                    if task["track"] == "mamba_lcr"
+                    else ("bwrap" if ver.get("bwrap") else isolation_backend)
                 )
                 return {
                     "arm": arm_name,
@@ -108,9 +198,13 @@ def run_eval_suite(
                     "completion_tokens": gen["completion_tokens"],
                     "reasoning_chars": len(gen["reasoning"]),
                     "latency_s": gen["latency_s"],
+                    "isolation_requested": isolation,
+                    "isolation_backend": trial_backend,
                     "error": ver.get("error", "") or "; ".join(ver.get("mismatches", [])),
                 }
             except Exception as e:
+                if isolation == "bwrap" and isinstance(e, RuntimeError) and "bwrap" in str(e).lower():
+                    raise
                 return {
                     "arm": arm_name,
                     "budget": budget,
@@ -125,6 +219,8 @@ def run_eval_suite(
                     "completion_tokens": 0,
                     "reasoning_chars": 0,
                     "latency_s": 0.0,
+                    "isolation_requested": isolation,
+                    "isolation_backend": "in_process_json" if task["track"] == "mamba_lcr" else isolation_backend,
                     "error": f"{type(e).__name__}: {e}",
                 }
 
@@ -177,6 +273,10 @@ def run_eval_suite(
             "arm": arm_name,
             "budget": budget,
             "seeds": seeds,
+            "eval_jsonl": str(eval_jsonl) if eval_jsonl is not None else None,
+            "n_tasks": len(all_tasks),
+            "isolation_requested": isolation,
+            "isolation_backend": isolation_backend,
             "wall_s": round(time.monotonic() - t0, 1),
             "overall_72": _agg(recs),
             "by_track": {tr: _agg([r for r in recs if r["track"] == tr]) for tr in sorted({r["track"] for r in recs})},
@@ -202,6 +302,11 @@ def main() -> None:
     ap.add_argument("--temperature", type=float, default=0.6)
     ap.add_argument("--workers", type=int, default=24)
     ap.add_argument("--isolation", choices=["auto", "bwrap", "none"], default=os.environ.get("FT_NEMOTRON_ISOLATION", "auto"))
+    ap.add_argument(
+        "--eval-jsonl",
+        default=None,
+        help="Optional JSONL path of eval tasks (e.g. projects/ft_nemotron/data/eval_72_tasks.jsonl or a custom replacement suite). Uses built-in generators when omitted.",
+    )
     ap.add_argument("--no-thinking", action="store_true")
     args = ap.parse_args()
 
@@ -218,6 +323,7 @@ def main() -> None:
         workers=args.workers,
         enable_thinking=not args.no_thinking,
         isolation=args.isolation,
+        eval_jsonl=Path(args.eval_jsonl) if args.eval_jsonl else None,
     )
 
 
