@@ -14,18 +14,20 @@ Supports two FP8 modes selectable via ``HALO_MUSE_FP8_MODE``:
   2. ``"block128"``: 128x128 UE8M0 block-scaled FP8 (``deep_gemm`` or Triton block-scaled GEMM) for A/B comparison.
 
 LoRA ``A``/``B``, norms, FlashAttention, ``lm_head``, and configurable boundary layers
-(``HALO_MUSE_FP8_SKIP_BOUNDARY``, default first 2 + last 2 layers = 48/52 FP8) remain in BF16/FP32.
-Gated behind ``HALO_MUSE_FP8_BASE`` (default ``0``).
+(``HALO_MUSE_FP8_SKIP_BOUNDARY``, default first 1 + last 1 layers = 50/52 FP8) remain in BF16/FP32.
+Gated behind ``HALO_MUSE_FP8_BASE`` (default ``1`` on SM90+, ``0`` elsewhere).
 """
 
 from __future__ import annotations
 
 import functools
 import logging
+import types
 from dataclasses import dataclass
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from halo.env import env_flag, env_non_negative_int, env_str
 from halo.runtime.ranks import is_global_main_process
@@ -880,6 +882,107 @@ def _is_quantizable_frozen_weight(w: torch.Tensor, mode: str = "rowwise") -> boo
     )
 
 
+def dequantize_fp8_slice(
+    fw: FrozenFP8Weight, w_slice: torch.Tensor, offset: int, n_rows: int, out_dtype: torch.dtype
+) -> torch.Tensor:
+    """Dequantize a ``[n_rows, K]`` ``float8_e4m3fn`` slice of ``fw`` on ``w_slice.device`` (CUDA or CPU)."""
+    w_f32 = w_slice.to(torch.float32)
+    if fw.mode == "rowwise":
+        scale = fw.scales[0, offset : offset + n_rows].to(device=w_slice.device, dtype=torch.float32).unsqueeze(1)
+        return (w_f32 * scale).to(out_dtype)
+    # block128: scales has shape [ceil(N/128), ceil(K/128)].
+    b_start = offset // FP8_BLOCK_SIZE
+    b_end = (offset + n_rows + FP8_BLOCK_SIZE - 1) // FP8_BLOCK_SIZE
+    k_cols = w_slice.shape[1]
+    blk_s = fw.scales[b_start:b_end].to(device=w_slice.device, dtype=torch.float32)
+    row_off = offset - b_start * FP8_BLOCK_SIZE
+    scale = blk_s.repeat_interleave(FP8_BLOCK_SIZE, dim=0)[row_off : row_off + n_rows]
+    scale = scale.repeat_interleave(FP8_BLOCK_SIZE, dim=1)[:, :k_cols]
+    return (w_f32 * scale).to(out_dtype)
+
+
+def _install_fp8_fallback_guards(
+    holder: nn.Module,
+    fp8_attr: str,
+    fw: FrozenFP8Weight,
+    entries: list[tuple[nn.Linear, nn.Module | None, int, int]],
+) -> None:
+    """Attach zero-hot-path-overhead dequantization guards to in-place quantized frozen ``nn.Linear`` layers.
+
+    Keeps ``type(base) is nn.Linear`` and ``_forward_hooks`` empty so fused cuBLASLt FP8 fast paths and CUDA Graphs
+    run unchanged, while making eager fallbacks (forward/pre-forward hooks, ``disable_adapter()``, multi-adapter,
+    ``lora_dropout.p == 1``, non-SiLU activation, ``.to("cpu")``), ``state_dict()`` exports, and PEFT ``merge()`` /
+    ``merge_and_unload()`` produce properly scaled ``orig_dtype`` tensors instead of failing on raw ``float8_e4m3fn``.
+    """
+    restored = False
+
+    def _restore_group() -> None:
+        nonlocal restored
+        if restored:
+            return
+        restored = True
+        for base_mod, lora_mod, off, n_r in entries:
+            if base_mod.weight.dtype == torch.float8_e4m3fn:
+                base_mod.weight.data = dequantize_fp8_slice(fw, base_mod.weight.data, off, n_r, fw.orig_dtype)
+            orig_fwd = getattr(base_mod, "_halo_fp8_orig_forward", None)
+            if orig_fwd is not None:
+                base_mod.forward = orig_fwd
+                delattr(base_mod, "_halo_fp8_orig_forward")
+            if hasattr(base_mod, "_halo_fp8_meta"):
+                delattr(base_mod, "_halo_fp8_meta")
+            if lora_mod is not None and hasattr(lora_mod, "_halo_fp8_orig_merge"):
+                lora_mod.merge = lora_mod._halo_fp8_orig_merge
+                delattr(lora_mod, "_halo_fp8_orig_merge")
+        if hasattr(holder, fp8_attr):
+            delattr(holder, fp8_attr)
+
+    for base_mod, lora_mod, off, n_r in entries:
+        base_mod._halo_fp8_meta = (fw, off, n_r)
+        if not hasattr(base_mod, "_halo_fp8_orig_forward"):
+            base_mod._halo_fp8_orig_forward = base_mod.forward
+
+        def _fp8_safe_forward(self: nn.Linear, inp: torch.Tensor) -> torch.Tensor:
+            w = self.weight
+            if w.dtype == torch.float8_e4m3fn:
+                meta = getattr(self, "_halo_fp8_meta", None)
+                if meta is not None:
+                    fw_m, off_m, n_m = meta
+                    w_deq = dequantize_fp8_slice(fw_m, w, off_m, n_m, inp.dtype)
+                    b = self.bias.to(inp.dtype) if self.bias is not None and self.bias.dtype != inp.dtype else self.bias
+                    return F.linear(inp, w_deq, b)
+            return F.linear(inp, w, self.bias)
+
+        base_mod.forward = types.MethodType(_fp8_safe_forward, base_mod)
+
+        if not getattr(base_mod, "_halo_fp8_sd_hook_installed", False):
+
+            def _sd_hook(module: nn.Module, state_dict: dict[str, torch.Tensor], prefix: str, local_metadata) -> None:
+                key = prefix + "weight"
+                t = state_dict.get(key)
+                if isinstance(t, torch.Tensor) and t.dtype == torch.float8_e4m3fn:
+                    meta = getattr(module, "_halo_fp8_meta", None)
+                    if meta is not None:
+                        fw_m, off_m, n_m = meta
+                        state_dict[key] = dequantize_fp8_slice(fw_m, t, off_m, n_m, fw_m.orig_dtype)
+
+            base_mod._register_state_dict_hook(_sd_hook)
+            base_mod._halo_fp8_sd_hook_installed = True
+
+        if lora_mod is not None and callable(getattr(lora_mod, "merge", None)):
+            orig_merge = getattr(lora_mod, "_halo_fp8_orig_merge", lora_mod.merge)
+            lora_mod._halo_fp8_orig_merge = orig_merge
+
+            def _make_safe_merge(fn):
+                @functools.wraps(fn)
+                def _safe_merge(*args, **kwargs):
+                    _restore_group()
+                    return fn(*args, **kwargs)
+
+                return _safe_merge
+
+            lora_mod.merge = _make_safe_merge(orig_merge)
+
+
 def _quantize_packed_base_weights(
     holder: nn.Module,
     fp8_attr: str,
@@ -887,10 +990,12 @@ def _quantize_packed_base_weights(
     weights: tuple[nn.Parameter, ...],
     *,
     mode: str = "rowwise",
+    modules: tuple[tuple[nn.Linear, nn.Module | None], ...] | None = None,
 ) -> tuple[bool, int]:
     """Quantize a group of frozen base weights (packed contiguously along dim 0) to FP8, re-point each
-    parameter's ``.data`` to its FP8 slice to free BF16 storage immediately, and attach ``FrozenFP8Weight`` on
-    ``holder.<fp8_attr>``. Returns ``(did_quantize, bytes_freed)``."""
+    parameter's ``.data`` to its FP8 slice to free BF16 storage immediately, attach ``FrozenFP8Weight`` on
+    ``holder.<fp8_attr>``, and (when ``modules`` is passed) install zero-overhead fallback/export/merge guards.
+    Returns ``(did_quantize, bytes_freed)``."""
     if not weights or not all(_is_quantizable_frozen_weight(w, mode) for w in weights):
         return False, 0
     if len(weights) == 1:
@@ -907,14 +1012,20 @@ def _quantize_packed_base_weights(
 
     fw = quantize_weight_rowwise_fp8(w_full) if mode == "rowwise" else quantize_weight_128x128_fp8(w_full)
     # Re-point each frozen base Parameter.data into the contiguous FP8 storage so BF16 storage is freed immediately!
+    entries: list[tuple[nn.Linear, nn.Module | None, int, int]] = []
     offset = 0
-    for w in weights:
+    for i, w in enumerate(weights):
         n = w.shape[0]
         w.data = fw.data[offset : offset + n]
+        if modules is not None:
+            base_mod, lora_mod = modules[i]
+            entries.append((base_mod, lora_mod, offset, n))
         offset += n
     if bf16_cache_attr and hasattr(holder, bf16_cache_attr):
         delattr(holder, bf16_cache_attr)
     setattr(holder, fp8_attr, fw)
+    if entries:
+        _install_fp8_fallback_guards(holder, fp8_attr, fw, entries)
 
     fp8_bytes = fw.data.numel() * fw.data.element_size() + fw.scales.numel() * fw.scales.element_size()
     if fw.bwd_data is not None:
@@ -960,9 +1071,12 @@ def quantize_muse_glimmer_frozen_weights(
         mlp = getattr(layer, "mlp", None)
         if attn is not None and not mlp_only:
             # Quantize packed QKVG if all 4 frozen weights are present and aligned.
-            q_base = getattr(getattr(attn, "q_proj", None), "base_layer", None)
-            k_base = getattr(getattr(attn, "k_proj", None), "base_layer", None)
-            v_base = getattr(getattr(attn, "v_proj", None), "base_layer", None)
+            q_proj = getattr(attn, "q_proj", None)
+            k_proj = getattr(attn, "k_proj", None)
+            v_proj = getattr(attn, "v_proj", None)
+            q_base = getattr(q_proj, "base_layer", None)
+            k_base = getattr(k_proj, "base_layer", None)
+            v_base = getattr(v_proj, "base_layer", None)
             g_mod = getattr(attn, "gate_proj", None)
             if (
                 q_base is not None
@@ -978,6 +1092,7 @@ def quantize_muse_glimmer_frozen_weights(
                     "_halo_w_qkvg",
                     (q_base.weight, k_base.weight, v_base.weight, g_mod.weight),
                     mode=eff_mode,
+                    modules=((q_base, q_proj), (k_base, k_proj), (v_base, v_proj), (g_mod, None)),
                 )
                 if did_q:
                     quantized += 1
@@ -986,18 +1101,30 @@ def quantize_muse_glimmer_frozen_weights(
             o_base = getattr(o_proj, "base_layer", None)
             if o_proj is not None and o_base is not None:
                 did_q, freed = _quantize_packed_base_weights(
-                    o_proj, "_halo_fp8_w_base", None, (o_base.weight,), mode=eff_mode
+                    o_proj,
+                    "_halo_fp8_w_base",
+                    None,
+                    (o_base.weight,),
+                    mode=eff_mode,
+                    modules=((o_base, o_proj),),
                 )
                 if did_q:
                     quantized += 1
                     bytes_freed += freed
 
         if mlp is not None:
-            g_base = getattr(getattr(mlp, "gate_proj", None), "base_layer", None)
-            u_base = getattr(getattr(mlp, "up_proj", None), "base_layer", None)
+            g_proj = getattr(mlp, "gate_proj", None)
+            u_proj = getattr(mlp, "up_proj", None)
+            g_base = getattr(g_proj, "base_layer", None)
+            u_base = getattr(u_proj, "base_layer", None)
             if g_base is not None and u_base is not None:
                 did_q, freed = _quantize_packed_base_weights(
-                    mlp, "_halo_fp8_w_gate_up", "_halo_w_gate_up", (g_base.weight, u_base.weight), mode=eff_mode
+                    mlp,
+                    "_halo_fp8_w_gate_up",
+                    "_halo_w_gate_up",
+                    (g_base.weight, u_base.weight),
+                    mode=eff_mode,
+                    modules=((g_base, g_proj), (u_base, u_proj)),
                 )
                 if did_q:
                     quantized += 1
@@ -1006,7 +1133,12 @@ def quantize_muse_glimmer_frozen_weights(
             d_base = getattr(d_proj, "base_layer", None)
             if d_proj is not None and d_base is not None:
                 did_q, freed = _quantize_packed_base_weights(
-                    d_proj, "_halo_fp8_w_base", None, (d_base.weight,), mode=eff_mode
+                    d_proj,
+                    "_halo_fp8_w_base",
+                    None,
+                    (d_base.weight,),
+                    mode=eff_mode,
+                    modules=((d_base, d_proj),),
                 )
                 if did_q:
                     quantized += 1

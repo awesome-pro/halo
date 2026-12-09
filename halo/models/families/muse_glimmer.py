@@ -906,8 +906,9 @@ def warm_muse_glimmer_kernels(model: nn.Module) -> None:
 
 
 def prepare_muse_glimmer_for_training(model: nn.Module, *, offload_vision: bool = True) -> None:
-    """Post-wrap setup for Muse Glimmer: pre-pack frozen LoRA base projections, optionally quantize interior
-    frozen base weights to 128x128 FP8 (when ``HALO_MUSE_FP8_BASE=1``), and offload unused frozen vision."""
+    """Post-wrap setup for Muse Glimmer: pre-pack frozen LoRA base projections, quantize interior frozen MLP
+    base weights to rowwise FP8 by default on SM90+ (override with ``HALO_MUSE_FP8_BASE=0``), and offload unused
+    frozen vision."""
     pack_muse_glimmer_lora_weights(model)
     if fp8_base_enabled():
         quantize_muse_glimmer_frozen_weights(model)
