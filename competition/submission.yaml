@@ -58,7 +58,7 @@ result:
   repeats: 3
   seed: 42
   conditions: >-
-    Unified single-load halo:vllm-0.32.0 evaluation on Modal 1x NVIDIA B200 (192 GiB HBM3e, temperature=0.6,
+    Unified single-load halo:vllm-0.32.0 evaluation on Modal 1x NVIDIA B200 (180 GiB / 192 GB HBM3e, temperature=0.6,
     top_p=0.95, seeds 42/43/44, max_tokens=2048 plus 4096/8192 sweeps and Base high@4096, exact Harmony template
     jinja-templates/gpt-oss/gpt-oss-harmony.jinja, zero external API keys, 10,000-resample paired task bootstrap
     95% CIs and two-sided paired sign-flip permutation p-values across 14,400 verified evaluation rollouts
@@ -87,8 +87,8 @@ result:
     Per-domain combined200 (Base medium -> Arm B R3 medium): py_algo 76.67% -> 88.67% (775.5 -> 149.2 tok, -80.8%),
     sql_analytics 61.33% -> 84.67% (936.4 -> 289.5 tok, -69.1%), or_constraints 31.33% -> 54.67% (1,763.9 ->
     1,367.9 tok, trunc 66.7% -> 36.0%), json_policy 80.67% -> 74.00% (980.4 -> 570.3 tok, trunc 11.3% -> 0.7%).
-    Zero-shot effort-low Pareto gain: Arm B R3 (low) beats Base (medium) on combined200 (69.00% vs 62.50%,
-    +6.50 pp) at -77.7% analysis tokens (248.1 vs 1,114.1, 4.49x fewer tokens, 0.3% trunc).
+    Zero-shot effort-low Pareto gain: Arm B R3 (low) vs Base (medium) on combined200 is 69.00% vs 62.50%
+    (+6.50 pp, accuracy p=0.0742 n.s.) at -77.7% analysis tokens (248.1 vs 1,114.1, 4.49x fewer tokens, p=0.0001, 0.3% trunc).
     Relaxed Token-Budget Frontier (medium@4096 and medium@8192, max_model_len=10240, 3 seeds = 3,840 extra
     rollouts -> 14,400 total; budget_sweep_4k8k_report.json):
     At 4,096 tokens: combined200 Base=70.00% (1,412.0 tok, 15.0% trunc) vs Arm B R3=79.17% (+9.17 pp,
@@ -131,8 +131,7 @@ finetune:
   command: 'OUT_ROOT=checkpoints/ft-gpt-oss ROLL_ROOT=rollouts/ft-gpt-oss FT_GPT_OSS_ISOLATION=bwrap VLLM_IMAGE_EXEC="docker run --rm --gpus all -v $PWD:/workspace -w /workspace -e FT_GPT_OSS_ISOLATION=bwrap public.ecr.aws/whitecircle/halo:vllm-0.32.0" TRAIN_IMAGE_EXEC="docker run --rm --gpus all --ipc=host -v $PWD:/workspace -w /workspace public.ecr.aws/whitecircle/halo:blackwell-1.3.0" bash projects/ft_gpt_oss/run_iterative_pipeline.sh --round all --phase all'
   dataset: "abhinandanbuilds/ft-gpt-oss-harmony-verify"
   dataset_code: "projects/ft_gpt_oss/build_dataset.py"
-  generated_with:
-    - "deterministic Python procedural generators (SQLite, Decimal ledger, subprocess Python unit tests, exact DP/BnB OR solvers) — zero LLM synthetic teachers"
+  generated_with: []
   eval_command: "FT_GPT_OSS_ISOLATION=bwrap python3 projects/ft_gpt_oss/run_unified_eval.py --model abhinandanbuilds/gpt-oss-20b-harmony-concise-grpo --tag arm_b_r3 --efforts medium,low --seeds 42,43,44 --max-model-len 6144 --out-dir eval_out"
   eval_data: "projects/ft_gpt_oss/data/dev.jsonl"
   post: ""
@@ -145,10 +144,12 @@ partner:
   used: >-
     modal: orchestrated the entire iterative post-training and evaluation pipeline via
     projects/ft_gpt_oss/modal_orchestrator.py and projects/ft_gpt_oss/run_iterative_pipeline.sh on a single
-    serverless NVIDIA B200 (192 GiB) sharing one Modal Volume (halo-ft-gpt-oss-vol) across two official stock
+    serverless NVIDIA B200 (180 GiB / 192 GB) sharing one Modal Volume (halo-ft-gpt-oss-vol) across two official stock
     Halo container images — Modal Sandbox running public.ecr.aws/whitecircle/halo:vllm-0.32.0 (with bwrap
-    isolation) for 25k-35k tok/s on-policy Harmony rollout collection (12,800 on-policy training rollouts across
-    3 iterative rounds) and unified 3-seed evaluation (14,400 verified evaluation rollouts: 10,560 across 2K +
+    isolation) for 25k-35k tok/s on-policy Harmony rollout collection (12,800 scored arm-round training rollouts =
+    5 x 2,560 across Arm A R1/R2 + Arm B R1/R2/R3, from 4 x 2,560 = 10,240 unique vLLM generation passes since
+    Round-1 Base's 2,560 rollouts are dual-scored via --arm both; 3 x 2,560 = 7,680 for shipped Arm B R1-R3 alone)
+    and unified 3-seed evaluation (14,400 verified evaluation rollouts: 10,560 across 2K +
     high@4096 and 3,840 across the 4K/8K budget sweep, plus 340 4-pillar Hard GenCap items), and Modal Functions
     running public.ecr.aws/whitecircle/halo:blackwell-1.3.0 for Halo Offline GRPO training with FlashAttention-4,
     live frozen attention sinks, and auto-merged grouped MoE + attention LoRA checkpoints — completing the full
@@ -179,15 +180,31 @@ agents:
 notes: >-
   Complete 3-round Iterative Offline GRPO experiment on unsloth/gpt-oss-20b-BF16 with zero Halo core edits.
   Runtime & container handoff: run.command / finetune.command runs the full 3-round training pipeline in ~45 min
-  on 1x B200 via host-orchestrated two-container handoff (public.ecr.aws/whitecircle/halo:vllm-0.32.0 with
-  FT_GPT_OSS_ISOLATION=bwrap for data + rollouts and public.ecr.aws/whitecircle/halo:blackwell-1.3.0 for Offline
-  GRPO training, sharing $PWD:/workspace; append --dry-run to inspect). finetune.eval_command runs inside
+  on 1x B200 (180 GiB / 192 GB VRAM) via host-orchestrated two-container handoff
+  (public.ecr.aws/whitecircle/halo:vllm-0.32.0 with FT_GPT_OSS_ISOLATION=bwrap for data + rollouts and
+  public.ecr.aws/whitecircle/halo:blackwell-1.3.0 for Offline GRPO training, sharing $PWD:/workspace; append
+  --dry-run to inspect). In environments without host `docker`, invoke `bash projects/ft_gpt_oss/run_iterative_pipeline.sh
+  --round {1|2|3} --phase {data|rollout|train}` directly inside each respective container (with empty
+  VLLM_IMAGE_EXEC / TRAIN_IMAGE_EXEC) over a shared volume; at train time the script copies
+  `projects/ft_gpt_oss/configs/offline_grpo_gptoss.yaml` and overrides `dataset`, `output_dir`, `model_name_or_path`,
+  `learning_rate`, and `kl_beta` per round. finetune.eval_command runs inside
   public.ecr.aws/whitecircle/halo:vllm-0.32.0 in ~4 min on 1x B200 (zero API keys, FT_GPT_OSS_ISOLATION=bwrap)
-  and supports --model, --seeds, --efforts, and --eval-data overrides.
+  and supports --model, --seeds, --efforts, and --eval-data overrides. Eval data scope: `finetune.eval_data`
+  points to `dev.jsonl` (120 tasks), paired with `extra.fresh_unseen_eval_data` (`fresh_unseen.jsonl`, 80 tasks)
+  inside `run_unified_eval.py` for the headline `combined200` metric (200 tasks x 3 seeds = 600 rollouts).
+  Data generation: `finetune.generated_with` is `[]` because zero external LLM synthetic teachers were used —
+  all 640 tasks come from 100% deterministic Python procedural generators (SQLite, Decimal ledger, bwrap-isolated
+  Python unit tests, exact DP/BnB OR solvers) in `projects/ft_gpt_oss/build_dataset.py` and `domains.py`.
+  Rollout itemization: 12,800 scored arm-round training rollouts = 5 x 2,560 (Arm A R1 & R2 + Arm B R1, R2 & R3),
+  from 4 x 2,560 = 10,240 unique vLLM passes (Round-1 Base's 2,560 rollouts are dual-scored via `--arm both` for
+  Arm A R1 and Arm B R1; 3 x 2,560 = 7,680 for shipped Arm B R1-R3 alone).
+  Hard GenCap reproduction: `projects/ft_gpt_oss/eval_general_capability_hard.py` (using standalone bundled
+  `projects/ft_gpt_oss/gencap_hard_suite.py`, defaulting to offline `embedded_hard_math_50` + 40 IFEval + 40
+  STEM/CS MCQA + 40 8-tool items = exact 170 tasks in `competition/artifacts/general_cap_hard_170.json`).
   Dataset splits are 100% deterministic, locally verifiable with zero API keys, and verified for 640/640 reference
   pass, 0/640 dummy pass, 0% prompt overlap across all splits, and 0% family overlap into fresh_unseen and
   ood_retention:
-  train.jsonl (320 rows, sha256=d85dd2d44996d3dcb0d99203053e8bf0ba9e46f4c225be4cd89a27baad27ad4),
+  train.jsonl (320 rows, sha256=d85dd2d44996d3dcb0d992003053e8bf0ba9e46f4c225be4cd89a27baad27ad4),
   dev.jsonl (120 rows, sha256=2ab56d676d58b1118fbfd61e891bf74c53a59af038c87ff10783dce9e648915b),
   fresh_unseen.jsonl (80 rows, sha256=d57267b7e2e9409f0022c44c4f628d2664804d1f8a6b1d373279fdc403469d1e),
   ood_retention.jsonl (120 rows, sha256=89a670ff60a8ca65ceede25cef45cc0a351f704abcdbe7620013a4959e8ef6a6).
@@ -227,3 +244,4 @@ extra:
   verifier_module: "projects/ft_gpt_oss/verifier.py"
   rollout_collector: "projects/ft_gpt_oss/rollout_and_eval.py"
   modal_orchestrator: "projects/ft_gpt_oss/modal_orchestrator.py"
+  general_capability_hard_eval: "projects/ft_gpt_oss/eval_general_capability_hard.py"

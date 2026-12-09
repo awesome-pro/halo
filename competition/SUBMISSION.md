@@ -37,7 +37,7 @@ Two distinct effects are separated explicitly below: **(a) token compression & t
 
 - **Headline vs Base (`Arm B R3 (med)` vs `Base (med)`):** `combined200` **`+13.00 pp`** (`62.50% -> 75.50%`, `p = 0.0001`), **`-46.7%`** mean analysis tokens (`1,114.1 -> 594.2`, median **`-60.5%`**, `p = 0.0001`), **`-15.17 pp`** truncation (`24.3% -> 9.2%`, `p = 0.0001`); `dev120` **`+17.50 pp`** (`60.00% -> 77.50%`, `p = 0.0001`, `-44.1%` tok); unseen `fresh80` **`+6.25 pp`** (`66.25% -> 72.50%`, `p = 0.2252`), **`-49.9%`** tokens (`1,250.1 -> 626.8`, `p = 0.0001`), **`-20.00 pp`** truncation (`27.1% -> 7.1%`, `p = 0.0001`); unseen `ood120` **`99.44%`** (`358/360`, `+0.28 pp`, `p = 1.0000`) with **`-29.0%`** zero-shot OOD token reduction (`578.4 -> 410.8`, `p = 0.0001`, `0.0%` trunc).
 - **Direct Causal Isolation vs Matched Accuracy-Only (`Arm A R2`):** At matched 2 rounds, `Arm B R2` matches/exceeds `Arm A R2` (`72.00%` vs `70.00%`, `p = 0.3124`) while slashing tokens **`-30.2%`** (`p = 0.0001`) and truncation **`-6.00 pp`** (`p = 0.0001`), maintaining `fresh80` parity (`70.00%`) at **`-30.7%`** tokens (`p = 0.0001`) and cutting `ood120` tokens **`-18.9%`** (`p = 0.0001`). At Round 3, `Arm B R3 (med)` beats `Arm A R2` by **`+5.50 pp`** (`p = 0.0129`) at **`-41.4%`** tokens (`p = 0.0001`) and **`-10.00 pp`** truncation (`p = 0.0001`).
-- **Zero-Shot Effort-Low Frontier Dominance:** `Arm B R3 (low)` beats `Base (medium)` on `combined200` (`69.00%` vs `62.50%`, `+6.50 pp`) using **`4.49x` fewer analysis tokens** (`248.1` vs `1,114.1`, `-77.7%`, `p = 0.0001`) and `0.3%` truncation.
+- **Zero-Shot Effort-Low Frontier Dominance:** `Arm B R3 (low)` vs `Base (medium)` on `combined200` achieves `69.00%` vs `62.50%` (`+6.50 pp`, accuracy **`p = 0.0742` n.s.**) using **`4.49x` fewer analysis tokens** (`248.1` vs `1,114.1`, `-77.7%`, token **`p = 0.0001`**) and `0.3%` truncation.
 
 ### Relaxed Token-Budget Frontier (`medium` at `2,048` vs `4,096` vs `8,192`, `budget_sweep_4k8k_report.json`)
 
@@ -56,13 +56,13 @@ Key takeaway: even at `4,096` tokens `Arm B R3` still beats `Base` by `+9.17 pp`
 | Domain | `Base (med)` Acc / Tok (Trunc) | `Arm A R2 (med)` Acc / Tok (Trunc) | `Arm B R3 (med)` Acc / Tok (Trunc) | Delta vs `Base (med)` |
 |---|---|---|---|---|
 | **`py_algo`** | `76.67%` / `775.5` (`11.3%`) | `84.00%` / `558.4` (`2.7%`) | **`88.67%`** / **`149.2`** (**`0.0%`**) | **`+12.00 pp`**, **`-80.8%` tok (`5.2x`)** |
-| **`sql_analytics`** | `61.33%` / `936.4` (`8.0%`) | `79.33%` / `849.7` (`3.3%`) | **`84.67%`** / **`289.5`** (**`0.0%`**) | **`+23.34 pp`**, **`-69.1%` tok (`3.2x`)** |
-| **`or_constraints`** | `31.33%` / `1,763.9` (`66.7%`) | `32.67%` / `1,724.6` (`65.3%`) | **`54.67%`** / **`1,367.9`** (**`36.0%`**) | **`+23.34 pp`**, **`-22.5%` tok**, `-30.7 pp` trunc |
-| **`json_policy`** | `80.67%` / `980.4` (`11.3%`) | **`84.00%`** / `922.8` (`5.3%`) | `74.00%` / `570.3` (`0.7%`) | `-6.67 pp`, `-41.8%` tok, `-10.6 pp` trunc |
+| **`sql_analytics`** | `61.33%` / `936.4` (`8.0%`) | `79.33%` / `849.7` (`3.3%`) | **`84.67%`** / **`289.5`** (**`0.0%`**) | **`+23.33 pp`**, **`-69.1%` tok (`3.2x`)** |
+| **`or_constraints`** | `31.33%` / `1,763.9` (`66.7%`) | `32.67%` / `1,724.6` (`65.3%`) | **`54.67%`** / **`1,367.9`** (**`36.0%`**) | **`+23.33 pp`**, **`-22.5%` tok**, `-30.67 pp` trunc |
+| **`json_policy`** | `80.67%` / `980.4` (`11.3%`) | **`84.00%`** / `922.8` (`5.3%`) | `74.00%` / `570.3` (`0.7%`) | `-6.67 pp`, `-41.8%` tok, `-10.67 pp` trunc |
 
 ### 4-Pillar Hard General Capability Retention (`n = 170`, Greedy `medium @ 2048`, Zero-Shot)
 
-Evaluated in stock `halo:vllm-0.32.0` (`competition/artifacts/general_cap_hard_170.json`) across all four general-capability pillars — **Math**, **General Knowledge**, **Tool Use**, and **Instruction Following** (`McNemar` exact two-sided test for accuracy; `B = 10,000` paired sign-flip permutation test for analysis tokens):
+Evaluated in stock `halo:vllm-0.32.0` (`projects/ft_gpt_oss/eval_general_capability_hard.py` + `gencap_hard_suite.py`; artifact `competition/artifacts/general_cap_hard_170.json`) across all four general-capability pillars — **Math**, **General Knowledge**, **Tool Use**, and **Instruction Following** (`McNemar` exact two-sided test for accuracy; `B = 10,000` paired sign-flip permutation test for analysis tokens):
 
 | General Capability Pillar | `Base (med)` Pass (`Trunc`) | `Arm B R3 (med)` Pass (`Trunc`) | Acc Delta (`McNemar p`) | `analysis` Tok (`Base -> Arm B R3`) |
 |---|---:|---:|---:|---:|
@@ -93,18 +93,32 @@ bash projects/ft_gpt_oss/run_iterative_pipeline.sh --round all --phase all
 FT_GPT_OSS_ISOLATION=bwrap python3 projects/ft_gpt_oss/run_unified_eval.py \
   --model abhinandanbuilds/gpt-oss-20b-harmony-concise-grpo \
   --tag arm_b_r3 --efforts medium,low --seeds 42,43,44 --max-model-len 6144 --out-dir eval_out
+
+# 4. Reproduce the 170-item 4-pillar Hard General Capability evaluation inside halo:vllm-0.32.0
+python3 projects/ft_gpt_oss/eval_general_capability_hard.py \
+  --harmony-jinja jinja-templates/gpt-oss/gpt-oss-harmony.jinja \
+  --effort medium --max-tokens 2048 --out general_cap_hard_170.json
 ```
 
-Needs `1x NVIDIA B200` (`192 GiB`, `~45` minutes for the full 3-round Iterative Offline GRPO training pipeline across `halo:vllm-0.32.0` and `halo:blackwell-1.3.0`; `~4` minutes for unified 3-seed evaluation inside `halo:vllm-0.32.0`). On restricted Docker hosts needing user namespaces for `bwrap`, pass `--security-opt apparmor=unconfined` (or set `FT_GPT_OSS_ISOLATION=auto` for the secret-stripped subprocess fallback).
+Needs `1x NVIDIA B200` (`180 GiB (192 GB)`, `~45` minutes for the full 3-round Iterative Offline GRPO training pipeline across `halo:vllm-0.32.0` and `halo:blackwell-1.3.0`; `~4` minutes for unified 3-seed evaluation inside `halo:vllm-0.32.0`). In environments without host `docker`, run `bash projects/ft_gpt_oss/run_iterative_pipeline.sh --round {1|2|3} --phase {data|rollout|train}` directly inside each respective container over a shared volume (at train time the script copies `configs/offline_grpo_gptoss.yaml` and overrides `dataset`, `output_dir`, `model_name_or_path`, `learning_rate`, and `kl_beta` per round). On restricted Docker hosts needing user namespaces for `bwrap`, pass `--security-opt apparmor=unconfined` (or set `FT_GPT_OSS_ISOLATION=auto` for the secret-stripped subprocess fallback).
 
 ## Platforms used
 
-- **Modal (`modal`):** Orchestrated the entire iterative post-training and evaluation pipeline via [`projects/ft_gpt_oss/modal_orchestrator.py`](https://github.com/awesome-pro/halo/blob/ft-gpt-oss/projects/ft_gpt_oss/modal_orchestrator.py) and [`projects/ft_gpt_oss/run_iterative_pipeline.sh`](https://github.com/awesome-pro/halo/blob/ft-gpt-oss/projects/ft_gpt_oss/run_iterative_pipeline.sh) on a single serverless NVIDIA B200 (`192 GiB`) sharing one persistent Modal Volume (`halo-ft-gpt-oss-vol`) across two official stock Halo images — `modal.Sandbox` running `public.ecr.aws/whitecircle/halo:vllm-0.32.0` (`25k–35k` tok/s with `bwrap` isolation across `12,800` on-policy training rollouts over 3 iterative rounds, `14,400` verified evaluation rollouts [`10,560` across 2K + `high@4096` and `3,840` across the 4K/8K budget sweep], and `340` 4-pillar Hard GenCap items) and `modal.Function` running `public.ecr.aws/whitecircle/halo:blackwell-1.3.0` for Halo Offline GRPO with FlashAttention-4 and live frozen attention sinks — completing the full multi-arm research program end-to-end in `~3.0` B200 GPU-hours (`~$19` total Modal spend).
+- **Modal (`modal`):** Orchestrated the entire iterative post-training and evaluation pipeline via [`projects/ft_gpt_oss/modal_orchestrator.py`](https://github.com/awesome-pro/halo/blob/ft-gpt-oss/projects/ft_gpt_oss/modal_orchestrator.py) and [`projects/ft_gpt_oss/run_iterative_pipeline.sh`](https://github.com/awesome-pro/halo/blob/ft-gpt-oss/projects/ft_gpt_oss/run_iterative_pipeline.sh) on a single serverless NVIDIA B200 (`180 GiB (192 GB)`) sharing one persistent Modal Volume (`halo-ft-gpt-oss-vol`) across two official stock Halo images — `modal.Sandbox` running `public.ecr.aws/whitecircle/halo:vllm-0.32.0` (`25k–35k` tok/s with `bwrap` isolation across `12,800` scored arm-round training rollouts [`5 × 2,560`: Arm A R1/R2 + Arm B R1/R2/R3, from `4 × 2,560 = 10,240` unique vLLM passes since R1 Base is dual-scored via `--arm both`; `3 × 2,560 = 7,680` for shipped Arm B R1–R3], `14,400` verified evaluation rollouts [`10,560` across 2K + `high@4096` and `3,840` across the 4K/8K budget sweep], and `340` 4-pillar Hard GenCap items) and `modal.Function` running `public.ecr.aws/whitecircle/halo:blackwell-1.3.0` for Halo Offline GRPO with FlashAttention-4 and live frozen attention sinks — completing the full multi-arm research program end-to-end in `~3.0` B200 GPU-hours (`~$19` total Modal spend).
 - **Hugging Face Hub:** Hosting merged BF16 checkpoint (`abhinandanbuilds/gpt-oss-20b-harmony-concise-grpo`) and deterministic benchmark dataset (`abhinandanbuilds/ft-gpt-oss-harmony-verify`).
 
 ## What it builds on
 
 - White Circle Halo Offline GRPO and GPT-OSS Cookbook (`agent-docs/models/gpt-oss.md`, `agent-docs/training-methods/grpo/offline.md`) on stock Halo 1.3.0 (`db5cca3f2f529557a50dc9c76d116469dfbbdb32`) and `unsloth/gpt-oss-20b-BF16` with zero Halo core edits.
+
+## Third-party materials
+
+| Material / Component | Identifier / Version | Role | License |
+|---|---|---|---|
+| Base model | `unsloth/gpt-oss-20b-BF16` | Base model weights | Apache-2.0 |
+| Framework & images | `whitecircle/halo` `1.3.0` (`db5cca3f2f529557a50dc9c76d116469dfbbdb32`), `halo:blackwell-1.3.0`, `halo:vllm-0.32.0` | Unmodified Offline GRPO training & vLLM serving | Halo License (Apache-2.0 + White Circle Supplemental Terms) |
+| Procedural benchmark & verifiers | `HarmonyBench-Verify` (`abhinandanbuilds/ft-gpt-oss-harmony-verify`, `projects/ft_gpt_oss/{domains,verifier,build_dataset}.py`) | 640 deterministic tasks & local verifiers (zero external LLM teachers) | Apache-2.0 |
+| 170-item Hard GenCap evaluator | `projects/ft_gpt_oss/eval_general_capability_hard.py` + `projects/ft_gpt_oss/gencap_hard_suite.py` | Zero-shot 4-pillar general capability check (`embedded_hard_math_50` offline math + 40 stacked IFEval-style + 40 STEM/CS MCQA + 40 8-tool calling, adapted from our shared `ft-gemma` suite; exact 170 task IDs matching `general_cap_hard_170.json`) | Apache-2.0 |
 
 ## Limits
 
