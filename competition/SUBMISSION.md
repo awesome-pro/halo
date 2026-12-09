@@ -6,7 +6,7 @@ update this file in the same commit as the manifest, and state no number here th
 ## Track
 
 - Track: `opt-mistral`
-- Model: `mistralai/Mistral-Small-4-119B-2603` (pinned HF rev `a11f36bebf70`, Apache-2.0)
+- Model: `mistralai/Mistral-Small-4-119B-2603` (pinned HF rev `a11f36bebf709121056b1dbcc943d1c6afbe494d`, Apache-2.0 — Hub default has since moved; retain pinned rev)
 - Category (optimization tracks): `data-processing`
 - Reference row (optimization tracks): `mistral-small-4-data-processing-cpu16`
 - Best-use tracks: none
@@ -26,7 +26,7 @@ All C99 code lives in a single self-contained module (`halo/data/pipeline/_nativ
 
 ## Result
 
-**BOTH** reference rows were measured on the **exact same commit (`7b47f83a72fa701fa03a7f27ab9983a5d1500bdf`)** and **exact same dedicated 16-vCPU NVIDIA Brev `1× NVIDIA H200 SXM` node** (`run.hardware: "H200"`) inside stock `public.ecr.aws/whitecircle/halo:hopper-1.3.0` via `compare.py run ... --base db5cca3f2f529557a50dc9c76d116469dfbbdb32 --repeats 3` (cold whole-sample runs, 1 warm-up + 3 interleaved repeats per side):
+**BOTH** reference rows were measured **CPU-only (16 pinned CPUs, zero GPU compute)** on the **exact same commit (`7b47f83a72fa701fa03a7f27ab9983a5d1500bdf`)** and **exact same dedicated 16-vCPU NVIDIA Brev `1× NVIDIA H200 SXM` node** (`run.hardware: ""` left empty for CPU-only rows per the live Discord FAQ, keeping `run.gpus: 1` per `README.md`) inside stock `public.ecr.aws/whitecircle/halo:hopper-1.3.0` via `compare.py run ... --base db5cca3f2f529557a50dc9c76d116469dfbbdb32 --repeats 3` (cold whole-sample runs, 1 warm-up + 3 interleaved repeats per side). Per live competition scoring rules (Discord FAQ), judges convert a category row speedup `s` into an end-to-end training-run gain via `1 / (1 - p + p / s)` using the phase share `p` measured on the base SFT run, and CPU-only entries that do not modify the GPU training step loop are capped at `85 / 100` points:
 
 - **Main declared row — `mistral-small-4-data-processing-cpu16` (`wall_seconds = 397.0 s`, `noise_margin = 5.65%`):**
   - Active clock: `2,137.8` → **`35,335.7` rows/s** (**`16.5293×`**, `+1,552.93%`; peak repeat `35,625.2 rows/s`; `46.78 s → 2.83 s`).
@@ -51,11 +51,11 @@ Artifacts: `competition/artifacts/mistral-small-4-data-processing-cpu16.json`, `
 python scripts/benchmarks/reference/compare.py measure mistral-small-4-data-processing-cpu16
 ```
 
-CPU-only row executed on a dedicated `1× NVIDIA H200 SXM` node (`run.hardware: "H200"`, per `README.md`); requires 16 usable CPU cores (~3 min cold incl. FineWeb-Edu sample download/prep; ~1 min warm per `measure` launch).
+CPU-only row measured on 16 pinned CPUs of a dedicated `1× NVIDIA H200 SXM` node (`run.hardware: ""` per the live Discord FAQ for CPU-only rows; `README.md:185` notes the host machine GPU type `H200`); requires 16 usable CPU cores and pinned tokenizer rev `a11f36bebf709121056b1dbcc943d1c6afbe494d` (selected automatically by `rows.yaml`; the Hub default revision has since moved). Expect ~3 min cold incl. FineWeb-Edu sample download/prep (~1 min warm per `measure` launch).
 
 ## What it builds on & third-party materials
 
-Nothing beyond Halo at `base_commit` (`db5cca3f2f529557a50dc9c76d116469dfbbdb32`). Reference materials: `mistralai/Mistral-Small-4-119B-2603` (pinned HF rev `a11f36bebf70`, Apache-2.0) and `HuggingFaceFW/fineweb-edu` (`sample-10BT`, ODC-By 1.0).
+Nothing beyond Halo at `base_commit` (`db5cca3f2f529557a50dc9c76d116469dfbbdb32`). Reference materials: `mistralai/Mistral-Small-4-119B-2603` (pinned HF rev `a11f36bebf709121056b1dbcc943d1c6afbe494d`, Apache-2.0) and `HuggingFaceFW/fineweb-edu` (`sample-10BT`, ODC-By 1.0).
 
 ## Platforms used
 
@@ -69,7 +69,7 @@ Nothing beyond Halo at `base_commit` (`db5cca3f2f529557a50dc9c76d116469dfbbdb32`
 
 ## Limits
 
-The C99 kernels compile on Linux when `gcc`/`cc` is available (`< 0.5 s` cold compile in an isolated temp directory removed immediately after `dlopen`; `HALO_DISABLE_NATIVE_DATA=1` forces the Python/PyArrow/Rust fallback). Read-only container / `noexec /tmp` environments (`docker run --read-only --tmpfs /tmp` without `:exec`) are handled in `7b47f83a` by `_load_shared_library()` (`halo/data/pipeline/_native_data.py`): direct `ctypes.CDLL(so_path)` → anonymous in-memory `os.memfd_create` (`/proc/self/fd/<fd>`) → self-deleting `TemporaryDirectory` on an alternate writable mount (`HALO_DATA_ROOT`, `HF_HOME`, `XDG_CACHE_HOME`, `~`, `/dev/shm`), unlinked immediately (zero persistent cache). Every stage falls back safely to Python/PyArrow/Rust only if `gcc`/`cc` is absent, `HALO_DISABLE_NATIVE_DATA=1` is set, or all executable load paths fail. Observed relative speedup varies across hosts with base single-thread CPU clock and filesystem write throughput (`16.5293×` DP on Brev H200 node vs `11.9957×` on Nebius B200 node vs `4.5043×` on gVisor-throttled Modal virtual FS). The C99 ByteLevel-BPE scanner activates only for probe-verified Mistral/Nemotron, o200k (GPT-OSS / Inkling-2), and Qwen3 fast tokenizers without normalizers beyond NFC; other fast tokenizers (such as Gemma 4) fall back to batched Rust `encode_batch_fast` into `int32` Arrow, and slow/custom tokenizers fall back to single-string `__call__`. The parallel Parquet reader handles flat non-null `UNCOMPRESSED`/`SNAPPY` `BYTE_ARRAY` string/binary columns and delegates all other schemas/encodings to `pyarrow.parquet.read_table`. Chat and VLM tokenization paths are unchanged.
+The C99 kernels compile on Linux when `gcc`/`cc` is available (`< 0.5 s` cold compile in an isolated temp directory removed immediately after `dlopen`; `HALO_DISABLE_NATIVE_DATA=1` forces the Python/PyArrow/Rust fallback). Read-only container / `noexec /tmp` environments (`docker run --read-only --tmpfs /tmp` without `:exec`) are handled in `7b47f83a` by `_load_shared_library()` (`halo/data/pipeline/_native_data.py`): direct `ctypes.CDLL(so_path)` → anonymous in-memory `os.memfd_create` (`/proc/self/fd/<fd>`) → self-deleting `TemporaryDirectory` on an alternate writable mount (`HALO_DATA_ROOT`, `HF_HOME`, `XDG_CACHE_HOME`, `~`, `/dev/shm`; deduplicated by filesystem device ID `st_dev`, which can skip an executable bind mount or second writable directory sharing `st_dev` with an already-rejected path), unlinked immediately (zero persistent cache). Every stage falls back safely to Python/PyArrow/Rust only if `gcc`/`cc` is absent, `HALO_DISABLE_NATIVE_DATA=1` is set, or all executable load paths fail (note: full Python fallback preserves bit-exact parity while losing the C99 speedup). Observed relative speedup varies across hosts with base single-thread CPU clock and filesystem write throughput (`16.5293×` DP on Brev H200 node vs `11.9957×` on Nebius B200 node vs `4.5043×` on gVisor-throttled Modal virtual FS). The C99 ByteLevel-BPE scanner activates only for probe-verified Mistral/Nemotron, o200k (GPT-OSS / Inkling-2), and Qwen3 fast tokenizers without normalizers beyond NFC; other fast tokenizers (such as Gemma 4) fall back to batched Rust `encode_batch_fast` into `int32` Arrow, and slow/custom tokenizers fall back to single-string `__call__`. The parallel Parquet reader handles flat non-null `UNCOMPRESSED`/`SNAPPY` `BYTE_ARRAY` string/binary columns and delegates all other schemas/encodings to `pyarrow.parquet.read_table`. Chat and VLM tokenization paths are unchanged.
 
 ## Acknowledgment
 
