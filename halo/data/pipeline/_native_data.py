@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from halo.env import env_flag
+from halo.env import env_flag, env_str
 from halo.log import info_logger
 
 logger = info_logger(__name__)
@@ -3350,6 +3350,66 @@ def _split_c_units() -> tuple[tuple[str, str], ...]:
     )
 
 
+def _load_shared_library(so_path: str, tmp_dir: str) -> ctypes.CDLL:
+    """Load a freshly compiled ``.so``, surviving ``noexec`` ``/tmp`` mounts (e.g. ``docker run --read-only --tmpfs /tmp``).
+
+    Tries: (1) direct ``ctypes.CDLL(so_path)`` (zero overhead on normal executable ``/tmp``);
+    (2) anonymous in-memory ``os.memfd_create`` → ``/proc/self/fd/<fd>`` (zero disk touch);
+    (3) a self-deleting ``TemporaryDirectory`` on an alternate writable mount (``HALO_DATA_ROOT``,
+    ``HF_HOME``, ``XDG_CACHE_HOME``, ``~``, ``/dev/shm``), immediately unlinked (zero persistent cache).
+    """
+    try:
+        return ctypes.CDLL(so_path)
+    except OSError as first_err:
+        with open(so_path, "rb") as fh:
+            so_bytes = fh.read()
+        if hasattr(os, "memfd_create"):
+            fd = -1
+            try:
+                fd = os.memfd_create("halo_native_data.so", 0)
+                view = memoryview(so_bytes)
+                written = 0
+                while written < len(view):
+                    written += os.write(fd, view[written:])
+                return ctypes.CDLL(f"/proc/self/fd/{fd}")
+            except OSError:
+                pass
+            finally:
+                if fd >= 0:
+                    os.close(fd)
+        try:
+            tmp_dev = os.stat(tmp_dir).st_dev
+        except OSError:
+            tmp_dev = None
+        candidates = [
+            env_str("HALO_DATA_ROOT"),
+            os.environ.get("HF_HOME"),
+            os.environ.get("XDG_CACHE_HOME"),
+            os.path.expanduser("~"),
+            "/dev/shm",
+        ]
+        seen_devs: set[int] = set() if tmp_dev is None else {tmp_dev}
+        for cand in candidates:
+            if not cand or not os.path.isdir(cand):
+                continue
+            try:
+                dev = os.stat(cand).st_dev
+            except OSError:
+                continue
+            if dev in seen_devs:
+                continue
+            seen_devs.add(dev)
+            try:
+                with tempfile.TemporaryDirectory(prefix="halo_native_", dir=cand) as exec_tmp:
+                    dst = os.path.join(exec_tmp, "halo_native_data.so")
+                    with open(dst, "wb") as out_fh:
+                        out_fh.write(so_bytes)
+                    return ctypes.CDLL(dst)
+            except OSError:
+                continue
+        raise first_err
+
+
 def get_native_lib() -> ctypes.CDLL | None:
     """Compile (once per process) and return the C99 acceleration library, or ``None`` if unavailable."""
     global _lib_loaded, _lib_instance
@@ -3402,7 +3462,7 @@ def get_native_lib() -> ctypes.CDLL | None:
                     check=True,
                     capture_output=True,
                 )
-                lib = ctypes.CDLL(so_path)
+                lib = _load_shared_library(so_path, tmp)
                 _configure_signatures(lib)
                 _lib_instance = lib
                 logger.info(
