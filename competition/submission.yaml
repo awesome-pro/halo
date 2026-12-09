@@ -26,8 +26,8 @@ description: >-
   per budget, exact two-sided task-level paired sign-flip permutation p-values + 10,000-resample cluster CIs,
   zero external teacher APIs): (1) Pure Offline GRPO from Base (Arm A) stalls on the cold-start truncation wall
   (16/90 surviving groups; 2.8% @ 4K, 28.7% @ 6K, 82.9% GenCap); (2) Aggressive 3-epoch short-CoT SFT (Arm B)
-  eliminates truncation (0.0%, 79.2% mamba_lcr_48 @ 4K in 339 tok) but over-compresses coding CoT to 111-350
-  chars (5.6% systems_code_24); (3) Calibrated 1.5-epoch Structured-CoT SFT (Arm B2) lifts 4K/6K to 30.1%/54.6%
+  eliminates truncation (0.0%, 79.2% mamba_lcr_48 @ 4K in 339 tok) but over-compresses coding CoT to median 328.5
+  chars at 6K / 321.5 at 4K (min 111, max 3,589; 5.6% systems_code_24); (3) Calibrated 1.5-epoch Structured-CoT SFT (Arm B2) lifts 4K/6K to 30.1%/54.6%
   and unlocks 67/140 non-degenerate RLVR groups; (4) Stage-2 Verifiable Offline GRPO (Arm C-R1, DAPO,
   kl_beta=0.05 ADAPTERS_OFF, length-disciplined verifiable reward) reaches 42.59% @ 4K (+41.20 pp vs Base,
   task-level p=7.39e-13; +12.50 pp vs Arm B2, p=0.0023; mamba_lcr_48 0.69% -> 61.81%, p=2.27e-13), 63.43% @ 6K
@@ -61,11 +61,12 @@ result:
   baseline: 0.3009
   value: 0.6343
   repeats: 3
-  seed: 101
+  seed: 42
   conditions: >-
     Unified stock halo:vllm-0.32.0 evaluation on Modal 1x NVIDIA B200 (180 GiB HBM3e, --dtype bfloat16,
     --max-model-len 16384, --mamba-ssm-cache-dtype float32, --reasoning-parser nemotron_v3, temperature=0.6,
-    top_p=0.95, seeds 101/202/303 across budgets 2048/4096/6144; 340-item frozen capability suite greedy
+    top_p=0.95, eval seeds 101/202/303 [training recipe seed=42 in both SFT and Offline GRPO configs] across
+    budgets 2048/4096/6144; 340-item frozen capability suite greedy
     temperature=0.0 @ 2048 tokens; zero external API keys). Primary p-values are exact two-sided task-level
     paired sign-flip permutation p-values (`p_task_exact`, treating each unique task as 1 independent cluster)
     paired with 10,000-resample task-cluster bootstrap 95% CIs computed directly from committed per-trial logs
@@ -87,7 +88,9 @@ result:
     Arm B (over-compressed 3-ep SFT)=54.63% (mamba_lcr_48=79.17% in 339 tok, systems_code_24=5.56%);
     Arm B2=30.09% (mamba_lcr_48=41.67%, 97.0% non-trunc accuracy);
     Arm C-R1=42.59% (+41.20 pp vs Base CI=[+32.4,+50.0] tasks=+44/-1 task-level p=7.39e-13; +12.50 pp vs Arm B2
-    p=0.00230; mamba_lcr_48=61.81% [+61.11 pp vs Base tasks=+43/-0 p=2.27e-13, +20.14 pp vs Arm B2 p=0.00078]).
+    p=0.00230; -12.04 pp vs Arm B p=0.0095; mamba_lcr_48=61.81% [+61.11 pp vs Base tasks=+43/-0 p=2.27e-13, +20.14 pp vs Arm B2 p=0.00078]).
+    72-task held-out suite @ 2,048 tokens: Base=0.00% (100.0% trunc), Arm A=0.00% (100.0% trunc), Arm B=55.09%
+    (1.39% trunc), Arm B2=0.46% (99.07% trunc), Arm C-R1=4.17% (95.83% trunc; -50.93 pp vs Arm B p=5.12e-13).
     Base non-thinking (enable_thinking=False @ 2,048): 5.09% overall (1.39% mamba_lcr_48, 12.50% systems_code_24).
     340-Item Frozen Capability Suite (n=340 @ 2,048 tokens, greedy; 100 GSM8K + 100 MMLU + 80 HumanEval + 60 custom
     IFEval-style; single-seed independent tasks so task-level p == exact McNemar p):
@@ -120,8 +123,7 @@ finetune:
   command: 'OUT_ROOT=checkpoints/ft-nemotron DATA_ROOT=data/ft-nemotron TRAIN_IMAGE_EXEC="docker run --rm --gpus all --ipc=host -v $PWD:/workspace -w /workspace public.ecr.aws/whitecircle/halo:blackwell-1.3.0" VLLM_IMAGE_EXEC="docker run --rm --gpus all -v $PWD:/workspace -w /workspace public.ecr.aws/whitecircle/halo:vllm-0.32.0" bash projects/ft_nemotron/run_pipeline.sh'
   dataset: "abhinandanbuilds/ft-nemotron-budget-rlvr-dataset"
   dataset_code: "projects/ft_nemotron/datasets_builder.py"
-  generated_with:
-    - "100% deterministic Python procedural generators and execution verifiers (mamba_lcr, 12-family Python/SQLite code_train, math_general) — zero external frontier teacher APIs"
+  generated_with: []
   eval_command: 'bash projects/ft_nemotron/run_eval.sh --model abhinandanbuilds/nemotron-3.5-lightning-budget-rlvr --arm arm_c_r1 --budgets 2048,4096,6144 --seeds 101,202,303 --out-dir eval_out'
   eval_data: "projects/ft_nemotron/datasets_builder.py"
   post: ""
@@ -193,8 +195,16 @@ agents:
   - {name: "Antigravity", model: "gemini-3.1-pro"}
 notes: >-
   Complete two-stage post-training and 5-arm causal ablation on nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
-  (rev a9904d24bcc1d289a1950fa9d2b978c47cf903b9) with zero Halo core edits (git diff db5cca3f2 -- halo/ scripts/
-  is 0 bytes). Exact retrain provenance: Stage-1 Arm B2 trained on sft_train_300_cal.jsonl (sha256=596eb40d...)
+  (rev a9904d24bcc1d289a1950fa9d2b978c47cf903b9, OpenMDW-1.1 license: https://openmdw.ai/license/1-1/) with zero
+  Halo core edits (git diff db5cca3f2 -- halo/ scripts/ is 0 bytes). Data generation: `finetune.generated_with`
+  is `[]` because zero external frontier teacher APIs were used — all splits come from 100% deterministic Python
+  procedural generators and execution verifiers (mamba_lcr, 12-family Python/SQLite code_train, math_general) in
+  `projects/ft_nemotron/datasets_builder.py`. Note: `sft_train_300.jsonl` and `sft_train_300_cal.jsonl` contain
+  identical data (`Arm B` vs `Arm B2` differ strictly in schedule: 3.0 ep / lr=1e-4 vs 1.5 ep / lr=4.5e-5).
+  Training vs. inside-container execution: `run.command` uses host-orchestrated `docker run` handoff across
+  `halo:blackwell-1.3.0` and `halo:vllm-0.32.0`; in environments without host `docker`, set `TRAIN_IMAGE_EXEC=""`
+  or `VLLM_IMAGE_EXEC=""` and run the corresponding steps directly inside each container over a shared volume.
+  Exact retrain provenance: Stage-1 Arm B2 trained on sft_train_300_cal.jsonl (sha256=596eb40d..., training seed=42)
   produced checkpoint-23, which generated arm_c_r1_offline_grpo.jsonl (58 mamba_lcr + 67 code_train + 15
   math_general = 140 prompts x k=6 = 840 rollouts, seed_offset=2000, sha256=5ff3363f..., archived on HF dataset
   rev 36a84cc2b2016b47bafec015b50446cab710b0ad). run_pipeline.sh defaults to USE_ARCHIVED_ROLLOUTS=1 (exact
