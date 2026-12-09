@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import functools
 import math
-import os
 
 import torch
 import torch.nn as nn
@@ -16,6 +15,7 @@ import transformers.models.inkling2.modeling_inkling2 as inkling2_modeling
 import transformers.models.inkling2_loop.modeling_inkling2_loop as inkling2_loop_modeling
 from transformers.loss.loss_utils import ForCausalLMLoss
 
+from halo.env import env_flag
 from halo.kernels.attention_residual import attention_residual, warm_attention_residual_kernels
 from halo.kernels.fast_lora import fast_lora_linear, try_fused_attn_projs
 from halo.kernels.inkling2_attention import CompactRelativeBias
@@ -864,12 +864,14 @@ def _selective_gc_skip_calls(model, inputs_embeds: torch.Tensor) -> frozenset[in
       2. non-message sliding-window calls (pre-loop, pass 0, post-loop: no ``[B, S, 4, H]`` fp32 messages);
       3. looped message-passing sliding-window calls (passes 1..num_passes-1).
     """
-    val = os.environ.get("HALO_INKLING2_SELECTIVE_GC", "1").strip().lower()
-    if val in ("0", "false", "no", "off"):
+    if not env_flag("HALO_INKLING2_SELECTIVE_GC", default=True):
         return frozenset()
     if not (model.training and torch.is_grad_enabled() and inputs_embeds.is_cuda):
         return frozenset()
     if not any(getattr(layer, "gradient_checkpointing", False) for layer in model.layers):
+        return frozenset()
+    cfg = getattr(model, "config", None)
+    if cfg is not None and getattr(cfg, "hidden_size", 2304) != 2304:
         return frozenset()
 
     num_tokens = int(inputs_embeds.shape[0] * inputs_embeds.shape[1])

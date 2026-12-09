@@ -16,6 +16,7 @@ Key design points:
 
 from __future__ import annotations
 
+import functools
 from typing import NamedTuple
 
 import torch
@@ -49,17 +50,39 @@ class CompactRelativeBias(NamedTuple):
     proj: torch.Tensor  # [D_REL, EXTENT]
 
 
+@functools.lru_cache(maxsize=None)
+def _cuda_sm(device_idx: int) -> tuple[int, int]:
+    return torch.cuda.get_device_capability(device_idx)
+
+
+def _current_cuda_sm() -> tuple[int, int] | None:
+    if not torch.cuda.is_available():
+        return None
+    return _cuda_sm(torch.cuda.current_device())
+
+
+def _fa4_available() -> bool:
+    """True when FA4 (``flash_attn.cute``) is importable and running on datacenter Blackwell (SM 10.x, not SM 12.0)."""
+    if _fa4_flash_attn_func is None:
+        return False
+    sm = _current_cuda_sm()
+    return sm is not None and sm[0] == 10
+
+
 def _fa3_available() -> bool:
-    return (
+    """True when FA3 (``flash_attn_interface``) is importable and running on Hopper (SM 9.0)."""
+    if not (
         _fa3_interface is not None
         and hasattr(_fa3_interface, "_flash_attn_forward")
         and hasattr(_fa3_interface, "_flash_attn_backward")
-    )
+    ):
+        return False
+    return _current_cuda_sm() == (9, 0)
 
 
 def fa4_available() -> bool:
-    """True when a fast far-causal FlashAttention backend (FA4 on Blackwell or FA3 on Hopper) is available."""
-    return _fa4_flash_attn_func is not None or _fa3_available()
+    """True when a fast far-causal FlashAttention backend (FA4 on Blackwell SM10.x or FA3 on Hopper SM9.0) is usable."""
+    return _fa4_available() or _fa3_available()
 
 
 # ---------------------------------------------------------------------------
@@ -1689,7 +1712,7 @@ def split_fa4_full_relative_attention(
     q_far = q_bshd[:, extent:, :, :].contiguous()
     k_far = k_bshd[:, :-extent, :, :].contiguous()
     v_far = v_bshd[:, :-extent, :, :].contiguous()
-    if _fa4_flash_attn_func is not None:
+    if _fa4_available():
         o_far, lse_far = _fa4_flash_attn_func(
             q_far,
             k_far,

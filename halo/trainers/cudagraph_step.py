@@ -19,12 +19,12 @@ from __future__ import annotations
 import contextlib
 import functools
 import logging
-import os
 from dataclasses import dataclass
 
 import torch
 import torch.nn as nn
 
+from halo.env import env_flag
 from halo.models.introspection.unwrapping import base_transformers_model
 from halo.trainers.sft import _record_loss_metrics
 
@@ -37,8 +37,7 @@ _ALLOWED_INPUT_KEYS = frozenset({"input_ids", "labels", "attention_mask", "posit
 
 
 def _cudagraph_enabled_by_env() -> bool:
-    val = os.environ.get("HALO_SFT_CUDAGRAPH", "1").strip().lower()
-    return val not in ("0", "false", "no", "off")
+    return env_flag("HALO_SFT_CUDAGRAPH", default=True)
 
 
 def _all_dropouts_zero(model: nn.Module) -> bool:

@@ -192,7 +192,7 @@ class MoEWeightedUnpermute(torch.autograd.Function):
             expert_out if ctx.weight_grad else None,
             weights,
             sorted_token_idx.contiguous(),
-            inv_map.contiguous() if not ctx.weight_grad else None,
+            inv_map.contiguous(),
         )
         return gather_reduce_rows(expert_out, inv_map, weights)
 
