@@ -3,7 +3,7 @@
 ## Track
 
 - Track: `opt-inkling`
-- Model: `thinkingmachines/Inkling-2-Mini`
+- Model: `thinkingmachines/Inkling-2-Mini` (pinned HF rev `fcd43a4241eb`, Apache-2.0)
 - Category (optimization tracks): `sft-step-time`
 - Reference row (optimization tracks): `inkling2-mini-sft-lora-1gpu`
 - Best-use tracks: `modal`
@@ -33,7 +33,7 @@ The optimizations are **not bit-identical** to `base_commit` because fused kerne
 Across all 9 base-fitting sweep points on `1× NVIDIA H200` (3 interleaved repeats, 25 steps each):
 - **Loss parity:** `max step1_loss Δ = 0.1898%` (at `2k×1`, budget `< 1.0%`), `max loss_mean Δ = 0.0755%` (at `4k×5`, budget `< 0.5%`), **63/63 checks PASS** across every repeat (`finite_loss`, `batch_digests`, `order`, `data`, `step1_loss`, `loss_band`, `loss_mean`).
 - **Parameter updates & Step-1 `grad_norm`:** `240/240` LoRA parameters receive gradients and step identically to base on every repeat; Step-1 `grad_norm` matches base within **`0.0%–9.6%`** on all 9 points (`8/9` points identical to 1 decimal place).
-- **Hopper Split-FA3 standalone parity:** Verified `split_fa4_full_relative_attention` on H200 (`seq=2048` and `seq=5120` crossing `s_chunk=4096`) against exact FP32 eager reference (`mean_rel = 2.36e-3` on `out`, `2.71e-3` `dq`, `2.96e-3` `dk`, `2.95e-3` `dv`, `2.91e-3` `dsinks`, `2.58e-3` `drel`), plus `117/117` Inkling CPU/GPU unit tests passing.
+- **Hopper Split-FA3 standalone parity & unit tests:** Verified `split_fa4_full_relative_attention` on H200 (`seq=2048` and `seq=5120` crossing `s_chunk=4096`) against exact FP32 eager reference (`mean_rel = 2.36e-3` on `out`, `2.71e-3` `dq`, `2.96e-3` `dk`, `2.95e-3` `dv`, `2.91e-3` `dsinks`, `2.58e-3` `drel`), plus **`117/117` Inkling pytest unit tests pass on H200**. Note: standalone `python tests/gpu/kernels/test_moe_permute.py::test_weights_needing_no_grad_keep_no_expert_outputs` checks exact `saved_bytes == full_bytes - expert_out_bytes` and differs by **`+inv_map` bytes (`+8,256 B` at `129×8` int64)** because `MoEWeightedUnpermute.forward` saves `inv_map` when `not ctx.weight_grad` for the token-centric frozen-router backward kernel (`_weighted_unpermute_bwd_noweight_kernel`).
 
 ## Result
 
@@ -48,26 +48,26 @@ python scripts/benchmarks/reference/compare.py run inkling2-mini-sft-lora-1gpu \
 Artifact: `competition/artifacts/inkling2-mini-sft-lora-1gpu.json` (`head_commit: dfa69f4ae3b9604fcb9736f57f13975b289b36f7`, `kit_modified: False`, `points_complete: True`, `verdict.pass: True`):
 
 - **Steady throughput (geomean over 9 base-fitting points):** `2,426.7 → 7,737.6 tok/s/GPU` (**`3.1885×` / `+218.85%`**), `9/9` points outside noise (peak speedup **`4.453×`** at `1k×1`; peak throughput **`9,127.0 tok/s/GPU`** at `8k×1`).
-- **Long-context capacity unlock on 141 GiB H200:** Base OOMs at `32k×1` (and caps at `16,384` tokens on `1k–16k`), whereas head unlocks **`32k×1` at `7,205.4 tok/s/GPU` (`123.2 GiB`)** with static CUDA Graph captured — and standalone Gate 2 verification confirmed **`32k×2` (`65,536` tokens)** fits at `125.5 GiB` (`6,952.5 tok/s`) and **`4k×16` (`65,536` tokens)** runs at `87.3 GiB` under full GC.
+- **Long-context capacity unlock on 141 GiB H200:** Base OOMs at `32k×1` (and caps at `20,480` tokens (`4k×5`, `136.6 GiB`)), whereas head unlocks **`32k×1` at `7,205.4 tok/s/GPU` (`123.2 GiB`)** with static CUDA Graph captured — and standalone Gate 2 verification confirmed **`32k×2` (`65,536` tokens)** fits at `125.5 GiB` (`6,952.5 tok/s`) and **`4k×16` (`65,536` tokens)** runs at `87.3 GiB` under full GC.
 - **Startup / end-to-end window:** launch-to-window is faster on all 9/9 base-fitting points (`1.14×–1.42×`, `-6.3` to `-23.6 s`), and launch-to-step-1 is `-5.1` to `-9.1 s` faster on all 9/9 points.
 
-| Point | Base (tok/s) | Head (tok/s) | Speedup | Alloc GiB (Base → Head) | Launch→Win (Base → Head) | `step1_loss` Δ | `loss_mean` Δ | Step-1 `grad_norm` (Base → Head) |
+| Point | Base (tok/s) | Head (tok/s) | Speedup | Alloc GiB (Base → Head) | Launch→Win (Base → Head) | `step1_loss` \|Δ\| | `loss_mean` \|Δ\| | Step-1 `grad_norm` (Base → Head) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `1k × 1` | 1,129.5 | 5,029.2 | **4.453×** | 53.6 → 59.4 | 50.6 → 43.7 s | 0.1156% | 0.0472% | 0.512 → 0.561 (+9.6%) |
-| `1k × 16` | 2,695.2 | 8,841.0 | **3.280×** | 119.2 → 123.1 | 76.4 → 53.8 s | 0.0824% | 0.0108% | 0.266 → 0.270 (+1.5%) |
-| `2k × 1` | 2,181.8 | 6,815.8 | **3.124×** | 58.0 → 69.6 | 50.4 → 44.1 s | 0.1898% | 0.0557% | 0.420 → 0.438 (+4.3%) |
-| `2k × 8` | 2,860.5 | 8,398.5 | **2.936×** | 119.2 → 124.8 | 74.4 → 54.4 s | 0.0820% | 0.0513% | 0.230 → 0.235 (+2.2%) |
+| `1k × 16` | 2,695.2 | 8,841.0 | **3.280×** | 119.2 → 123.1 | 76.4 → 53.8 s | 0.0824% | 0.0108% | 0.266 → 0.270 (+1.8%) |
+| `2k × 1` | 2,181.8 | 6,815.8 | **3.124×** | 58.0 → 69.6 | 50.4 → 44.1 s | 0.1898% | 0.0557% | 0.420 → 0.438 (+4.4%) |
+| `2k × 8` | 2,860.5 | 8,398.5 | **2.936×** | 119.2 → 124.8 | 74.4 → 54.4 s | 0.0820% | 0.0513% | 0.230 → 0.235 (+2.1%) |
 | `4k × 1` | 2,665.3 | 8,366.2 | **3.139×** | 66.7 → 89.9 | 53.5 → 45.5 s | 0.0762% | 0.0571% | 0.263 → 0.267 (+1.5%) |
-| `4k × 5` | 2,891.4 | 7,978.5 | **2.759×** | 136.6 → 124.8 | 81.7 → 58.1 s | 0.0541% | 0.0755% | 0.200 → 0.195 (-2.5%) |
+| `4k × 5` | 2,891.4 | 7,978.5 | **2.759×** | 136.6 → 124.8 | 81.7 → 58.1 s | 0.0541% | 0.0755% | 0.200 → 0.195 (-2.7%) |
 | `8k × 1` | 2,731.4 | 9,127.0 | **3.341×** | 84.2 → 129.0 | 60.7 → 48.3 s | 0.1293% | 0.0274% | 0.201 → 0.201 (+0.0%) |
-| `8k × 2` | 2,804.7 | 8,086.6 | **2.883×** | 119.2 → 125.6 | 74.8 → 54.6 s | 0.0291% | 0.0092% | 0.191 → 0.195 (+2.1%) |
-| `16k × 1` | 2,602.2 | 7,929.0 | **3.047×** | 119.2 → 124.4 | 77.5 → 54.9 s | 0.0751% | 0.0224% | 0.205 → 0.214 (+4.4%) |
+| `8k × 2` | 2,804.7 | 8,086.6 | **2.883×** | 119.2 → 125.6 | 74.8 → 54.6 s | 0.0291% | 0.0092% | 0.191 → 0.195 (+2.4%) |
+| `16k × 1` | 2,602.2 | 7,929.0 | **3.047×** | 119.2 → 124.4 | 77.5 → 54.9 s | 0.0751% | 0.0224% | 0.205 → 0.214 (+4.6%) |
 | `32k × 1` | *OOM* | **7,205.4** | **Unlocked** | *OOM* → 123.2 | *OOM* → 70.1 s | — | — | *OOM* → 0.254 |
 | **Geomean (9/9)** | **2,426.7** | **7,737.6** | **3.189×** | **+32k×1 unlock** | **1.30× faster** | **max 0.1898%** | **max 0.0755%** | **240/240 grads** |
 
 ### Prior Milestone & Extended Cross-Architecture Verification
 
-- **v2 → v3 progression on 1× H200 (`hopper-1.3.0`):** Our earlier v2 commit (`4c7f7051`) hit `3,595.0 tok/s` (`3.131×`) on `1k×1` and `5,449.6 tok/s` (`2.034×`) on `4k×1` (falling back to FlexAttention on full-attention layers). Adding Hopper Split-FA3, selective GC, frozen-expert `grouped_mm`, fused QKV/MessageGate backward, and 48k CUDA Graphs (`dfa69f4a`) pushed H200 by **`+40.0%` on `1k×1`** (`3,595 → 5,029 tok/s`) and **`+53.5%` on `4k×1`** (`5,450 → 8,366 tok/s`).
+- **v2 → v3 progression on 1× H200 (`hopper-1.3.0`):** Our earlier v2 commit (`4c7f7051`) hit `3,595.0 tok/s` (`3.131×`) on `1k×1` and `5,449.6 tok/s` (`2.034×`) on `4k×1` (falling back to FlexAttention on full-attention layers). Adding Hopper Split-FA3, selective GC, frozen-expert `grouped_mm`, fused QKV/MessageGate backward, and 48k CUDA Graphs (`dfa69f4a`) pushed H200 by **`+39.9%` on `1k×1`** (`3,595.0 → 5,029.2 tok/s`) and **`+53.5%` on `4k×1`** (`5,449.6 → 8,366.2 tok/s`).
 - **Blackwell 1× B300 (270 GiB, v2 milestone `4c7f7051`):** Verified `3.2186×` (`+221.86%`, `3,299.1 → 10,618.4 tok/s/GPU`, 11/11 points outside noise, up to **`-178.8 GiB`** peak allocated VRAM at `4k×12` under full GC). With v3's VRAM-budgeted selective GC automatically scaling up to the 270 GiB HBM3e envelope, Blackwell performance improves further without code changes.
 - **200-step parity & FP32 ground-truth audit (1× B200, v2 `4c7f7051`):**
   - Full-model FP32 ground-truth (`103.8 GiB`, `1k×1`): true FP32 `grad_norm = 0.5314` → `head = 0.5909` (`+11.18%`, raw grad `cos = 0.7860`) vs unmodified `base` BF16 Flex `= 0.7890` (`+48.45%`, `cos = 0.6087`), showing our fused kernels are closer to exact FP32 than unmodified base.
@@ -79,11 +79,12 @@ Artifact: `competition/artifacts/inkling2-mini-sft-lora-1gpu.json` (`head_commit
 python scripts/benchmarks/reference/compare.py measure inkling2-mini-sft-lora-1gpu --point 4096x1
 ```
 
-Needs 1× NVIDIA H200 GPU (or B200/B300) on one node (~1–2 minutes per point; full 12-point `--repeats 3` sweep on 1× H200 took 2.74 hours).
+Needs 1× NVIDIA H200 GPU (or B200/B300) on one node (~12 minutes cold launch incl. ~52.8 GiB model download & data build; ~2 minutes warm single measure; full 12-point `--repeats 3` sweep on 1× H200 took 2.74 hours).
 
 ## What it builds on (prior art & modularity)
 
 - **Base runtime & prior art:** Halo at `base_commit` (`db5cca3f2f529557a50dc9c76d116469dfbbdb32`), bundled Triton 3.6, **FlashAttention-3** (`flash_attn_interface` on Hopper SM 9.0), and **FlashAttention-4** CuTe DSL (`flash_attn.cute` on Blackwell SM 10.0/10.3). The chunked linear cross-entropy design follows the prior art of **Liger Kernel FLCE**, extended to fuse Inkling 2's logit softcapping, inline masked token accuracy/entropy, and active-token compaction.
+- **Third-party materials:** `thinkingmachines/Inkling-2-Mini` (pinned HF rev `fcd43a4241eb`, Apache-2.0) and `HuggingFaceH4/ultrachat_200k` (`train_sft`, MIT).
 - **Cross-family modularity:** The fused linear-CE (`softcap_linear_ce.py`, `token_metrics.py`), `addmm` / horizontally packed LoRA (`fast_lora.py`), frozen-expert `grouped_mm` save fix, and single-GPU static CUDA Graph (`cudagraph_step.py`) utilities generalize across Halo families (shared with our `opt-meta` `2.1035×` 1× H200 submission).
 
 ## Platforms used
@@ -91,14 +92,15 @@ Needs 1× NVIDIA H200 GPU (or B200/B300) on one node (~1–2 minutes per point; 
 - **Modal (`partner_tracks: [modal]`, `1× NVIDIA B200` serverless):** Used `public.ecr.aws/whitecircle/halo:blackwell-1.3.0` with a persistent `modal.Volume("halo-inkling-cache", version=2)` caching `HF_HOME`, `TRITON_CACHE_DIR`, and `FLASH_ATTENTION_CUTE_DSL_CACHE_DIR` (~2.5 GPU-hours across ~15 runs, ~$16 Modal compute) for iterative M1–M4 kernel development, all 9 GPU kernel unit test suites, side-by-side B200 base vs v1 vs v2 benchmarks, short-input fuzzing, and full-model FP32 ground-truth gradient parity. Portable verification harness: `competition/modal_verify_inkling.py`.
 - **NVIDIA Brev (`1× NVIDIA H200 SXM 141 GiB`, `gpu-h200-sxm.1gpu-16vcpu-200gb`):** Official v3 (`dfa69f4a`) 12-point `--repeats 3` `compare.py run` sweep (2.74 hours sweep + ~1.5 hours Gate 1/2 unit tests, Hopper FA3 parity verification, profiling, and 64k-token fit tests; ~$28 Brev credits) inside `public.ecr.aws/whitecircle/halo:hopper-1.3.0`.
 - **Nebius Cloud (`1× NVIDIA B300 SXM6 270 GiB` & `1× NVIDIA B200 180 GiB`):** Earlier v2 milestone (`4c7f7051`) 12-point B300 sweep (~4.08 hours) and extended 200-step B200 parity & packed isolation checks (~30 min).
-- **Hugging Face Hub:** Reference model/dataset pulls (`thinkingmachines/Inkling-2-Mini`, `HuggingFaceH4/ultrachat_200k`).
+- **Hugging Face Hub:** Reference model/dataset pulls (`thinkingmachines/Inkling-2-Mini` rev `fcd43a4241eb`, Apache-2.0; `HuggingFaceH4/ultrachat_200k` `train_sft`, MIT).
 - **Halo `1.3.0`** (`public.ecr.aws/whitecircle/halo:hopper-1.3.0` & `:blackwell-1.3.0`): Training framework and reference comparison harness.
 
 ## Limits
 
 - Fused linear-CE activates only on loss-only SFT forwards (`skip_logits=True`, no Liger/label smoother/custom loss); active-token compaction skips `-100` tokens outside static CUDA Graph warmup/capture.
-- Split-FA3/FA4 activates for unpadded single-document full-attention layers (`seq_len > 1024`) when `flash_attn_interface` (Hopper) or `flash_attn.cute` (Blackwell) is available; padded or packed multi-doc runs fall back cleanly to Triton near-window or FlexAttention.
-- Selective activation checkpointing trades unused VRAM (up to 84% of device memory) for lower recomputation and automatically degrades to full GC at `64k+` tokens (`HALO_INKLING2_SELECTIVE_GC=0` disables it).
+- Split-FA3/FA4 activates for unpadded single-document full-attention layers (`seq_len > 1024`) when `flash_attn_interface` (Hopper) or `flash_attn.cute` (Blackwell) is available; padded or packed multi-doc runs fall back cleanly to Triton near-window or FlexAttention. Note that `fa4_available()` / `_fa3_available()` check importability without SM-12.0 compute-capability gating (RTX 6000 PRO fallback caveat).
+- Selective activation checkpointing trades unused VRAM (up to 84% of device memory) for lower recomputation and automatically degrades to full GC at `64k+` tokens; its byte constants (`560_000` / `135_000` / `175_000` B/tok) are calibrated for `Inkling-2-Mini` LoRA (`HALO_INKLING2_SELECTIVE_GC=0` restores full GC on smaller 80–96 GiB GPUs or larger models).
+- **Parity & verification scope:** v3 (`dfa69f4a`) has official 25-step sweep parity (`63/63` checks PASS), while the 200-step parity run and B300 sweep were run on v2 (`4c7f7051`). On H200, `117/117` Inkling pytest unit tests pass, whereas standalone `python tests/gpu/kernels/test_moe_permute.py::test_weights_needing_no_grad_keep_no_expert_outputs` checks exact `saved_bytes == full_bytes - expert_out_bytes` and differs by `+inv_map` bytes (`+8,256 B` at `129×8` int64) because `MoEWeightedUnpermute.forward` saves `inv_map` when `not ctx.weight_grad` for `_weighted_unpermute_bwd_noweight_kernel`.
 - Fast `addmm` LoRA and horizontal base/LoRA-A fusion require single-active-adapter vanilla PEFT `LoraLinear` over frozen bias-free `nn.Linear` with `dropout=0` and no hooks/DTensors, falling back to standard PEFT otherwise.
 - Static-shape CUDA Graphs require single-GPU SFT (`world_size == 1`, no FSDP/EP/CP/TP/PP), `gradient_accumulation_steps=1`, zero dropout, unpadded single-doc inputs, fused head active, `B * S <= 49152`, and peak allocated `<= 88%` VRAM (`HALO_SFT_CUDAGRAPH=0` disables; capture failures fall back to eager).
 - Triton kernels run on CUDA for `fp16`/`bf16`/`fp32` (`L2Clip` falls back to eager for `head_dim > 256`; softcapped SwiGLU respects `HALO_FUSED_GLU`); CPU and `fp64` run exact eager references.
