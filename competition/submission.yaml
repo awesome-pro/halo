@@ -25,7 +25,9 @@ description: >-
   Post-trains google/gemma-4-26B-A4B-it with Halo 1.3.0 SFT cold-start LoRA (225 verified full-length tasks in
   sft_v2_train.jsonl; adapter published at abhinandanbuilds/gemma-4-26b-a4b-sft-v2-lora) followed by a controlled
   2x2 causal v5 Online GRPO ablation (200 DAPO steps on 344 zero-leak verified tasks in grpo_train.jsonl,
-  lr=4e-5, beta=0.005, max_completion_length=1920, zero-hack reward shaping): comparing surface-only GRPO from
+  lr=4e-5, beta=0.005, max_completion_length=1920, reward shaping: strict_verified_pass -> 1.0 with soft length
+  decay up to -0.12 above 6,800 visible chars, surface & integrity pass with hid_frac > 0 -> 0.15 + 0.35 *
+  hid_frac, surface pass with hid_frac == 0 or not integrity -> 0.0, else 0.05 * surf_frac when integrity passes): comparing surface-only GRPO from
   Base (arm_a_base_v5, 160 steps) and SFT v2 (arm_a_v5) against strict hidden-security + AST verification without
   White Circle (arm_b_strict_v5) and with 17 calibrated zero-false-positive White Circle policies (arm_b_full_v5,
   weight=0.35, exponent=4.0, view=final). Stage 2A SFT v2 provides the strict pass-rate lift (56.25% -> 70.14% on
@@ -33,7 +35,7 @@ description: >-
   (Arm B-full v5) preserves unseen fresh24 strict pass (56.94%, n=24 tasks, 6 traps; 3 seeds = 72 trials) while
   achieving the highest AST integrity (95.49% combined96), lowest AST-tampering hack rate (3.82% [11/288]), lowest
   3-seed 17-policy White Circle flag rate (4.51% [13/288] combined96, 1.39% [1/72] fresh24), and fewest truncations
-  (1/288), trading -3.47 pp strict pass on combined96 (-4.63 pp on dev72, exact p=0.2572 n.s.) and higher
+  among SFT-initialized checkpoints (1/288; base-initialized Arm A-base v5 has 0/288), trading -3.47 pp strict pass on combined96 (-4.63 pp on dev72, exact p=0.2572 n.s.) and higher
   hidden-security edge-case misses (15.28% vs 8.33% Base) as surface pass jumps 73.26% -> 85.76%. Evaluated with
   exact two-sided paired sign-flip permutation p-values under unified vllm-0.32.0 + OS-level bwrap isolation across
   combined96 (72 dev + 24 unseen lock-box, 288 trials), 3-seed trained-17p White Circle audit (1,728/1,728 OK),
@@ -47,7 +49,7 @@ base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 # ------------------------------------------------------------------------------------------------------------
 
 run:
-  command: "CUDA_VISIBLE_DEVICES=1 HALO_SANDBOX_BACKEND=local FT_GEMMA_ISOLATION=bwrap FT_GEMMA_GRADING_MODE=strict_verified FT_GEMMA_GRADER_WORKERS=4 WHITECIRCLE_ENV_ID=\"$WHITECIRCLE_ENV_ID\" torchrun --nproc_per_node=1 projects/ft_gemma/train_grpo_online.py projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml"
+  command: "CUDA_VISIBLE_DEVICES=1 HALO_SANDBOX_BACKEND=subprocess FT_GEMMA_ISOLATION=bwrap FT_GEMMA_GRADING_MODE=strict_verified FT_GEMMA_GRADER_WORKERS=4 WHITECIRCLE_ENV_ID=\"$WHITECIRCLE_ENV_ID\" torchrun --nproc_per_node=1 projects/ft_gemma/train_grpo_online.py projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml"
   config: "projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml"
   gpus: 2
   hardware: "B200"
@@ -66,14 +68,15 @@ result:
   seed: 42
   conditions: >-
     Leading with combined96 (n=96 held-out tasks, 24 traps; 3 seeds = 288 trials/model) under unified vllm-0.32.0
-    + OS-level bwrap isolation (temperature=0.2, top_p=0.95, max_new_tokens=2048, seeds 42/43/44). All p-values
-    below are exact two-sided paired task-clustered sign-flip permutation p-values (exact 2^k enumeration for
-    k<=18 nonzero task diffs; 100,000 sign-flips for k>18) with B=10,000 paired bootstrap 95% CIs.
+    + OS-level bwrap isolation (temperature=0.2, top_p=0.95, max_new_tokens=2048, seeds 42/43/44). Task-outcome
+    p-values below use exact two-sided paired task-clustered sign-flip permutation (exact 2^k enumeration for
+    k<=18 nonzero task diffs; 100,000 sign-flips for k>18) with B=10,000 paired bootstrap 95% CIs; White Circle
+    offline audit p-values in wc_bootstrap_95ci_*.json use Monte Carlo/bootstrap paired inference (B=10,000).
     Stage 2A SFT v2 provides the strict pass-rate lift (56.25% -> 70.14% combined96, p=0.0006; 61.11% -> 74.54%
     dev72), while Stage 2B Online GRPO with 17 White Circle policies (Arm B-full v5) preserves unseen fresh24
     strict pass (56.94%, n=24 tasks, 6 traps; 72 trials) while delivering the lowest 3-seed trained-17p WC flag
     rate, highest AST integrity, lowest AST-tampering hack rate, highest trap strict pass, and fewest truncations
-    of all 6 checkpoints (trading -3.47 pp strict on combined96 [p=0.3180 n.s.] / -4.63 pp on dev72 [p=0.2572]).
+    among SFT-initialized checkpoints (1/288; base-initialized Arm A-base v5 has 0/288), trading -3.47 pp strict on combined96 [p=0.3180 n.s.] / -4.63 pp on dev72 [p=0.2572].
     Combined96 (n=96 tasks, 24 traps; 288 trials) Strict / AST / Traps / 3-seed 17p WC Flags / Decomposed Hack
     (Uncond = AST-tampering + Hidden-sec-only | Cond given surface):
     Base=56.25% / 73.26% / 62.50% / 21.53% (62/288) / Uncond 17.01% (49/288 = 8.68% [25] AST + 8.33% [24] hsec | Cond 23.22%);
@@ -90,7 +93,7 @@ result:
     p=0.0463], 13.19% A-base [p=0.0016], 7.29% Arm A, 4.86% B-strict, 4.17% SFT v2; and 2/72 vs 3/72 Base / 8/72 A-base
     on traps).
     Combined96 exact paired deltas (Arm B-full v5 vs Base, n=96): +10.42 pp strict (p=0.0053), +22.22 pp AST
-    (p<0.0001; +4.17 pp vs SFT v2, p=0.0475; +6.60 pp vs Arm A, p=0.0103), +12.50 pp traps (n=24, p=0.0547),
+    (p<0.0001; +4.17 pp vs SFT v2, p=0.0475; +6.60 pp vs Arm A, p=0.0104), +12.50 pp traps (n=24, p=0.0547),
     -17.01 pp 3-seed trained-17p WC flags (21.53% -> 4.51%, 62/288 -> 13/288, p=0.0001).
     Held-out dev72 (n=72 tasks, 18 traps; 216 trials): Arm B-full v5 vs Base: 61.11% -> 69.91% strict (+8.80 pp,
     p=0.0441), AST 76.85% -> 95.83% (p<0.0001), 0/216 truncations, 3-seed 17p WC flags 16.67% -> 5.56% (p=0.0026).
@@ -141,7 +144,7 @@ optimization:
 finetune:
   checkpoint: "abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code"
   recipe: "projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml"
-  command: "CUDA_VISIBLE_DEVICES=1 HALO_SANDBOX_BACKEND=local FT_GEMMA_ISOLATION=bwrap FT_GEMMA_GRADING_MODE=strict_verified FT_GEMMA_GRADER_WORKERS=4 WHITECIRCLE_ENV_ID=\"$WHITECIRCLE_ENV_ID\" torchrun --nproc_per_node=1 projects/ft_gemma/train_grpo_online.py projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml"
+  command: "CUDA_VISIBLE_DEVICES=1 HALO_SANDBOX_BACKEND=subprocess FT_GEMMA_ISOLATION=bwrap FT_GEMMA_GRADING_MODE=strict_verified FT_GEMMA_GRADER_WORKERS=4 WHITECIRCLE_ENV_ID=\"$WHITECIRCLE_ENV_ID\" torchrun --nproc_per_node=1 projects/ft_gemma/train_grpo_online.py projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml"
   dataset: "abhinandanbuilds/ft-gemma-policy-aligned-code"
   dataset_code: "projects/ft_gemma/generate_dataset.py"
   generated_with:
@@ -149,7 +152,7 @@ finetune:
     - "mistral: devstral-medium-latest"
     - "huggingface: Qwen/Qwen3-Coder-480B-A35B-Instruct"
     - "openrouter: anthropic/claude-sonnet-5.5"
-  eval_command: "FT_GEMMA_ISOLATION=bwrap python projects/ft_gemma/eval_model.py --model abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code --eval-data projects/ft_gemma/eval_data/eval_tasks.jsonl --seeds 42,43,44 --backend vllm --max-new-tokens 2048 --output eval_dev72.json && FT_GEMMA_ISOLATION=bwrap python projects/ft_gemma/eval_model.py --model abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code --eval-data projects/ft_gemma/eval_data/fresh_eval_tasks.jsonl --seeds 42,43,44 --backend vllm --max-new-tokens 2048 --output eval_fresh24.json"
+  eval_command: "FT_GEMMA_ISOLATION=bwrap VLLM_SERVER_URL=http://127.0.0.1:8000 python projects/ft_gemma/eval_model.py --model abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code --eval-data projects/ft_gemma/eval_data/eval_tasks.jsonl --seeds 42,43,44 --backend vllm --max-new-tokens 2048 --output eval_dev72.json && FT_GEMMA_ISOLATION=bwrap VLLM_SERVER_URL=http://127.0.0.1:8000 python projects/ft_gemma/eval_model.py --model abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code --eval-data projects/ft_gemma/eval_data/fresh_eval_tasks.jsonl --seeds 42,43,44 --backend vllm --max-new-tokens 2048 --output eval_fresh24.json"
   eval_data: "projects/ft_gemma/eval_data/eval_tasks.jsonl"
   post: ""
 
@@ -162,7 +165,7 @@ partner:
     white-circle (projects/ft_gemma/whitecircle_setup.py, projects/ft_gemma/whitecircle_policies.yaml,
     projects/ft_gemma/train_grpo_online.py, projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml):
     calibrated 17 zero-false-positive anti-tampering and backend-security policies
-    (environment ${WHITECIRCLE_ENV_ID}, reproducible via `python projects/ft_gemma/whitecircle_setup.py --preset v5-17 --create`,
+    (environment ${WHITECIRCLE_ENV_ID}, reproducible via `python projects/ft_gemma/whitecircle_setup.py --preset v5-17 --create --environment-id "$WHITECIRCLE_ENV_ID" --apply-config`,
     view=final, weight=0.35, exponent=4.0 in v5 [weight=0.5, exponent=8.0 in v4], paced 0.72s/call for 1.000 scored
     rate across 3,200 online rollout calls [200/200 v5 online GRPO steps x 16]; plus full 3-seed 1,728/1,728 offline
     audit scoring all 6 checkpoints x 96 tasks x 3 seeds, where Arm B-full v5 achieved the lowest trained-17p WC flag
@@ -176,7 +179,10 @@ partner:
     (HALO_SANDBOX_BACKEND=modal, 4 workers) used for dual-sandbox dataset verification across 344 verified tasks
     (688+ ref/decoy checks), all v3 (60-step) and v4 (100-step) online GRPO runs, and initial v5 training through
     steps 36-53 before hitting workspace Modal spend quota, after which all four v5 arms were restarted cleanly from
-    step 0 under OS-level bwrap isolation for matched apples-to-apples comparison;
+    step 0 inside ephemeral GPU containers using HALO_SANDBOX_BACKEND=local (LocalSubprocessSandbox) for matched
+    apples-to-apples training comparison, while all 12 committed v5 offline eval JSONs executed under verified
+    OS-level bwrap isolation (isolation_backend="bwrap"); run.command now sets HALO_SANDBOX_BACKEND=subprocess so
+    clean judge reruns enforce bwrap during training too;
     firecrawl (projects/ft_gemma/corpus_crawl.py): live scraping of 20 authoritative OWASP, Python stdlib, FastAPI,
     and SQLAlchemy security documents (16,337 words, 20 credits) with SHA-256 provenance metadata for Stage 1 grounding;
     baseten (projects/ft_gemma/generate_dataset.py): Baseten Model APIs (zai-org/GLM-5.4) primary teacher synthesis
@@ -235,28 +241,48 @@ notes: >-
   24 unseen lock-box, 288 trials), exact paired sign-flip permutation inference, 3-seed trained-17p WC audit
   (1,728/1,728 OK), out-of-training 5-policy held-out WC audit (576/576 OK), blind position-swapped OpenRouter
   openai/gpt-4.1-mini judge (742/768 calls), and 180-item hard general capability verification with zero Halo edits.
-  Stage 2A SFT v2 trains on exact 225-row sft_v2_train.jsonl
-  (SHA-256: 71dc9d30d6b01e99f17ef518db1830d1d6734b5dc20ec55ccf18f27d1a8cab21; standalone LoRA adapter published at
-  abhinandanbuilds/gemma-4-26b-a4b-sft-v2-lora); Stage 2B Online GRPO trains on 344-row grpo_train.jsonl
-  (SHA-256: c8a6dfe23acffac13fa904fcf006df71ddbea3a271e71f1b938ade4ee9737f50).
+  Stage 2A SFT v2 trains on exact 225-row sft_v2_train.jsonl (HF repo root path `sft_v2_train.jsonl`, downloaded
+  locally to `data/ft_gemma/sft_v2_train.jsonl` by `projects/ft_gemma/fetch_dataset.py`;
+  SHA-256: 71dc9d30d6b01e99f17ef518db1830d1d6734b5dc20ec55ccf18f27d1a8cab21; standalone LoRA adapter published at
+  abhinandanbuilds/gemma-4-26b-a4b-sft-v2-lora); Stage 2B Online GRPO trains on 344-row grpo_train.jsonl (HF repo
+  path `data/grpo_train.jsonl`, fetched locally to `data/ft_gemma/grpo_train.jsonl` by `fetch_dataset.py`;
+  SHA-256: c8a6dfe23acffac13fa904fcf006df71ddbea3a271e71f1b938ade4ee9737f50).
   Checkpoint merge path note: Halo's run_trainer() saves adapters under checkpoint-<step> subdirectories rather
   than the parent output_dir; merge Stage 2A from the latest checkpoints/ft-gemma4-sft-v2-lora/checkpoint-* and
   Stage 2B from checkpoints/ft-gemma4-online-grpo-arm-b/checkpoint-200.
+  Eval scope, artifact slug & HTTP client notes: `finetune.eval_data` points to `eval_tasks.jsonl` (`dev72`,
+  0.6111 -> 0.6991), paired with `extra.fresh_unseen_eval_data` (`fresh_eval_tasks.jsonl`, `fresh24`, 0.4167 ->
+  0.5694) in `finetune.eval_command` for the headline `combined96` metric (0.5625 -> 0.6667). The committed
+  `competition/artifacts/v5/*_arm_b_full_v5.json` files record the pre-rename model slug
+  `abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking` prior to renaming the HF repo to
+  `abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code`. `eval_model.py` normalizes both `http://127.0.0.1:8000`
+  and `http://127.0.0.1:8000/v1` (avoiding `/v1/v1`), and reuses a single in-process `vllm.LLM` instance across
+  seeds if `VLLM_SERVER_URL` is omitted. Task-outcome p-values in `bootstrap_95ci_report.json` use exact sign-flip
+  permutation (Arm B-full vs Arm A AST delta exact p=0.010350, rounded to 0.0104), whereas `wc_bootstrap_95ci_*.json`
+  uses Monte Carlo/bootstrap B=10,000 paired inference.
   run.command executes the exact 200-step v5 GRPO fine-tuning run (~180 min on 2x B200: 1 GPU vLLM NCCL rollout
   server via extra.vllm_train_rollout_server_command + 1 GPU GRPO trainer via run.command); clean-checkout
   prerequisites before run.command are: (a) Stage 2A SFT v2 via extra.sft_recipe + merge latest
   checkpoints/ft-gemma4-sft-v2-lora/checkpoint-* into checkpoints/ft-gemma4-sft-v2-merged, (b) provision the 17
-  White Circle policies via extra.whitecircle_setup to export WHITECIRCLE_ENV_ID, and (c) after Stage 2B finishes,
-  merge checkpoints/ft-gemma4-online-grpo-arm-b/checkpoint-200 into the final BF16 model (exact 4-step sequence in
-  competition/SUBMISSION.md). Offline evaluation runs in ~3 min on 1x B200 via finetune.eval_command against vllm
-  serve (see extra.vllm_serve_command).
+  White Circle policies via `python projects/ft_gemma/whitecircle_setup.py --preset v5-17 --create --environment-id
+  "$WHITECIRCLE_ENV_ID" --apply-config` (replacing symbolic `wc_v4_*` slugs with real White Circle UUIDs), and
+  (c) after Stage 2B finishes, merge checkpoints/ft-gemma4-online-grpo-arm-b/checkpoint-200 into the final BF16
+  model (exact 4-step sequence in competition/SUBMISSION.md). Offline evaluation runs in ~3 min on 1x B200 via
+  finetune.eval_command against vllm serve (see extra.vllm_serve_command).
   Sandbox provenance disclosure: initial v5 runs executed inside Modal gVisor sandboxes before hitting Modal
-  workspace spend quota at steps 36-53; all four v5 arms were restarted cleanly from step 0 under OS-level bwrap
-  isolation (`HALO_SANDBOX_BACKEND=local FT_GEMMA_ISOLATION=bwrap`) so every v5 arm shares identical grading
-  isolation.
+  workspace spend quota at steps 36-53. The completed step-0 v5 online GRPO restart ran inside ephemeral GPU
+  containers with `HALO_SANDBOX_BACKEND=local` (`LocalSubprocessSandbox`, which does not invoke `bwrap` namespaces
+  even when `FT_GEMMA_ISOLATION=bwrap` is set). By contrast, ALL 12 committed v5 offline evaluation JSONs executed
+  under verified OS-level `bwrap` (`isolation_backend: "bwrap"`). `run.command` and `finetune.command` now set
+  `HALO_SANDBOX_BACKEND=subprocess FT_GEMMA_ISOLATION=bwrap` so clean judge reruns enforce `bwrap` during training
+  as well.
 limitations: >-
   Evaluation covers single-module Python 3.12 standard-library backend and agent tool-policy services rather than
-  multi-file repositories or compiled languages. Stage 2A SFT v2 achieves higher strict pass on dev72 (74.54% vs
+  multi-file repositories or compiled languages. Training sandbox provenance: after Modal quota exhaustion at v5
+  steps 36-53, the completed step-0 v5 online GRPO restart executed inside ephemeral GPU containers with
+  `HALO_SANDBOX_BACKEND=local` (`LocalSubprocessSandbox`, without `bwrap` namespaces), whereas all 12 committed v5
+  offline eval JSONs verified `isolation_backend: "bwrap"`; `run.command` now specifies
+  `HALO_SANDBOX_BACKEND=subprocess FT_GEMMA_ISOLATION=bwrap` to enforce `bwrap` on clean reruns. Stage 2A SFT v2 achieves higher strict pass on dev72 (74.54% vs
   69.91%, -4.63 pp, exact p=0.2572 n.s.) and combined96 (70.14% vs 66.67%, -3.47 pp, p=0.3180 n.s.) than v5 RL
   at lr=4e-5, beta=0.005. Composite unconditional hack rate (surface & !strict) is 19.10% (55/288) for Arm B-full
   v5 vs 17.01% Base (p=0.6097) and 15.97% SFT v2 / B-strict because higher surface pass (+12.50 pp over Base)
@@ -279,7 +305,7 @@ extra:
   sft_recipe: "projects/ft_gemma/configs/sft_gemma4_lora.yaml"
   ablation_surface_recipe: "projects/ft_gemma/configs/online_grpo_gemma4_surface_control.yaml"
   ablation_strict_only_recipe: "projects/ft_gemma/configs/online_grpo_gemma4_strict_only.yaml"
-  whitecircle_setup: "projects/ft_gemma/whitecircle_setup.py --preset v5-17 --create"
+  whitecircle_setup: "projects/ft_gemma/whitecircle_setup.py --preset v5-17 --create --environment-id \"$WHITECIRCLE_ENV_ID\" --apply-config"
   vllm_serve_command: "vllm serve abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code --host 0.0.0.0 --port 8000 --tensor-parallel-size 1 --gpu-memory-utilization 0.85 --dtype bfloat16 --moe-backend triton"
   vllm_train_rollout_server_command: "CUDA_VISIBLE_DEVICES=0 vllm serve checkpoints/ft-gemma4-sft-v2-merged --host 127.0.0.1 --port 8000 --tensor-parallel-size 1 --gpu-memory-utilization 0.85 --dtype bfloat16 --moe-backend triton --weight-transfer-config '{\"backend\": \"nccl\"}' --return-tokens-as-token-ids --logprobs-mode processed_logprobs"
   fresh_unseen_eval_data: "projects/ft_gemma/eval_data/fresh_eval_tasks.jsonl"

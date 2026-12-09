@@ -1076,7 +1076,7 @@ def test_submission_manifest_exact_stats_and_checkpoint_merge_paths():
     """Guard Dec-5/6 FAQ alignment (run.command == finetune.command), checkpoint-200 merge path, and exact p-values."""
     manifest = _load_yaml(REPO_ROOT / "competition" / "submission.yaml")
     assert manifest["final_review"] is False
-    assert "HALO_SANDBOX_BACKEND=local" in manifest["finetune"]["command"]
+    assert "HALO_SANDBOX_BACKEND=subprocess" in manifest["finetune"]["command"]
     assert "FT_GEMMA_ISOLATION=bwrap" in manifest["finetune"]["command"]
     assert manifest["run"]["command"] == manifest["finetune"]["command"]
     assert "FT_GEMMA_ISOLATION=bwrap" in manifest["finetune"]["eval_command"]

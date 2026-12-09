@@ -279,7 +279,13 @@ def _chat_completion_vllm_http(
     request_timeout: float = 300.0,
 ) -> str:
     """Call an OpenAI-compatible vLLM `/v1/chat/completions` endpoint with pure stdlib HTTP."""
-    endpoint = base_url if base_url.endswith("/v1/chat/completions") else f"{base_url}/v1/chat/completions"
+    normalized = base_url.strip().rstrip("/")
+    if normalized.endswith("/v1/chat/completions"):
+        endpoint = normalized
+    else:
+        if normalized.endswith("/v1"):
+            normalized = normalized[:-3].rstrip("/")
+        endpoint = f"{normalized}/v1/chat/completions"
     base_payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
@@ -370,6 +376,25 @@ def _generate_vllm_server_completions(
         return list(pool.map(_one, tasks))
 
 
+def _init_offline_vllm(model_name_or_path: str, adapter_path: str | None) -> Any:
+    """Initialize a single in-process `vllm.LLM` instance for reuse across evaluation seeds."""
+    try:
+        from vllm import LLM  # noqa: PLC0415
+    except ImportError as exc:
+        raise RuntimeError(
+            "Backend `vllm` requires either a running vLLM server (`VLLM_SERVER_URL` / `--vllm-url`) "
+            "or local `vllm` installed in this environment (or use `--backend hf`)."
+        ) from exc
+
+    return LLM(
+        model=model_name_or_path,
+        dtype="bfloat16",
+        gpu_memory_utilization=0.85,
+        enable_lora=bool(adapter_path),
+        max_lora_rank=128 if adapter_path else 16,
+    )
+
+
 def _generate_vllm_completions(
     model_name_or_path: str,
     adapter_path: str | None,
@@ -381,6 +406,7 @@ def _generate_vllm_completions(
     top_p: float,
     vllm_url: str | None = None,
     concurrency: int = 8,
+    llm: Any | None = None,
 ) -> list[str]:
     """Generate completions via vLLM HTTP server (`--vllm-url` / `VLLM_SERVER_URL`) or in-process `vllm.LLM`."""
     resolved_url = resolve_vllm_server_url(vllm_url)
@@ -398,7 +424,7 @@ def _generate_vllm_completions(
         )
 
     try:
-        from vllm import LLM, SamplingParams  # noqa: PLC0415
+        from vllm import SamplingParams  # noqa: PLC0415
         from vllm.lora.request import LoRARequest  # noqa: PLC0415
     except ImportError as exc:
         raise RuntimeError(
@@ -406,13 +432,8 @@ def _generate_vllm_completions(
             "or local `vllm` installed in this environment (or use `--backend hf`)."
         ) from exc
 
-    llm = LLM(
-        model=model_name_or_path,
-        dtype="bfloat16",
-        enable_lora=bool(adapter_path),
-        max_lora_rank=128 if adapter_path else 16,
-    )
-    tokenizer = llm.get_tokenizer()
+    engine = llm if llm is not None else _init_offline_vllm(model_name_or_path, adapter_path)
+    tokenizer = engine.get_tokenizer()
     prompts: list[str] = []
     for task in tasks:
         messages = build_task_messages(task)
@@ -425,7 +446,7 @@ def _generate_vllm_completions(
         prompts.append(prompt_str)
     sampling = SamplingParams(temperature=temperature, top_p=top_p, max_tokens=max_new_tokens, seed=seed)
     lora_req = LoRARequest("ft_gemma_adapter", 1, adapter_path) if adapter_path else None
-    outputs = llm.generate(prompts, sampling, lora_request=lora_req)
+    outputs = engine.generate(prompts, sampling, lora_request=lora_req)
     return [out.outputs[0].text for out in outputs]
 
 
@@ -575,6 +596,11 @@ def run_evaluation(
     isolation_backend = resolve_isolation_backend()
     tasks = load_eval_tasks(eval_data, limit=limit)
     hf_gen = _HFOfflineGenerator(model, adapter) if backend == "hf" else None
+    offline_vllm = (
+        _init_offline_vllm(model, adapter)
+        if backend == "vllm" and not resolve_vllm_server_url(vllm_url)
+        else None
+    )
     all_results: list[TaskEvalResult] = []
     saved_records: list[dict[str, Any]] = []
 
@@ -602,6 +628,7 @@ def run_evaluation(
                 top_p=top_p,
                 vllm_url=vllm_url,
                 concurrency=batch_size,
+                llm=offline_vllm,
             )
         else:
             raise ValueError(f"Unsupported backend: {backend!r}")

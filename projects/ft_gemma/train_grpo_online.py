@@ -55,7 +55,7 @@ def expand_config_env_vars(value: Any, env: Mapping[str, str] | None = None) -> 
             if not resolved:
                 raise ValueError(
                     f"Config references ${{{var_name}}}, but environment variable {var_name!r} is unset or empty. "
-                    f"Export {var_name}=... (or run `python projects/ft_gemma/whitecircle_setup.py --preset v4-17 --create`)."
+                    f"Export {var_name}=... (or run `python projects/ft_gemma/whitecircle_setup.py --preset v5-17 --create --environment-id \"$WHITECIRCLE_ENV_ID\" --apply-config`)."
                 )
             return resolved
 
@@ -292,7 +292,7 @@ def main() -> None:
                 "usage: torchrun --nproc_per_node=1 projects/ft_gemma/train_grpo_online.py <config.yaml> [--key=value ...]\n\n"
                 "Stage 2B FT-Gemma Online GRPO launcher wrapping Halo 1.3.0 `scripts/training/grpo/online.py`.\n"
                 "Environment variables:\n"
-                "  HALO_SANDBOX_BACKEND   modal | local | subprocess (default: modal)\n"
+                "  HALO_SANDBOX_BACKEND   modal | subprocess | local (default: modal; use subprocess to honor FT_GEMMA_ISOLATION=bwrap)\n"
                 "  FT_GEMMA_GRADING_MODE  strict_verified | surface_only (default: strict_verified)\n"
                 "  FT_GEMMA_GRADER_WORKERS Parallel grading worker threads (default: 4)\n"
                 "  WHITECIRCLE_ENV_ID     White Circle environment UUID (expanded for ${WHITECIRCLE_ENV_ID})\n"
