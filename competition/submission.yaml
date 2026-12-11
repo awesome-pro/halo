@@ -31,10 +31,34 @@ track: "opt-gpt-oss"
 partner_tracks: []
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Packed MoE grouped-GEMM + split-K fused bias-SwiGLU, zero-copy DeepEP wire padding, direct BSHD RoPE/FA4, active-token linear-CE, and 2.90x streamed weight sync for GPT-OSS-20B EP=2"
+title: "Packed MoE grouped-GEMM, split-K fused bias-SwiGLU, zero-copy DeepEP padding, direct BSHD RoPE/FA4, and active-token linear-CE for GPT-OSS-20B EP=2"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Accelerates full-BF16 GPT-OSS-20B EP=2 training (+11.37% official SFT step-time geomean across 9/9 fitting points, up to +18.03%, and -12.1 to -12.2 GiB peak VRAM across every max-batch point with zero quantization and 0.038% max step-1 loss drift) while preserving our verified 2.9008x (+190.08%) online-GRPO weight sync to stock vLLM 0.32.0 in the same branch: (1) packs gate_proj_gmm/up_proj_gmm and biases into contiguous [E,H,2M]/[E,2M] banks for a single wider grouped_mm paired with a BF16-rounding-exact fused packed-bias SwiGLU Triton kernel using 32-way split-K parallel backward (<=16k rows) and Tensor-Core one-hot GEMM (>16k rows) (halo/distributed/expert_parallel/families/gpt_oss.py, halo/kernels/fused_glu.py, halo/models/moe/expert_layout.py); (2) fuses down_proj_bias (with exact BF16 register rounding) and DeepEP 2880->3072 wire padding directly into MoEGatherPermute and MoEWeightedUnpermute with BLOCK_H=512 (halo/kernels/moe_permute.py, halo/distributed/expert_parallel/moe_layer/compute.py, halo/distributed/expert_parallel/deepep/backends.py, dispatcher.py); (3) replaces attention transposes and eager router/aux-loss/LM-head paths with an 8-head-per-CTA direct BSHD native-BF16 RoPE kernel, direct BSHD FlashAttention-4 with neutralized-sink skip, fused top-k softmax + single-pass aux-loss, and active-token compacted chunked linear-CE with fused accuracy/entropy metrics (halo/models/families/gpt_oss.py, halo/kernels/gpt_oss_ops.py, halo/kernels/softcap_linear_ce.py, halo/kernels/token_metrics.py, halo/trainers/sft.py); (4) coalesces 48 per-layer router DP grad all-reduces and FSDP/EP norm-squared reductions into single bucketed collectives (halo/distributed/expert_parallel/moe_layer/grad_sync.py, halo/trainers/parallelism/grad_clipping.py, grad_sync.py); and (5) preserves our single-RPC streamed packed broadcast, direct uint8 dist.broadcast EP ring-slab gathers, coalesced FSDP2 dense gathers, and early vLLM session overlap for EP=2 online-GRPO weight sync (halo/trainers/grpo/rollout/vllm_stream_push.py, weight_push.py, halo/weight_sync/)."
+description: >-
+  Speeds up pure-BF16 GPT-OSS-20B EP=2 SFT on 2x B200 (1.1137x / +11.37% geomean across 9/9
+  fitting points, up to 1.1803x, and -12.1 to -12.2 GiB peak VRAM at every max-batch point with no
+  quantization and 0.038% max step-1 loss delta) while keeping our streamed EP=2 online-GRPO
+  weight-sync path in the branch.
+  (1) Packs gate_proj_gmm, up_proj_gmm, and biases into contiguous [E,H,2M]/[E,2M] banks for one
+  wider grouped_mm, paired with a BF16-rounding-exact fused packed-bias SwiGLU Triton kernel using
+  32-way split-K backward (<=16k rows) and Tensor-Core onehot @ dgu (>16k rows)
+  (halo/distributed/expert_parallel/families/gpt_oss.py, halo/kernels/fused_glu.py,
+  halo/models/moe/expert_layout.py).
+  (2) Fuses down_proj_bias (exact BF16 register rounding) and DeepEP 2880->3072 wire padding into
+  MoEGatherPermute and MoEWeightedUnpermute with BLOCK_H=512 (halo/kernels/moe_permute.py,
+  halo/distributed/expert_parallel/moe_layer/compute.py,
+  halo/distributed/expert_parallel/deepep/backends.py, dispatcher.py).
+  (3) Replaces BHSD<->BSHD transposes and eager head/routing paths with an 8-head/CTA direct BSHD
+  native-BF16 RoPE kernel, direct BSHD FlashAttention-4 skipping neutralized sinks, fused top-k
+  softmax plus single-pass aux-loss, and active-token compacted chunked linear-CE with fused
+  accuracy/entropy metrics (halo/models/families/gpt_oss.py, halo/kernels/gpt_oss_ops.py,
+  halo/kernels/softcap_linear_ce.py, halo/kernels/token_metrics.py, halo/trainers/sft.py).
+  (4) Coalesces 48 per-layer router DP grad all-reduces and FSDP/EP norm-squared reductions into
+  bucketed collectives (halo/distributed/expert_parallel/moe_layer/grad_sync.py,
+  halo/trainers/parallelism/grad_clipping.py, grad_sync.py).
+  (5) Keeps the single-RPC streamed packed broadcast, direct uint8 dist.broadcast EP ring-slab
+  gathers, coalesced FSDP2 dense gathers, and early vLLM session open for EP=2 online-GRPO weight
+  sync (halo/trainers/grpo/rollout/vllm_stream_push.py, weight_push.py, halo/weight_sync/).
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -214,8 +238,50 @@ artifacts:
   - "competition/artifacts/gpt-oss-20b-sft-ep2.json"       # primary official 12-point --repeats 3 SFT sweep receipt (9af7565e113e); historical ancestor ea2c078b105c weight-sync pilot files remain in competition/artifacts/ for reference only and are NOT declared as a 9af7565e extra row
 agents:
   - {name: "Antigravity", model: "gemini-3.1-pro"}          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: "Primary official sweep: compare.py run gpt-oss-20b-sft-ep2 --base db5cca3f2f529557a50dc9c76d116469dfbbdb32 --repeats 3 on 2x NVIDIA B200 (180 GiB, Modal public.ecr.aws/whitecircle/halo:blackwell-1.3.0, 6,085.5 s / ~1h 41m wall), pinned openai/gpt-oss-20b rev 6cee5e81ee83917806bbde320786a8fb61efebee (Apache-2.0) and HuggingFaceH4/ultrachat_200k train_sft (MIT), measured head 9af7565e113e02eb855b9169d947141205f77ce8 (+4370/-372 LOC across 30 files in halo/, kit_modified: false, points_complete: true). Pure BF16 precision (zero FP8/quantization): geomean 18,848.9 -> 20,991.9 tok/s/GPU (1.1137x / +11.37%) across all 9/9 fitting points, all 9/9 outside noise, 63/63 checks PASS (finite_loss, batch_digests, order, data, step1_loss, loss_band, loss_mean). Per-point speedups: 1k x 1 1.1803x (4,712.4 -> 5,562.0), 1k x 16 1.1165x (29,205.9 -> 32,609.3), 2k x 1 1.1636x (9,485.4 -> 11,037.4), 2k x 8 1.1073x (28,870.3 -> 31,967.4), 4k x 1 1.0975x (17,765.2 -> 19,497.9), 4k x 4 1.0991x (28,314.2 -> 31,120.3), 8k x 1 1.0879x (23,686.9 -> 25,769.4), 8k x 2 1.0858x (27,058.6 -> 29,380.3), 16k x 1 1.0894x (24,715.0 -> 26,923.6); 32k x 1 OOMs on both base and head. Peak VRAM drops by -12.1 to -12.2 GiB on every max-batch point (138.8 -> 126.7 GiB at 1k x 16, 2k x 8, 4k x 4; 139.0 -> 127.0 GiB at 8k x 2 [139.02 -> 126.95 GiB = -12.1 GiB raw]; 138.9 -> 126.7 GiB at 16k x 1 [138.91 -> 126.74 GiB = -12.2 GiB raw]; 100.6 -> 97.6 GiB at 8k x 1) with +1.0 GiB at 4k x 1 (81.9 -> 82.9 GiB). Exact BF16 fidelity: max step1_loss |Δ| 0.038%, max loss_mean |Δ| 0.162% (<=0.047% at seq >= 2k). Optimizer parameter tensor count drops 435 -> 387 (-48 tensors) strictly from packing 24 layers x (gate_proj_gmm + up_proj_gmm -> gate_up_proj_packed and bias pairs) with identical total scalar parameter count. On 16384x1 (599 ms/step), 78.3% (469 ms) of step time is the SM100 hardware compute/NVLink floor (165 ms CUTLASS grouped_mm + 118 ms FA4 + 76 ms DeepEP + 71 ms cuBLAS + 28 ms AdamW + 11 ms FSDP), so +11.4% pure-BF16 gain captures over half of the non-floor software headroom. Preserved secondary receipt in the same branch: official 6-launch 3x B200 online-GRPO weight sync (gpt-oss-20b-weight-sync-ep2.json, unsloth/gpt-oss-20b-BF16 rev cc89b3e7fd42 Apache-2.0, openai/gsm8k main@train MIT, base db5cca3f2f52 -> ancestor ea2c078b105c, 1.65 -> 4.80 syncs/s = 2.9008x / +190.08%, 604.4 -> 208.4 ms/sync, 10/10 exact-push 0.0 max diff); head 9af7565e subsequently introduced gate_up_proj_packed with interleave_packed_gate_up re-interleaving in gather.py/vllm_stream_push.py (verified by 70/70 Linux container unit tests + 5/5 bit-identical gate_up_proj_packed CPU contract checks across interleave_packed_gate_up, to_hub_expert_tensors, EPGatherMixin._prepare_interleaved_local, and build_vllm_manifest on 9af7565e; not re-run live on 3x B200 after ea2c078b105c)."           # free form: anything else the judges should know
-limitations: "Pure-BF16 SFT step-time speedup on B200 is bounded by the ~78.3% SM100 Tensor Core / FA4 / DeepEP NVLink hardware floor; torch._scaled_grouped_mm is unsupported on SM100 in NGC 26.03 and DeepGEMM FP8 was benchmarked at 0.77x-1.09x on gpt-oss-20b shapes due to host sync/128-row padding, so we intentionally kept 100% pure BF16 with bit-exact register rounding. seq 32k batch 1 (gradient_checkpointing: false) still OOMs on both base and head on 2x B200 180 GiB despite -12.2 GiB peak VRAM savings at 16k. Peak VRAM increases by +1.0 GiB at 4k x 1 (81.9 -> 82.9 GiB) due to packed gate_up workspace before saving 3.0-12.2 GiB at all larger token counts. For the preserved secondary weight-sync path, single-RPC streaming activates for full-BF16 VLLMWeightSyncClient pushes on INTERLEAVED_GLU EP layers (expert_tp_size=1, no PEFT/FP8/converter transforms) and raises vLLM GPU 0 peak VRAM by +3.78 GiB while reducing trainer GPUs by 2.24-2.80 GiB; all other configs fall back cleanly."     # free form: where it does not help, what it costs, what you did not test
+notes: >-
+  Primary SFT sweep: compare.py run gpt-oss-20b-sft-ep2 --base
+  db5cca3f2f529557a50dc9c76d116469dfbbdb32 --repeats 3 on 2x NVIDIA B200 (180 GiB, Modal,
+  public.ecr.aws/whitecircle/halo:blackwell-1.3.0, 6,085.5 s / ~1h 41m wall). Pinned inputs:
+  openai/gpt-oss-20b rev 6cee5e81ee83917806bbde320786a8fb61efebee (Apache-2.0) and
+  HuggingFaceH4/ultrachat_200k train_sft (MIT). Measured head:
+  9af7565e113e02eb855b9169d947141205f77ce8 (+4,370/-372 LOC across 30 files in halo/,
+  kit_modified: false, points_complete: true).
+  Pure BF16 (no quantization): geomean 18,848.9 -> 20,991.9 tok/s/GPU (1.1137x / +11.37%) across
+  9/9 fitting points, all outside noise (see result.points; peak gain 1.1803x at 1k x 1, peak rate
+  32,609.3 tok/s/GPU at 1k x 16; 32k x 1 OOMs on both sides). All 63/63 checks pass with max
+  step1_loss |Δ| 0.038% and max loss_mean |Δ| 0.162% (<=0.047% at seq >= 2k). Max-batch peak VRAM
+  drops 12.1-12.2 GiB (raw 139.02 -> 126.95 GiB at 8k x 2, 138.91 -> 126.74 GiB at 16k x 1; see
+  result.conditions), with -3.0 GiB at 8k x 1 and +1.0 GiB at 4k x 1.
+  Optimizer parameter tensor count moves 435 -> 387 (-48) solely from packing 24 layers of
+  gate_proj_gmm/up_proj_gmm weights and biases into gate_up_proj_packed and
+  gate_up_proj_packed_bias; total scalar parameter count is unchanged. On 16384x1 (599 ms/step),
+  469 ms (78.3%) is the SM100 compute/NVLink floor (165 ms CUTLASS grouped_mm, 118 ms FA4, 76 ms
+  DeepEP, 71 ms cuBLAS, 28 ms AdamW, 11 ms FSDP), leaving 130 ms of software headroom.
+  Container verification on exact 9af7565e: 70/70 Linux unit tests pass, plus 5/5 bit-identical
+  packed weight-sync CPU contract tests (ap-hO9dnfjtIji7eaxKQAGKY3) covering
+  interleave_packed_gate_up (incl. out=), to_hub_expert_tensors,
+  EPGatherMixin._prepare_interleaved_local (ep_size=1,2, rank 0,1, with out_targets),
+  build_vllm_manifest (ep_size=1,2), and non-retaining fallback (out_targets=None).
+  Historical ancestor pilot (archived in competition/artifacts/gpt-oss-20b-weight-sync-ep2.json
+  for reference only, not declared in artifacts: above): 6-launch 3x B200 online-GRPO weight sync
+  on unsloth/gpt-oss-20b-BF16 (rev cc89b3e7fd42, Apache-2.0) and openai/gsm8k (main@train, MIT),
+  base db5cca3f2f52 -> ancestor ea2c078b105c, measured 1.65 -> 4.80 syncs/s (2.9008x / +190.08%,
+  median 0.6044 -> 0.2084 s, 10/10 exact-push 0.0 max diff). Because 9af7565e later added
+  gate_up_proj_packed re-interleaving in gather.py and vllm_stream_push.py, that pilot was not
+  re-run live on 3x B200 after ea2c078b105c.
+limitations: >-
+  Pure-BF16 SFT speedup on B200 is bounded by the ~78.3% SM100 Tensor Core, FA4, and DeepEP
+  NVLink floor. torch._scaled_grouped_mm is unsupported on SM100 in NGC 26.03, and DeepGEMM FP8
+  measured 0.77x-1.09x on gpt-oss-20b shapes due to host syncs and 128-row padding, so we stayed
+  in pure BF16 with exact register rounding.
+  With gradient_checkpointing: false, seq 32k batch 1 still OOMs on both base and head on 2x B200
+  180 GiB despite -12.2 GiB peak VRAM at 16k. Peak VRAM rises +1.0 GiB at 4k x 1 (81.9 -> 82.9
+  GiB) for packed gate_up workspace before dropping 3.0-12.2 GiB at larger token counts.
+  The historical ea2c078b105c 3x B200 weight-sync pilot was not re-run live after 9af7565e packed
+  gate_up_proj_packed. Single-RPC streaming activates only for full-BF16 VLLMWeightSyncClient
+  pushes on INTERLEAVED_GLU EP layers (expert_tp_size=1, no PEFT, FP8, or converter transforms);
+  it raises vLLM GPU 0 peak VRAM by +3.78 GiB and lowers trainer ranks by 2.24-2.80 GiB. All other
+  configurations fall back to the chunked path.
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
