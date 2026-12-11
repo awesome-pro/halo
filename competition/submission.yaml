@@ -167,7 +167,7 @@ finetune:
   generated_with: []
   eval_command: "FT_GPT_OSS_ISOLATION=bwrap python3 projects/ft_gpt_oss/run_unified_eval.py --model abhinandanbuilds/gpt-oss-20b-harmony-concise-grpo --tag arm_b_r3 --efforts medium,low --seeds 42,43,44 --max-model-len 6144 --out-dir eval_out"
   eval_data: "projects/ft_gpt_oss/data/dev.jsonl"
-  post: ""
+  post: "https://x.com/abhibuilds/status/2131446414701936679"
 
 # ------------------------------------------------------------------------------------------------------------
 # 6. Best-use tracks                                                               (anything in partner_tracks)
@@ -191,11 +191,11 @@ partner:
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
 
-final_review: false
+final_review: true
 trajectories: []
 builds_on:
   - "White Circle Halo Offline GRPO and GPT-OSS Cookbook (agent-docs/models/gpt-oss.md, agent-docs/training-methods/grpo/offline.md)"
-writeup: ""
+writeup: "https://huggingface.co/spaces/abhinandanbuilds/halo-ft-gpt-oss-writeup"
 artifacts:
   - "competition/artifacts/bootstrap_95ci_report.json"
   - "competition/artifacts/base__summary.json"
