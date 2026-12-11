@@ -163,7 +163,7 @@ finetune:
     - "openrouter: anthropic/claude-sonnet-5.5"
   eval_command: "FT_GEMMA_ISOLATION=bwrap VLLM_SERVER_URL=\"${VLLM_SERVER_URL:-http://127.0.0.1:8000}\" python projects/ft_gemma/eval_model.py --model abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code --eval-data projects/ft_gemma/eval_data/eval_tasks.jsonl --seeds 42,43,44 --backend vllm --max-new-tokens 2048 --output eval_dev72.json && FT_GEMMA_ISOLATION=bwrap VLLM_SERVER_URL=\"${VLLM_SERVER_URL:-http://127.0.0.1:8000}\" python projects/ft_gemma/eval_model.py --model abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code --eval-data projects/ft_gemma/eval_data/fresh_eval_tasks.jsonl --seeds 42,43,44 --backend vllm --max-new-tokens 2048 --output eval_fresh24.json"
   eval_data: "projects/ft_gemma/eval_data/eval_tasks.jsonl"
-  post: ""
+  post: "https://x.com/abhibuilds/status/2131445156301730060"
 
 # ------------------------------------------------------------------------------------------------------------
 # 6. Best-use tracks                                                               (anything in partner_tracks)
@@ -217,11 +217,11 @@ partner:
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
 
-final_review: false
+final_review: true
 trajectories: []
 builds_on:
   - "White Circle Halo x White Circle BaxBench secure-code GRPO cookbook (https://whitecircle.com/halo/docs/cookbooks/halo-whitecircle-cookbook)"
-writeup: ""
+writeup: "https://huggingface.co/spaces/abhinandanbuilds/halo-ft-gemma-writeup"
 artifacts:
   - "competition/artifacts/v5/bootstrap_95ci_report.json"
   - "competition/artifacts/v5/wc_offline_summary_3seed.json"
