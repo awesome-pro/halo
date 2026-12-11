@@ -31,10 +31,29 @@ track: "opt-mistral"
 partner_tracks: []
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Multi-threaded C99 ByteLevel-BPE tokenizer, parallel Snappy Parquet loader, and bitmask BFD packer"
+title: "Runtime-compiled C99 ByteLevel-BPE tokenizer, Snappy Parquet loader, and bitmask BFD packer"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Added runtime-compiled C99 multi-threaded kernels (halo/data/pipeline/_native_data.py, split into 5 parallel translation units for <0.5 s cold compile in an isolated temp dir removed right after dlopen, surviving noexec /tmp via _load_shared_library()'s memfd_create + alternate writable exec mount fallback with zero persistent disk cache and automatic Python/PyArrow/Rust fallback) for three CPU preparation bottlenecks: (1) a 16-thread zero-backtracking ByteLevel-BPE pre-tokenizer and L3-resident flat-hash BPE encoder with verified BMP Unicode classification, hard-boundary Rust fallback for exotic islands and added tokens, and fused single-pass Arrow materialization (halo/data/pipeline/fast_text_encoding.py, halo/data/preprocessed/tokenization.py); (2) a multi-threaded Snappy/PLAIN/RLE_DICTIONARY Parquet BYTE_ARRAY reader with parallel 128-bit content fingerprinting (halo/data/sources/loading.py); and (3) a multi-threaded 2-level 64-bit bitmask BFD sequence packer with counting sort and direct Arrow buffer writes (halo/data/pipeline/sequence_packing.py, halo/data/pipeline/coordinated_map.py). Also avoided redundant 17 MB JSON parsing/deepcopy in local TokenizersBackend loading, overlapped tokenizer load with Parquet read and C99 compilation (halo/data/preprocessed/prepare_dataset_tool.py), guarded on-disk tokenizer.json reuse with full backend structural signatures (halo/data/pipeline/map_cache_key.py), and kept ephemeral scratch tables in memory when caching is off. All outputs match base_commit bit-for-bit."
+description: >-
+  Replaces three CPU bottlenecks in Halo's text prep pipeline with runtime-compiled, 16-thread C99
+  kernels in a single module (halo/data/pipeline/_native_data.py) requiring no build step,
+  lockfile change, or disk cache. On first Linux call, 5 translation units compile concurrently in
+  <0.5s inside a temp dir deleted after dlopen.
+  (1) ByteLevel-BPE tokenizer (halo/data/pipeline/fast_text_encoding.py,
+  halo/data/preprocessed/tokenization.py): zero-backtracking pre-tokenizer over raw Arrow buffers,
+  BMP Unicode table, L3-resident flat-hash vocab/merge tables, Rust fallback at hard regex
+  boundaries for added tokens and exotic non-ASCII islands, direct int32 Arrow output.
+  (2) Parquet loader (halo/data/sources/loading.py): parallel flat non-null UNCOMPRESSED/SNAPPY
+  PLAIN/RLE_DICTIONARY BYTE_ARRAY decoder with 128-bit content fingerprinting.
+  (3) BFD packer (halo/data/pipeline/sequence_packing.py, halo/data/pipeline/coordinated_map.py):
+  counting sort, 2-level 64-bit occupancy bitmask, and direct Arrow memcpy matching TRL's
+  _pack_bfd bit for bit.
+  Also reads unmodified local TokenizersBackend checkpoints via tokenizer_file to skip 17 MB JSON
+  parse/deepcopy overhead, overlaps load with Parquet read and compile
+  (halo/data/preprocessed/prepare_dataset_tool.py), guards on-disk tokenizer.json cache keys with
+  structural backend signatures (halo/data/pipeline/map_cache_key.py), and keeps ephemeral
+  scratch_dataset_maps tables in memory when caching is off. Outputs match base_commit bit for
+  bit.
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -166,8 +185,51 @@ artifacts:
   - "competition/artifacts/mistral-small-4-tokenization-cpu16.json"
 agents:
   - {name: "Antigravity", model: "gemini-3.1-pro"}
-notes: "BOTH reference rows were measured on the EXACT SAME commit 7b47f83a72fa701fa03a7f27ab9983a5d1500bdf (halo/ diff +5,914/-22 across 8 files vs db5cca3f2f52; +62/-2 over dae4b455) and EXACT SAME dedicated 16-vCPU NVIDIA Brev 1x NVIDIA H200 SXM node inside stock public.ecr.aws/whitecircle/halo:hopper-1.3.0 (pinned tokenizer mistralai/Mistral-Small-4-119B-2603 rev a11f36bebf709121056b1dbcc943d1c6afbe494d — retain this measured revision since the Hub default has since moved; 3 interleaved repeats after 1 warm-up per side; run.hardware left empty for CPU-only row per live Discord FAQ; per FAQ optimization scoring, judges convert row speedup s to end-to-end gain 1 / (1 - p + p / s) on a full SFT run and CPU-only rows without training-loop changes are capped at 85/100 points): (1) Primary declared row mistral-small-4-data-processing-cpu16 (wall_seconds=397.0 s, noise_margin=5.65%): active clock 46.78s -> 2.83s (2,137.8 -> 35,335.7 rows/s = 16.5293x / +1,552.93%, peak repeat 35,625.2 rows/s), whole launch-to-exit 62.6s -> 18.0s (3.48x, saving 44.6s vs 43.95s active-clock savings, warm-up/median 1.00, CPU-sec 458.6s -> 11.36s = 40.4x reduction, CPU-sec/core/s 0.61 -> 0.25), 4/4 checks pass, kit_modified=False. (2) Supporting row mistral-small-4-tokenization-cpu16 (wall_seconds=288.4 s, noise_margin=10.94%): active clock 37.68s -> 1.64s (2,777,472.8 -> 63,902,913.5 text-tokens/s = 23.0076x / +2,200.76%, peak repeat 65.67M tok/s), whole launch-to-exit 53.1s -> 16.4s (3.24x, saving 36.7s vs 36.04s active-clock savings, warm-up/median 0.98, CPU-sec 434.1s -> 10.82s = 40.1x reduction, CPU-sec/core/s 0.72 -> 0.41), 4/4 checks pass, kit_modified=False. Cross-host transparency: relative speedup varies with host single-thread base clock and storage layer — earlier Nebius Cloud B200-node sweep on dae4b455 (halo:blackwell-1.3.0, faster base single-thread clock, 259.3 s wall) achieved 3,593.2 -> 43,103.4 rows/s (11.9957x, noise_margin=1.23%, launch 40.3s -> 14.7s, CPU-sec 352.9s -> 9.25s); Modal 16-CPU cross-check on exact 7b47f83a (halo:blackwell-1.3.0, gVisor container) achieved 4.85M -> 51.83M tok/s (10.6762x, noise_margin=12.39%) on tokenization and 4,395.4 -> 19,798.1 rows/s (4.5043x, noise_margin=47.32%, head_cpu_share=0.144) on DP due to gVisor virtual-FS write throttling. Gate 1 verification on 7b47f83a (Modal 16-CPU blackwell-1.3.0): 20/20 env convention tests (132 subtests) PASS; 137/137 targeted data-pipeline pytests PASS; real noexec /tmp simulation PASS for both os.memfd_create (/proc/self/fd/3) and alternate-mount fallback (immediate unlink, 0 leftovers); cold gcc compile 374 ms. Prior verification on dae4b455 (identical C99 kernel source): bit-identical SHA-256 batch_digests across 6 model families (Mistral Small 4, GPT-OSS-20B, Nemotron-3.5, Inkling-2-Mini, Qwen3-8B, Gemma-4-26B), 1,416/1,416 C99 differential fuzz checks across 4 real tokenizers & 14 adversarial Parquet/Unicode datasets, 624 native C99 BFD checks, 17/17 Unicode fuzz suites, and 111/111 repo convention tests (4,145 subtests). Shared load_dataset_from_source, tokenize_dataset, and coordinated_pack code paths also reduce launch-to-first-train-step CPU preparation time in training runs."
-limitations: "The C99 kernels compile on Linux when gcc/cc is available (in an isolated temp directory removed immediately after dlopen, taking <0.5 s with zero persistent disk cache, and logging native vs fallback execution via INFO; set HALO_DISABLE_NATIVE_DATA=1 to force the pure-Python/PyArrow/Rust fallback). Read-only container / noexec /tmp hardened (7b47f83a): _load_shared_library() in halo/data/pipeline/_native_data.py tries (1) direct ctypes.CDLL(so_path), (2) anonymous in-memory os.memfd_create -> /proc/self/fd/<fd>, and (3) a self-deleting TemporaryDirectory on an alternate writable mount (HALO_DATA_ROOT, HF_HOME, XDG_CACHE_HOME, ~, /dev/shm; deduplicated by filesystem device ID st_dev, so an executable bind mount sharing st_dev with an already-rejected path can be skipped), unlinked immediately (zero persistent cache) — surviving docker run --read-only --tmpfs /tmp without :exec. Falls back safely to Python/PyArrow/Rust only if gcc/cc is absent, HALO_DISABLE_NATIVE_DATA=1 is set, or all executable load paths fail (note: full Python fallback preserves bit-exact parity but loses the C99 speedup). Observed speedup varies across hosts with base single-thread clock and filesystem write speed (16.5293x DP on Brev H200 node, 11.9957x on faster-base Nebius B200 node, 4.5043x on gVisor-throttled Modal virtual FS). The C99 ByteLevel-BPE scanner activates for probe-verified Mistral/Nemotron, o200k/GPT-OSS/Inkling-2, and Qwen3 ByteLevel-BPE fast tokenizers without normalizers beyond NFC; other fast tokenizers (such as Gemma 4) automatically fall back to batched Rust encode_batch_fast to int32 Arrow, and slow/custom tokenizers fall back to single-string __call__. The parallel Parquet reader activates for flat non-null UNCOMPRESSED/SNAPPY BYTE_ARRAY string/binary columns and falls back transparently to pyarrow.parquet.read_table otherwise. Chat and VLM tokenization paths are unchanged."
+notes: >-
+  Both CPU-only rows ran on commit 7b47f83a72fa701fa03a7f27ab9983a5d1500bdf (halo/ diff
+  +5,914/-22, 8 files vs db5cca3f2f52; +62/-2 over dae4b455) on the same dedicated 16-vCPU Brev
+  1x NVIDIA H200 SXM node in public.ecr.aws/whitecircle/halo:hopper-1.3.0 with pinned
+  mistralai/Mistral-Small-4-119B-2603 rev a11f36bebf709121056b1dbcc943d1c6afbe494d (Hub default
+  has moved; keep this rev). Per Discord FAQ blocks 152-153, run.hardware is "" for CPU-only rows;
+  machine GPU type H200 is recorded here and above per README.md:185. Under FAQ scoring, row
+  speedup s maps to end-to-end gain 1 / (1 - p + p / s), and CPU-only rows without training-loop
+  edits are capped at 85/100 points. Both rows ran 1 warm-up + 3 interleaved cold repeats (4/4
+  checks pass, kit_modified=False).
+  Primary mistral-small-4-data-processing-cpu16 (wall=397.0s, noise_margin=5.65%): active
+  46.78s->2.83s, 2,137.8->35,335.7 rows/s (16.5293x / +1,552.93%, peak 35,625.2 rows/s),
+  launch 62.6s->18.0s (3.48x, saves 44.6s vs 43.95s active, warm-up 17.9s, ratio 1.00), CPU-s
+  458.6s->11.36s (40.4x, 0.61->0.25/core/s).
+  Supporting mistral-small-4-tokenization-cpu16 (wall=288.4s, noise_margin=10.94%): active
+  37.68s->1.64s, 2,777,472.8->63,902,913.5 text-tokens/s (23.0076x / +2,200.76%, peak 65.67M
+  tok/s), launch 53.1s->16.4s (3.24x, saves 36.7s vs 36.04s active, warm-up 16.5s, ratio 0.98),
+  CPU-s 434.1s->10.82s (40.1x, 0.72->0.41/core/s).
+  Cross-host: Nebius B200 node on dae4b455 (halo:blackwell-1.3.0, faster base single-thread clock,
+  259.3s wall) DP 3,593.2->43,103.4 rows/s (11.9957x, margin 1.23%, launch 40.3s->14.7s, active
+  27.83s->2.32s, CPU-s 352.9s->9.25s). Modal 16-CPU gVisor on 7b47f83a (halo:blackwell-1.3.0)
+  tok 4.85M->51.83M tok/s (10.6762x, margin 12.39%) and DP 4,395.4->19,798.1 rows/s (4.5043x,
+  margin 47.32%, head_cpu_share=0.144, virtual-FS write throttling).
+  Tests on 7b47f83a (Modal blackwell-1.3.0): 20/20 env tests (132 subtests), 137/137 data-pipeline
+  pytests, noexec /tmp checks for os.memfd_create (/proc/self/fd/3) and alt-mount fallback (0
+  leftovers, 374 ms cold gcc). Prior dae4b455 tests (same C99 source): 6-family SHA-256 parity
+  (Mistral Small 4, GPT-OSS-20B, Nemotron-3.5, Inkling-2-Mini, Qwen3-8B, Gemma-4-26B),
+  1,416/1,416 diff fuzz (4 tokenizers, 14 adversarial datasets), 624 BFD checks, 17/17 Unicode
+  fuzz suites, 111/111 repo convention tests (4,145 subtests). Online training shares
+  load_dataset_from_source, tokenize_dataset, and coordinated_pack.
+limitations: >-
+  Requires Linux with gcc/cc (<0.5s cold compile: 374 ms Modal, 446-473 ms Nebius; zero disk
+  cache; one INFO log line). Set HALO_DISABLE_NATIVE_DATA=1 to force Python/PyArrow/Rust fallback.
+  For read-only / noexec /tmp containers (docker run --read-only --tmpfs /tmp without :exec),
+  _load_shared_library() tries ctypes.CDLL(so_path), os.memfd_create (/proc/self/fd/<fd>), then a
+  self-deleting TemporaryDirectory on HALO_DATA_ROOT, HF_HOME, XDG_CACHE_HOME, ~, or /dev/shm,
+  unlinked immediately. Candidates deduplicate by st_dev, so an executable bind mount sharing
+  st_dev with a rejected path can be skipped. Fallback preserves bit-exact parity without C99
+  speedup.
+  Speedup varies with single-thread clock and disk write speed (16.5293x Brev, 11.9957x Nebius,
+  4.5043x Modal gVisor). C99 ByteLevel-BPE activates only on probe-verified Mistral/Nemotron,
+  o200k (GPT-OSS/Inkling-2), and Qwen3 fast tokenizers with normalizer <=NFC; others (e.g., Gemma
+  4) use batched Rust encode_batch_fast, and slow/custom tokenizers use __call__. Parallel Parquet
+  covers flat non-null UNCOMPRESSED/SNAPPY BYTE_ARRAY columns; all other schemas go to
+  pyarrow.parquet.read_table. Chat and VLM tokenization paths are unchanged.
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
