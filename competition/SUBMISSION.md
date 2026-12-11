@@ -7,7 +7,7 @@
 - Stage 2A SFT v2 cold-start LoRA adapter: `abhinandanbuilds/gemma-4-26b-a4b-sft-v2-lora`
 - Best-use tracks: `white-circle`, `modal`, `firecrawl`, `baseten`, `openrouter`, `lovable`
 - Team lead: @awesome-pro
-- Branch of the public fork holding the final code: `ft-gemma`
+- Branch of the public fork that holds the final code: `ft-gemma`
 
 ## What changed and why
 
