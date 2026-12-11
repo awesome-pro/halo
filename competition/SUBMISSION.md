@@ -101,7 +101,7 @@ python3 -m projects.ft_nemotron.stats_eval \
 ## Platforms used
 
 - **White Circle Halo `1.3.0`** (`public.ecr.aws/whitecircle/halo:blackwell-1.3.0` and `public.ecr.aws/whitecircle/halo:vllm-0.32.0`): unmodified SFT and Offline GRPO trainers (`ADAPTERS_OFF` k3 KL, FA4, `causal_conv1d`, grouped MoE expert-LoRA, `merge_expert_lora_on_save: true`).
-- **Modal** ([projects/ft_nemotron/modal_orchestrator.py](../projects/ft_nemotron/modal_orchestrator.py)): serverless `1× NVIDIA B200` (180 GiB) Sandboxes sharing `halo-ft-nemotron-vol` across all training, rollout collection, and evaluation (`~2.2 B200 GPU-hours`, `~$14` personal spend).
+- **Modal** ([projects/ft_nemotron/modal_orchestrator.py](../projects/ft_nemotron/modal_orchestrator.py)): serverless `1× NVIDIA B200` (180 GiB) Sandboxes sharing `halo-ft-nemotron-vol` across all training, rollout collection, and evaluation (`~2.2 B200 GPU-hours`, `~$14` spend).
 - **Hugging Face Hub**: model (`abhinandanbuilds/nemotron-3.5-lightning-budget-rlvr`) and dataset (`abhinandanbuilds/ft-nemotron-budget-rlvr-dataset`).
 
 ## What it builds on
@@ -124,7 +124,7 @@ Stock White Circle Halo `1.3.0` (`db5cca3f2f529557a50dc9c76d116469dfbbdb32`) and
 1. **Fixed-budget vs. unbounded capability:** Gains at `2K/4K/6K` come from cutting truncations, not raising the unbounded ceiling (non-truncated Base is `100.0%` vs `92.0%` on `mamba_lcr_48` @ 6K and `97.58%` vs `96.57%` on 340-item GenCap @ 2K). Unbounded `12K–16K` comparisons were not run.
 2. **Benchmark boundaries:** `mamba_lcr_48` uses unseen-entity vocabularies on the same 3 templates seen in training. `systems_code_24` is a held-out coding slice shared with Gate 1 diagnostics (never trained on, though distinct from fresh judge-supplied tasks passed via `--eval-jsonl`); its `+9.72 pp` lift at `6K` is non-significant (`p = 0.125`, `n=24`), with `76.4%` truncation remaining after 1 RL round. The 340-item capability suite has no separate tool-calling pillar.
 3. **4K vs. 6K SFT tradeoff:** Aggressive 3-epoch SFT (`Arm B`) beats `Arm C-R1` at `2K/4K` (`54.6%` vs `42.59%` overall at `4K`) by forcing short traces, at the cost of `systems_code_24` (`5.6%` vs `13.9%`). `Arm C-R1` leads at `6K` (`+9.26 pp`, `p = 0.0362`).
-4. **Offline single-round RL:** Halo `1.3.0` refuses online/async GRPO weight sync on `nemotron_h` (`weight_sync_refusal`), so training used Offline GRPO (1 round within our personal Modal spend cap).
+4. **Offline single-round RL:** Halo `1.3.0` refuses online/async GRPO weight sync on `nemotron_h` (`weight_sync_refusal`), so training used Offline GRPO (1 round within our Modal spend cap).
 
 ## Acknowledgment
 
