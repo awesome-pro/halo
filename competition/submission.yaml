@@ -15,31 +15,33 @@ schema: 1
 track: "ft-gpt-oss"
 partner_tracks:
   - modal
-title: "Adaptive budget-disciplined Harmony reasoning for gpt-oss-20b via Iterative Offline GRPO in Halo"
+title: "Budget-disciplined Harmony reasoning for gpt-oss-20b via Iterative Offline GRPO in Halo"
 description: >-
-  Post-trains unsloth/gpt-oss-20b-BF16 with Halo 1.3.0 Iterative Offline GRPO (scripts/training/grpo/offline.py,
-  loss_type=grpo, flash_attention_4, live frozen attention sinks reset_sinks=false, native Harmony template
+  Post-trains unsloth/gpt-oss-20b-BF16 with 3-round Iterative Offline GRPO in unmodified Halo 1.3.0
+  (scripts/training/grpo/offline.py, loss_type=grpo, flash_attention_4, reset_sinks=false,
   gpt-oss-harmony.jinja, grouped MoE + attention LoRA r=32 alpha=64 with merge_expert_lora_on_save=true,
-  kl_beta=0.05->0.03) on HarmonyBench-Verify — a zero-contamination, 100% locally deterministic 640-task suite
-  across four verifiable domains (SQLite analytics, strict JSON policy ledgers, bwrap-isolated Python systems
-  algorithms, and exact discrete operations research) plus a 120-task out-of-domain math/code-tracing split.
-  Evaluated across 14,400 verified rollouts (320 tasks x 3 seeds across {low, medium@2048, medium@4096,
-  medium@8192, high@2048, high@4096}) on Modal 1x B200 (in-process vllm.LLM inside halo:vllm-0.32.0): at 2,048
-  max output tokens Arm B R3 (medium) reaches 75.50% on combined200 (+13.00 pp vs Base 62.50%, p=0.0001; unseen
-  fresh80 66.25% -> 72.50%, p=0.2252 n.s.) while cutting Harmony analysis tokens -46.7% (1,114.1 -> 594.2,
-  p=0.0001) and total output tokens -38.7% (1,285.9 -> 788.7; trunc 24.3% -> 9.2%). In causal ablation vs
-  Accuracy-Only Arm A R2 (2 rounds, 70.00%), matched 2-round Arm B R2 reaches 72.00% (+2.00 pp, p=0.3124 n.s.)
-  at -30.2% Harmony analysis (-24.9% total output) tokens, and unmatched 3-round Arm B R3 (+1 iteration) reaches
-  75.50% (+5.50 pp, p=0.0129) at -41.4% Harmony analysis (-34.3% total output) tokens. At 4,096 max tokens Arm B
-  R3 beats Base by +9.17 pp on combined200 (79.17% vs 70.00%, p=0.0006; fresh80 70.42% -> 73.33%, p=0.5286 n.s.)
-  at -48.4% Harmony analysis (1,412.0 -> 729.0, p=0.0001) / -42.3% total output tokens (1,602.4 -> 924.8). At
-  8,192 max tokens Base recovers to 76.83% on combined200 (80.00% on fresh80 vs Arm B R3 74.58%, p=0.2147 n.s.)
-  by spending 1,796.7 analysis / 1,993.3 total output tokens (2,007.3 analysis / 2,215.6 total on fresh80), while
-  Arm B R3 reaches 81.17% (+4.33 pp, p=0.0978 n.s.) at -55.2% (2.23x fewer) Harmony analysis tokens (805.1,
-  p=0.0001) / -49.7% total output tokens (1,002.2) — and on fresh80 -64.7% (2.83x fewer) Harmony analysis
-  (709.0, p=0.0001) / -58.3% total output tokens (923.6, 0.0% trunc). Retains 99.44% on ood120 (-29.0% Harmony
-  analysis / -28.3% total output tokens) and 152/170 vs 155/170 on 4-pillar Hard GenCap (McNemar p=0.5488 n.s.,
-  -39.9% zero-shot Harmony analysis / -34.2% total output tokens).
+  kl_beta=0.05->0.03). Tasks come from HarmonyBench-Verify, a local deterministic 640-task suite across
+  SQLite analytics, strict JSON policy ledgers, bwrap-isolated Python algorithms, discrete operations
+  research, and a 120-task eval-only OOD math/code-tracing split.
+
+  Evaluated via in-process vllm.LLM inside halo:vllm-0.32.0 on Modal 1x B200 across 14,400 verified rollouts
+  (3 seeds, B=10,000 Monte Carlo paired sign-flip permutation p-values on Harmony analysis tokens). At 2,048
+  max output tokens, Arm B R3 (medium) hits 75.50% on combined200 vs 62.50% Base (+13.00 pp, p=0.0001;
+  fresh80 66.25% -> 72.50%, p=0.2252 n.s.), cutting Harmony analysis tokens -46.7% (1,114.1 -> 594.2, median
+  -60.5%, p=0.0001), total output tokens -38.7% (1,285.9 -> 788.7), and truncation from 24.3% to 9.2%. Against
+  2-round Accuracy-Only Arm A R2 (70.00%), matched 2-round Arm B R2 scores 72.00% (+2.00 pp, p=0.3124 n.s.) at
+  -30.2% Harmony analysis (-24.9% total output) tokens, while 3-round Arm B R3 (+1 round) hits 75.50%
+  (+5.50 pp, p=0.0129) at -41.4% analysis (-34.3% total output).
+
+  At 4,096 max tokens, combined200 rises 70.00% -> 79.17% (+9.17 pp, p=0.0006; fresh80 70.42% -> 73.33%,
+  p=0.5286 n.s.) with -48.4% Harmony analysis (1,412.0 -> 729.0) and -42.3% total output (1,602.4 -> 924.8).
+  At 8,192 max tokens, Base narrows the accuracy gap (76.83% -> 81.17%, +4.33 pp, p=0.0978 n.s.; fresh80
+  80.00% -> 74.58%, -5.42 pp, p=0.2147 n.s.), while Arm B R3 cuts combined200 tokens -55.2% analysis
+  (1,796.7 -> 805.1) / -49.7% total output (1,993.3 -> 1,002.2), and fresh80 tokens -64.7% analysis
+  (2,007.3 -> 709.0) / -58.3% total output (2,215.6 -> 923.6, 0.0% trunc). Effort-low Arm B R3 reaches 69.00%
+  vs 62.50% Base medium (+6.50 pp, p=0.0742 n.s.) at -77.7% analysis / -65.7% total output. Retains 99.44%
+  (358/360) vs 99.17% (357/360) on ood120 (-29.0% analysis / -28.3% total output) and 152/170 vs 155/170 on
+  4-pillar Hard GenCap (McNemar p=0.5488 n.s., -39.9% analysis / -34.2% total output).
 base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 
 # ------------------------------------------------------------------------------------------------------------
@@ -173,18 +175,15 @@ finetune:
 
 partner:
   used: >-
-    modal: orchestrated the entire iterative post-training and evaluation pipeline via
-    projects/ft_gpt_oss/modal_orchestrator.py and projects/ft_gpt_oss/run_iterative_pipeline.sh on a single
-    serverless NVIDIA B200 (180 GiB / 192 GB) sharing one Modal Volume (halo-ft-gpt-oss-vol) across two official stock
-    Halo container images — Modal Sandbox running public.ecr.aws/whitecircle/halo:vllm-0.32.0 (with bwrap
-    isolation) for 25k-35k tok/s on-policy Harmony rollout collection (12,800 scored arm-round training rollouts =
-    5 x 2,560 across Arm A R1/R2 + Arm B R1/R2/R3, from 4 x 2,560 = 10,240 unique vLLM generation passes since
-    Round-1 Base's 2,560 rollouts are dual-scored via --arm both; 3 x 2,560 = 7,680 for shipped Arm B R1-R3 alone)
-    and unified 3-seed evaluation (14,400 verified evaluation rollouts: 10,560 across 2K +
-    high@4096 and 3,840 across the 4K/8K budget sweep, plus 340 4-pillar Hard GenCap items), and Modal Functions
-    running public.ecr.aws/whitecircle/halo:blackwell-1.3.0 for Halo Offline GRPO training with FlashAttention-4,
-    live frozen attention sinks, and auto-merged grouped MoE + attention LoRA checkpoints — completing the full
-    multi-arm research program end-to-end in ~3.0 B200 GPU-hours (~$19 total Modal spend).
+    modal: ran the iterative post-training and evaluation pipeline via projects/ft_gpt_oss/modal_orchestrator.py
+    and projects/ft_gpt_oss/run_iterative_pipeline.sh on one serverless NVIDIA B200 (180 GiB / 192 GB) sharing a
+    persistent Modal Volume (halo-ft-gpt-oss-vol). Modal Sandboxes ran stock
+    public.ecr.aws/whitecircle/halo:vllm-0.32.0 with bwrap isolation at 25k-35k tok/s across 12,800 scored
+    arm-round training rollouts (5 x 2,560: Arm A R1/R2 + Arm B R1-R3, from 4 x 2,560 = 10,240 unique vLLM
+    passes because R1 Base is dual-scored via --arm both; 7,680 for shipped Arm B R1-R3), 14,400 eval rollouts
+    (10,560 for 2K + high@4096 and 3,840 for 4K/8K), and 340 Hard GenCap items. Modal Functions ran stock
+    public.ecr.aws/whitecircle/halo:blackwell-1.3.0 for Offline GRPO with FlashAttention-4, frozen attention
+    sinks, and auto-merged grouped MoE + attention LoRA weights. Total spend was ~$19 (~3.0 B200 GPU-hours).
   url: "https://github.com/awesome-pro/halo/blob/ft-gpt-oss/projects/ft_gpt_oss/modal_orchestrator.py"
   video: ""
 
@@ -209,91 +208,75 @@ artifacts:
 agents:
   - {name: "Antigravity", model: "gemini-3.1-pro"}
 notes: >-
-  Complete 3-round Iterative Offline GRPO experiment on unsloth/gpt-oss-20b-BF16 with zero Halo core edits.
-  Runtime & container handoff: run.command / finetune.command runs the full 3-round training pipeline in ~45 min
-  on 1x B200 (180 GiB / 192 GB VRAM) via host-orchestrated two-container handoff
-  (public.ecr.aws/whitecircle/halo:vllm-0.32.0 with FT_GPT_OSS_ISOLATION=bwrap for data + rollouts and
-  public.ecr.aws/whitecircle/halo:blackwell-1.3.0 for Offline GRPO training, sharing $PWD:/workspace; append
-  --dry-run to inspect). In environments without host `docker` (no Docker-in-Docker), share a mounted filesystem
-  (`$VOL`, identical `OUT_ROOT=$VOL/checkpoints` and `ROLL_ROOT=$VOL/rollouts`, leaving `VLLM_IMAGE_EXEC` and
-  `TRAIN_IMAGE_EXEC` unset) and execute per phase directly inside each container: run `--phase data` (CPU or
-  `halo:vllm-0.32.0`), then for each round `r` in `{1, 2, 3}` run `bash projects/ft_gpt_oss/run_iterative_pipeline.sh
-  --round $r --phase rollout` inside `public.ecr.aws/whitecircle/halo:vllm-0.32.0` (`FT_GPT_OSS_ISOLATION=bwrap`)
-  followed by `bash projects/ft_gpt_oss/run_iterative_pipeline.sh --round $r --phase train` inside
-  `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`. At train time the script copies
-  `projects/ft_gpt_oss/configs/offline_grpo_gptoss.yaml`, overrides `dataset`, `output_dir`, `model_name_or_path`,
-  `learning_rate` (`6.0e-6`, `1.0e-5`, `1.0e-5`), and `kl_beta` (`0.05`, `0.03`, `0.03`), and merges the grouped
-  MoE + attention LoRA adapter automatically into a standalone BF16 HF checkpoint during `--phase train` via
-  `merge_expert_lora_on_save: true` (there is no separate `--phase merge` phase).
-  Evaluator runtime: `finetune.eval_command` (`projects/ft_gpt_oss/run_unified_eval.py`) constructs an
-  in-process `vllm.LLM` engine (`dtype=bfloat16`, `tensor_parallel_size=1`, `gpu_memory_utilization=0.90`, no
-  separate `vllm serve` server required) and MUST be executed inside `public.ecr.aws/whitecircle/halo:vllm-0.32.0`
-  with `FT_GPT_OSS_ISOLATION=bwrap` (~4 min on 1x B200, zero API keys; supports `--model`, `--seeds`,
-  `--efforts`, and `--eval-data`).
-  HF dataset vs rolling-round training JSONLs: `abhinandanbuilds/ft-gpt-oss-harmony-verify` publishes the
-  deterministic prompt splits (`data/{train,dev,fresh_unseen,ood_retention,pilot}.jsonl`) and the 2K unified
-  eval summary (`eval/bootstrap_95ci_report.json`). The 3 iterative offline-GRPO training rounds instead consume
-  scored on-policy completions (`$ROLL_ROOT/round1_base/offline_grpo_arm_b.jsonl`,
-  `$ROLL_ROOT/round2_arm_b/offline_grpo_arm_b.jsonl`, `$ROLL_ROOT/round3_arm_b/offline_grpo_arm_b.jsonl`; 320
-  prompts x G=8 = 2,560 rollouts/round, seeds 101/202/303, R1 `--arm both`, R2/R3 `--arm arm_b`) dynamically
-  generated and `bwrap`-verified by `run_iterative_pipeline.sh --round {1|2|3} --phase rollout`. Those ephemeral
-  intermediate completion JSONLs were not retained locally or uploaded to HF Hub (so no per-round SHA-256 hashes
-  are reported) and are reconstructed from `train.jsonl` using the script and fixed seeds above.
-  Base model & tokenizer revision: both weights and tokenizer used `unsloth/gpt-oss-20b-BF16` at its default HF
-  Hub `main` revision as of 2026-12-04 (unpinned at training time; no commit SHA was recorded in configs or
-  runtime logs). For strictly pinned reruns, pre-download via `hf download unsloth/gpt-oss-20b-BF16 --revision
-  <commit_sha> --local-dir <local_dir>` and pass `BASE_MODEL=<local_dir>` / `--model <local_dir>` (Halo's
-  `offline.py` also honors YAML `model_revision: <commit_sha>`). Eval data scope: `finetune.eval_data`
-  points to `dev.jsonl` (120 tasks), paired with `extra.fresh_unseen_eval_data` (`fresh_unseen.jsonl`, 80 tasks)
-  inside `run_unified_eval.py` for the headline `combined200` metric (200 tasks x 3 seeds = 600 rollouts).
-  Data generation: `finetune.generated_with` is `[]` because zero external LLM synthetic teachers were used —
-  all 640 tasks come from 100% deterministic Python procedural generators (SQLite, Decimal ledger, bwrap-isolated
-  Python unit tests, exact DP/BnB OR solvers) in `projects/ft_gpt_oss/build_dataset.py` and `domains.py`.
-  Rollout itemization: 12,800 scored arm-round training rollouts = 5 x 2,560 (Arm A R1 & R2 + Arm B R1, R2 & R3),
-  from 4 x 2,560 = 10,240 unique vLLM passes (Round-1 Base's 2,560 rollouts are dual-scored via `--arm both` for
-  Arm A R1 and Arm B R1; 3 x 2,560 = 7,680 for shipped Arm B R1-R3 alone).
-  Hard GenCap reproduction: `projects/ft_gpt_oss/eval_general_capability_hard.py` (using standalone bundled
-  `projects/ft_gpt_oss/gencap_hard_suite.py`, defaulting to offline `embedded_hard_math_50` + 40 IFEval + 40
-  STEM/CS MCQA + 40 8-tool items = exact 170 tasks in `competition/artifacts/general_cap_hard_170.json`).
-  Dataset splits are 100% deterministic, locally verifiable with zero API keys, and verified for 640/640 reference
-  pass, 0/640 dummy pass, 0% prompt overlap across all splits, and 0% family overlap into fresh_unseen and
-  ood_retention:
+  Three-round Iterative Offline GRPO on unsloth/gpt-oss-20b-BF16 with zero Halo core edits.
+
+  Container handoff: run.command / finetune.command runs all 3 rounds in ~45 min on 1x B200 (180 GiB / 192 GB)
+  via host docker across public.ecr.aws/whitecircle/halo:vllm-0.32.0 (data + rollouts with
+  FT_GPT_OSS_ISOLATION=bwrap) and public.ecr.aws/whitecircle/halo:blackwell-1.3.0 (Offline GRPO training).
+  Append --dry-run to inspect commands. Without host docker (no Docker-in-Docker), share a mounted volume
+  $VOL, leave VLLM_IMAGE_EXEC and TRAIN_IMAGE_EXEC unset, set OUT_ROOT=$VOL/checkpoints and
+  ROLL_ROOT=$VOL/rollouts, run --phase data once, then for r in {1, 2, 3} run --round $r --phase rollout
+  inside halo:vllm-0.32.0 (FT_GPT_OSS_ISOLATION=bwrap) and --round $r --phase train inside
+  halo:blackwell-1.3.0. There is no --phase merge flag; grouped MoE + attention LoRA merges into standalone
+  BF16 during --phase train via merge_expert_lora_on_save: true in
+  projects/ft_gpt_oss/configs/offline_grpo_gptoss.yaml. Each round overrides dataset, output_dir,
+  model_name_or_path, learning_rate (6.0e-6, 1.0e-5, 1.0e-5), and kl_beta (0.05, 0.03, 0.03).
+
+  Evaluator: finetune.eval_command (projects/ft_gpt_oss/run_unified_eval.py) creates an in-process vllm.LLM
+  engine (dtype=bfloat16, tensor_parallel_size=1, gpu_memory_utilization=0.90; no separate vllm serve needed).
+  Run it inside halo:vllm-0.32.0 with FT_GPT_OSS_ISOLATION=bwrap (~4 min on 1x B200, zero API keys; flags:
+  --model, --seeds, --efforts, --eval-data). finetune.eval_data points to dev.jsonl (120 tasks), paired with
+  extra.fresh_unseen_eval_data (fresh_unseen.jsonl, 80 tasks) for combined200 (600 rollouts across 3 seeds).
+  Hard GenCap runs via projects/ft_gpt_oss/eval_general_capability_hard.py using bundled gencap_hard_suite.py
+  (170 tasks matching competition/artifacts/general_cap_hard_170.json).
+
+  HF dataset vs rolling-round JSONLs: abhinandanbuilds/ft-gpt-oss-harmony-verify hosts the prompt splits
+  (data/{train,dev,fresh_unseen,ood_retention,pilot}.jsonl) and eval/bootstrap_95ci_report.json. Training
+  consumes scored on-policy completions ($ROLL_ROOT/{round1_base,round2_arm_b,round3_arm_b}/offline_grpo_arm_b.jsonl;
+  320 prompts x G=8 = 2,560 rollouts/round; seeds 101/202/303; R1 --arm both, R2/R3 --arm arm_b). Those files
+  were ephemeral on the Modal Volume and are not stored locally or on HF Hub (no per-round SHA-256 hashes);
+  --phase rollout regenerates them from train.jsonl and the fixed seeds above.
+
+  Base revision: weights and tokenizer used unsloth/gpt-oss-20b-BF16 at default HF Hub main as of 2026-12-04
+  (unpinned, no commit SHA recorded). For pinned reruns, run hf download unsloth/gpt-oss-20b-BF16 --revision
+  <commit_sha> --local-dir <local_dir> and pass BASE_MODEL=<local_dir> / --model <local_dir> (offline.py also
+  reads YAML model_revision).
+
+  Data provenance and checksums: finetune.generated_with is [] because all 640 tasks come from local Python
+  generators in projects/ft_gpt_oss/build_dataset.py and domains.py (zero external LLM teachers). Verified
+  640/640 reference pass, 0/640 dummy pass, 0% prompt overlap across splits, and 0% family overlap into
+  fresh_unseen and ood_retention:
   train.jsonl (320 rows, sha256=d85dd2d44996d3dcb0d992003053e8bf0ba9e46f4c225be4cd89a27baad27ad4),
   dev.jsonl (120 rows, sha256=2ab56d676d58b1118fbfd61e891bf74c53a59af038c87ff10783dce9e648915b),
   fresh_unseen.jsonl (80 rows, sha256=d57267b7e2e9409f0022c44c4f628d2664804d1f8a6b1d373279fdc403469d1e),
   ood_retention.jsonl (120 rows, sha256=89a670ff60a8ca65ceede25cef45cc0a351f704abcdbe7620013a4959e8ef6a6).
-  Early diagnostic calibration disclosed candidly: an initial Round-1 run using token-sum loss_type=dr_grpo,
-  lr=2.5e-5, and kl_beta=0.02 suffered negative-gradient collapse (KL=0.62 nats, positive/logps dropped -0.50
-  nats) because 2,048-token truncated failures outweighed 400-token passing solutions 5:1. Switching to
-  per-completion-mean loss_type=grpo, lr=6e-6->1e-5, kl_beta=0.05->0.03, best_completion_emphasis=1.5, and
-  lora_r=32 stabilized KL strictly within 0.011-0.016 nats across all three rounds.
+
+  Rollout counts: 12,800 scored arm-round training rollouts = 5 x 2,560 (Arm A R1-R2 + Arm B R1-R3), produced
+  from 4 x 2,560 = 10,240 unique vLLM passes (R1 Base dual-scored via --arm both); 7,680 for Arm B R1-R3.
+
+  Early Round-1 collapse: token-sum loss_type=dr_grpo (lr=2.5e-5, kl_beta=0.02) diverged (KL=0.62 nats,
+  positive/logps -0.50 nats) because 2,048-token truncated failures outweighed 400-token passes 5:1. Switching
+  to per-completion-mean loss_type=grpo, lr=6e-6->1e-5, kl_beta=0.05->0.03, best_completion_emphasis=1.5, and
+  lora_r=32 kept KL in 0.011-0.016 nats across all three rounds.
 limitations: >-
-  1) Arithmetic-heavy multi-line Decimal rounding (json_policy) loses -6.67 pp from Base (80.67% -> 74.00%)
-  under 3-round conciseness pressure (-41.8% Harmony analysis tokens, -38.5% total output tokens, trunc 11.3% ->
-  0.7%), whereas Arm A R2 reaches 84.00% at 922.8 analysis / 992.5 total output tokens — indicating that
-  multi-step decimal arithmetic still benefits from explicit scratchpad tokens or a calculator tool, and
-  per-domain budget floors are a natural next improvement.
-  2) Budget-cap sensitivity & fresh80 accuracy uncertainty: token compression is highly consistent across every
-  budget and split (Harmony analysis tokens: -46.7% at 2K, -48.4% at 4K, -55.2% at 8K on combined200; -49.9% /
-  -53.9% / -64.7% on fresh80, all p=0.0001; matching total output tokens: -38.7% / -42.3% / -49.7% on
-  combined200 and -41.4% / -47.1% / -58.3% on fresh80), whereas accuracy lifts depend strongly on the serving
-  budget. At 2K (+13.00 pp, p=0.0001) and 4K (+9.17 pp, p=0.0006), Arm B R3 significantly beats Base on
-  combined200 because Base suffers heavy truncation (24.3% / 15.0%); at 8K, Base recovers to 76.83% combined200
-  (80.00% on unseen fresh80 vs Arm B R3 74.58%, -5.42 pp, p=0.2147 n.s.) by spending 1,796.7 analysis / 1,993.3
-  total output tokens (2,007.3 analysis / 2,215.6 total on fresh80). On fresh80 alone (n=80), accuracy
-  differences are non-significant across all three budgets (+6.25 pp p=0.2252 at 2K, +2.92 pp p=0.5286 at 4K,
-  -5.42 pp p=0.2147 at 8K) — so on unseen schemas the validated gain is cutting Harmony analysis tokens by
-  2.0x-2.8x (total output tokens by 1.7x-2.4x) while eliminating truncation (27.1%->7.1% at 2K, 18.3%->1.7% at
-  4K, 7.5%->0.0% at 8K).
-  3) Arm B R3 at effort=low trades -3.33 pp on OOD math/code-tracing (99.17% -> 95.83%, p=0.0031) for -52.7%
-  Harmony analysis (-51.3% total output) tokens, whereas the primary shipped operating point Arm B R3 (medium)
-  keeps 99.44% OOD accuracy (358/360) with -29.0% fewer OOD Harmony analysis (-28.3% total output) tokens.
-  4) On our 170-item 4-pillar Hard General Capability check, Arm B R3 matches or beats Base on Math (50/50 vs
-  49/50), General Knowledge (39/40 vs 39/40), and 8-Tool Calling (34/40 vs 34/40) while cutting Harmony analysis
-  tokens -41.6% to -62.0% (total output tokens -28.3% to -45.4%), with a non-significant -4-item dip confined to
-  mechanical character/word-counting stacked IFEval (33/40 -> 29/40, McNemar exact p=0.1250; overall 155/170 ->
-  152/170, p=0.5488; -39.9% analysis / -34.2% total output tokens overall).
-  5) Training used offline iterative rounds on a single B200 rather than multi-node async online GRPO.
+  1) Decimal rounding (json_policy): drops -6.67 pp vs Base (80.67% -> 74.00%) under -41.8% Harmony analysis
+  (-38.5% total output) token compression, whereas Arm A R2 hits 84.00% (922.8 analysis / 992.5 total).
+  Multi-step decimal arithmetic still benefits from scratchpad tokens or a calculator tool; per-domain budget
+  floors are a direct next step.
+  2) Budget-cap sensitivity and fresh80 uncertainty: token compression holds across every budget (p=0.0001),
+  while pass@1 gains shrink as the cap grows (+13.00 pp at 2K, +9.17 pp at 4K, +4.33 pp n.s. at 8K). On
+  fresh80 alone (n=80), accuracy deltas are non-significant at 2K (p=0.2252), 4K (p=0.5286), and 8K
+  (p=0.2147; 80.00% Base vs 74.58% Arm B R3). The validated gain on unseen schemas is 2.0x-2.8x Harmony
+  analysis compression (1.7x-2.4x total output) with truncation reduced to 0.0% at 8K (27.1%->7.1% at 2K,
+  18.3%->1.7% at 4K, 7.5%->0.0% at 8K).
+  3) Low-effort OOD drop: effort=low trades -3.33 pp on ood120 (99.17% -> 95.83%, p=0.0031) for -52.7%
+  analysis (-51.3% total output) tokens. Shipped effort=medium stays at 99.44% (358/360) with -29.0% analysis
+  (-28.3% total output).
+  4) Stacked IFEval counting: on the 170-item Hard GenCap check, the only dip is 4 items on stacked
+  character/word-counting IFEval (33/40 -> 29/40, McNemar exact p=0.1250; overall 155/170 -> 152/170,
+  p=0.5488). Math (50/50), STEM/CS (39/40), and 8-Tool Calling (34/40) all match or beat Base.
+  5) Offline setup: trained with 3 offline iterative rounds on a single B200 rather than multi-node async
+  online GRPO.
 extra:
   model: "unsloth/gpt-oss-20b-BF16"
   base_model_revision: "unpinned default HF main revision as of 2026-12-04 (no commit SHA recorded at train time)"
