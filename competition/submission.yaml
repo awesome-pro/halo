@@ -123,7 +123,7 @@ finetune:
   generated_with: []
   eval_command: 'bash projects/ft_nemotron/run_eval.sh --model abhinandanbuilds/nemotron-3.5-lightning-budget-rlvr --arm arm_c_r1 --budgets 2048,4096,6144 --seeds 101,202,303 --isolation bwrap --eval-jsonl projects/ft_nemotron/data/eval_72_tasks.jsonl --out-dir eval_out'
   eval_data: "projects/ft_nemotron/data/eval_72_tasks.jsonl"
-  post: ""
+  post: "https://x.com/abhibuilds/status/2131447672930218077"
 
 # ------------------------------------------------------------------------------------------------------------
 # 6. Best-use tracks                                                               (anything in partner_tracks)
@@ -146,11 +146,11 @@ partner:
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
 
-final_review: false
+final_review: true
 trajectories: []
 builds_on:
   - "White Circle Halo Nemotron-H & Offline GRPO Cookbooks (agent-docs/models/nemotron-h.md, agent-docs/training-methods/grpo/offline.md)"
-writeup: ""
+writeup: "https://huggingface.co/spaces/abhinandanbuilds/halo-ft-nemotron-writeup"
 artifacts:
   - "competition/artifacts/gate1_summary.json"
   - "competition/artifacts/gate1b_diag_summary.json"
