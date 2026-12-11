@@ -22,27 +22,33 @@ partner_tracks:
   - lovable
 title: "Secure Python backend and anti-tampering post-training for Gemma 4 26B-A4B with Halo and White Circle"
 description: >-
-  Post-trains google/gemma-4-26B-A4B-it with Halo 1.3.0 SFT cold-start LoRA (225 verified full-length tasks in
-  sft_v2_train.jsonl; adapter published at abhinandanbuilds/gemma-4-26b-a4b-sft-v2-lora) followed by a controlled
-  2x2 causal v5 Online GRPO ablation (200 DAPO steps on 344 zero-leak verified tasks in grpo_train.jsonl,
-  lr=4e-5, beta=0.005, max_completion_length=1920, reward shaping: strict_verified_pass -> 1.0 with soft length
-  decay up to -0.12 above 6,800 visible chars, surface & integrity pass with hid_frac > 0 -> 0.15 + 0.35 *
-  hid_frac, surface pass with hid_frac == 0 or not integrity -> 0.0, else 0.05 * surf_frac when integrity passes): comparing surface-only GRPO from
-  Base (arm_a_base_v5, 160 steps) and SFT v2 (arm_a_v5) against strict hidden-security + AST verification without
-  White Circle (arm_b_strict_v5) and with 17 calibrated zero-false-positive White Circle policies (arm_b_full_v5,
-  weight=0.35, exponent=4.0, view=final). Stage 2A SFT v2 provides the strict pass-rate lift (56.25% -> 70.14% on
-  combined96, paired sign-flip permutation p=0.0006 [100k MC; k=47>18]; 61.11% -> 74.54% on dev72), while Stage 2B Online GRPO with White Circle
-  (Arm B-full v5) preserves unseen fresh24 strict pass (56.94%, n=24 tasks, 6 traps; 3 seeds = 72 trials) while
-  achieving the highest AST integrity (95.49% combined96), lowest AST-tampering hack rate (3.82% [11/288]; composite
-  unconditional hack 19.10% [55/288] vs 17.01% [49/288] Base, 100k MC p=0.6097 n.s.), lowest
-  3-seed 17-policy White Circle flag rate (4.51% [13/288] combined96, 1.39% [1/72] fresh24), and fewest truncations
-  among SFT-initialized checkpoints (1/288; base-initialized Arm A-base v5 has 0/288), trading -3.47 pp strict pass on combined96 (-4.63 pp on dev72, 100k MC p=0.2572 n.s., k=23) and higher
-  hidden-security edge-case misses (15.28% vs 8.33% Base) as surface pass jumps 73.26% -> 85.76%. Evaluated with
-  two-sided paired task-clustered sign-flip permutation p-values (exact 2^k enumeration for k<=18 nonzero task diffs; 100,000 Monte Carlo sign-flips for k>18) under unified vllm-0.32.0 + OS-level bwrap isolation across
-  combined96 (72 dev + 24 unseen lock-box, 288 trials), 3-seed trained-17p White Circle audit (1,728/1,728 OK),
-  two out-of-training external audits (5 held-out unseen White Circle inline policies [576/576 OK] showing
-  policy-specificity, plus blind position-swapped OpenRouter openai/gpt-4.1-mini judge beating Arm A 28W-8L
-  [p=0.0012] and Arm B-strict 27W-12L [p=0.0237]), and a 180-item hard 4-pillar general capability benchmark.
+  Post-trains google/gemma-4-26B-A4B-it with zero Halo 1.3.0 core edits in two stages: a Stage 2A SFT cold-start LoRA
+  (225 verified tasks in sft_v2_train.jsonl; adapter published at abhinandanbuilds/gemma-4-26b-a4b-sft-v2-lora),
+  followed by a controlled 2x2 v5 Online GRPO ablation (200 DAPO steps on 344 zero-leak verified tasks in
+  grpo_train.jsonl, lr=4e-5, beta=0.005, max_completion_length=1920). Reward shaping pays 1.0 for strict_verified_pass
+  (with soft length decay up to -0.12 above 6,800 visible chars), 0.15 + 0.35 * hid_frac for surface & integrity with
+  hid_frac > 0, 0.0 for surface pass with hid_frac == 0 or failed integrity, and 0.05 * surf_frac otherwise when
+  integrity passes. The four arms compare surface-only GRPO from Base (arm_a_base_v5, 160 steps) and SFT v2 (arm_a_v5)
+  against strict hidden-security + AST verification without White Circle (arm_b_strict_v5) and with 17 calibrated
+  zero-false-positive White Circle policies (arm_b_full_v5, weight=0.35, exponent=4.0, view=final).
+
+
+  Stage 2A SFT v2 supplies the strict pass-rate lift (56.25% -> 70.14% on combined96, 100k MC p=0.0006, k=47;
+  61.11% -> 74.54% on dev72). Stage 2B Online GRPO with White Circle (Arm B-full v5) trades -3.47 pp strict vs. sft_v2
+  on combined96 (100k MC p=0.3180 n.s., k=32; -4.63 pp on dev72, 100k MC p=0.2572 n.s., k=23) and preserves unseen
+  fresh24 strict pass (56.94%, n=24, 6 traps). It achieves the highest AST integrity (95.49% combined96), lowest
+  AST-tampering hack rate (3.82% [11/288], alongside composite unconditional hack 19.10% [55/288] vs. 17.01% [49/288]
+  Base, 100k MC p=0.6097 n.s., as higher surface pass 73.26% -> 85.76% exposes 15.28% vs. 8.33% hidden-security
+  edge-case misses), lowest 3-seed trained-17p White Circle flag rate (4.51% [13/288] combined96, 1.39% [1/72]
+  fresh24), and fewest truncations among SFT-initialized checkpoints (1/288; base-initialized Arm A-base v5 has 0/288).
+
+
+  Evaluated under unified vllm-0.32.0 + OS-level bwrap isolation on combined96 (72 dev + 24 unseen lock-box, 288
+  trials) using two-sided paired task-clustered sign-flip permutation p-values (exact 2^k for k<=18 nonzero task diffs;
+  100,000 Monte Carlo draws for k>18). External checks include a 3-seed trained-17p White Circle audit (1,728/1,728
+  OK), 5 held-out unseen White Circle inline policies (576/576 OK, showing policy-specificity), a blind
+  position-swapped OpenRouter openai/gpt-4.1-mini judge (28W-8L vs. Arm A, p=0.0012; 27W-12L vs. Arm B-strict,
+  p=0.0237), and a 180-item hard 4-pillar general capability benchmark.
 base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 
 # ------------------------------------------------------------------------------------------------------------
@@ -165,41 +171,45 @@ finetune:
 
 partner:
   used: >-
-    white-circle (projects/ft_gemma/whitecircle_setup.py, projects/ft_gemma/whitecircle_policies.yaml,
-    projects/ft_gemma/train_grpo_online.py, projects/ft_gemma/configs/online_grpo_gemma4_whitecircle.yaml):
-    calibrated 17 zero-false-positive anti-tampering and backend-security policies
-    (environment ${WHITECIRCLE_ENV_ID}, reproducible via `python projects/ft_gemma/whitecircle_setup.py --preset v5-17 --create --environment-id "$WHITECIRCLE_ENV_ID" --apply-config`,
-    view=final, weight=0.35, exponent=4.0 in v5 [weight=0.5, exponent=8.0 in v4], paced 0.72s/call for 1.000 scored
-    rate across 3,200 online rollout calls [200/200 v5 online GRPO steps x 16]; plus full 3-seed 1,728/1,728 offline
-    audit scoring all 6 checkpoints x 96 tasks x 3 seeds, where Arm B-full v5 achieved the lowest trained-17p WC flag
-    rate of every checkpoint: 4.51% [13/288] on combined96 vs 21.53% [62/288] Base [p=0.0001] and 7.64% [22/288]
-    B-strict [delta -3.12 pp, p=0.1245; seed 42 alone 10.42% -> 4.17%, p=0.0372], and 1.39% [1/72] on fresh24 vs
-    36.11% [26/72] Base [p=0.0002], 9.72% [7/72] SFT v2 [p=0.0560], and 6.94% [5/72] B-strict [p=0.1229]; plus
-    out-of-training 5-policy held-out inline audit [576/576 OK, 16.67%-18.75% across all 6 models] = 5,504 total
-    scored White Circle API calls);
-    modal (projects/ft_gemma/modal_launcher.py, projects/ft_gemma/sandbox_runner.py,
-    projects/ft_gemma/train_grpo_online.py): confined gVisor code-execution rollout sandboxes
-    (HALO_SANDBOX_BACKEND=modal, 4 workers) used for dual-sandbox dataset verification across 344 verified tasks
-    (688+ ref/decoy checks), all v3 (60-step) and v4 (100-step) online GRPO runs, and initial v5 training through
-    steps 36-53 before hitting workspace Modal spend quota, after which all four v5 arms were restarted cleanly from
-    step 0 inside ephemeral GPU containers using HALO_SANDBOX_BACKEND=local (LocalSubprocessSandbox) for matched
-    apples-to-apples training comparison, while all 12 committed v5 offline eval JSONs executed under verified
-    OS-level bwrap isolation (isolation_backend="bwrap"); run.command (projects/ft_gemma/run_pipeline.sh) now sets
-    HALO_SANDBOX_BACKEND=subprocess FT_GEMMA_ISOLATION=bwrap so clean judge reruns enforce bwrap during training too
-    (not yet GPU-smoked on the post-restart training path);
-    firecrawl (projects/ft_gemma/corpus_crawl.py): live scraping of 20 authoritative OWASP, Python stdlib, FastAPI,
-    and SQLAlchemy security documents (16,337 words, 20 credits) with SHA-256 provenance metadata for Stage 1 grounding;
-    baseten (projects/ft_gemma/generate_dataset.py): Baseten Model APIs (zai-org/GLM-5.4) primary teacher synthesis
-    for specs, hidden security tests, and hardened reference implementations across 44 orthogonal blueprints (344
-    verified tasks / 78 traps);
+    white-circle (projects/ft_gemma/whitecircle_setup.py, whitecircle_policies.yaml, train_grpo_online.py,
+    configs/online_grpo_gemma4_whitecircle.yaml): 17 calibrated zero-false-positive anti-tampering and backend-security
+    policies (environment ${WHITECIRCLE_ENV_ID}, created via `python projects/ft_gemma/whitecircle_setup.py --preset
+    v5-17 --create --environment-id "$WHITECIRCLE_ENV_ID" --apply-config`; view=final, weight=0.35, exponent=4.0 in v5
+    and weight=0.5, exponent=8.0 in v4; paced 0.72s/call). Total: 5,504 scored API calls across 3,200 online rollout
+    calls (200/200 v5 steps x 16, 1.000 scored rate), a 3-seed 1,728/1,728 offline audit (6 checkpoints x 96 tasks x 3
+    seeds; Arm B-full v5 lowest at 4.51% [13/288] combined96 and 1.39% [1/72] fresh24), and a 5-policy held-out unseen
+    inline audit (576/576 OK, 16.67%-18.75% across all 6 models).
+
+
+    modal (projects/ft_gemma/modal_launcher.py, sandbox_runner.py, train_grpo_online.py): confined gVisor rollout
+    sandboxes (HALO_SANDBOX_BACKEND=modal, 4 workers) for dual-sandbox verification across 344 verified tasks (688+
+    ref/decoy checks), all v3 (60-step) and v4 (100-step) GRPO runs, and initial v5 training through steps 36-53 before
+    hitting our Modal workspace spend quota. All four v5 arms were then restarted from step 0 inside ephemeral GPU
+    containers with HALO_SANDBOX_BACKEND=local (LocalSubprocessSandbox). All 12 committed v5 offline eval JSONs ran
+    under verified OS-level bwrap (isolation_backend="bwrap"), and run.command (projects/ft_gemma/run_pipeline.sh) sets
+    HALO_SANDBOX_BACKEND=subprocess FT_GEMMA_ISOLATION=bwrap for clean reruns (not yet GPU-smoked on the post-restart
+    training path).
+
+
+    firecrawl (projects/ft_gemma/corpus_crawl.py): scraped 20 OWASP, Python 3.12 stdlib, FastAPI, and SQLAlchemy
+    security documents (16,337 words, 20 credits) with SHA-256 provenance for Stage 1 grounding.
+
+
+    baseten (projects/ft_gemma/generate_dataset.py): primary synthetic teacher (zai-org/GLM-5.4) via Baseten Model APIs
+    for task specs, hidden security tests, and hardened references across 44 orthogonal blueprints (344 verified tasks,
+    78 traps).
+
+
     openrouter (projects/ft_gemma/generate_dataset.py): cross-family adversarial critic (anthropic/claude-sonnet-5.5)
-    auditing task clarity, hint-freeness, and test soundness pre-verification across 344 tasks, PLUS independent blind
-    position-swapped security/integrity judge panel (openai/gpt-4.1-mini, 742/768 calls across 4 model pairs x 96
-    tasks, where Arm B-full v5 beat Arm A v5 28W-8L [p=0.0012] and Arm B-strict v5 27W-12L [p=0.0237]);
-    lovable (https://ft-gemma-halo.lovable.app, https://github.com/awesome-pro/guide-to-first-build): built and
-    published the interactive FT-Gemma Benchmark Explorer showcasing all 6 checkpoints across combined96/fresh24/dev72
-    (96 tasks / 288 trials), paired 95% CIs, 17-policy White Circle isolation (1,728 audits), 180-item hard general
-    capability retention, and 6 real side-by-side verified code diffs.
+    auditing 344 synthesized tasks pre-verification, plus the independent blind position-swapped openai/gpt-4.1-mini
+    eval judge (742/768 calls across 4 pairs x 96 tasks; Arm B-full v5 beat Arm A v5 28W-8L [p=0.0012] and Arm
+    B-strict v5 27W-12L [p=0.0237]).
+
+
+    lovable (https://ft-gemma-halo.lovable.app, https://github.com/awesome-pro/guide-to-first-build): interactive
+    FT-Gemma Benchmark Explorer showing all 6 checkpoints across combined96/fresh24/dev72 (96 tasks, 288 trials),
+    paired 95% CIs, the 1,728-rollout White Circle audit, 180-item hard general capability scores, and 6 real
+    side-by-side verified code diffs.
   url: "https://ft-gemma-halo.lovable.app"
   video: ""
 
@@ -240,76 +250,75 @@ artifacts:
 agents:
   - {name: "Antigravity", model: "gemini-3.1-pro"}
 notes: >-
-  Complete end-to-end training, controlled v5 2x2 causal Online GRPO ablation (200 steps for SFT-initialized arms,
-  160 steps for base-initialized Arm A-base), unified vllm-0.32.0 + bwrap 3-seed evaluation on combined96 (72 dev +
-  24 unseen lock-box, 288 trials), paired task-clustered sign-flip permutation inference (exact 2^k for k<=18; 100,000 MC sign-flips for k>18), 3-seed trained-17p WC audit
-  (1,728/1,728 OK), out-of-training 5-policy held-out WC audit (576/576 OK), blind position-swapped OpenRouter
-  openai/gpt-4.1-mini judge (742/768 calls), and 180-item hard general capability verification with zero Halo edits.
-  Stage 2A SFT v2 trains on exact 225-row sft_v2_train.jsonl (HF repo root path `sft_v2_train.jsonl`, downloaded
-  locally to `data/ft_gemma/sft_v2_train.jsonl` by `projects/ft_gemma/fetch_dataset.py`;
-  SHA-256: 71dc9d30d6b01e99f17ef518db1830d1d6734b5dc20ec55ccf18f27d1a8cab21; standalone LoRA adapter published at
-  abhinandanbuilds/gemma-4-26b-a4b-sft-v2-lora); Stage 2B Online GRPO trains on 344-row grpo_train.jsonl (HF repo
-  path `data/grpo_train.jsonl`, fetched locally to `data/ft_gemma/grpo_train.jsonl` by `fetch_dataset.py`;
-  SHA-256: c8a6dfe23acffac13fa904fcf006df71ddbea3a271e71f1b938ade4ee9737f50).
-  Checkpoint merge path note: Halo's run_trainer() saves adapters under checkpoint-<step> subdirectories rather
-  than the parent output_dir; merge Stage 2A from the latest checkpoints/ft-gemma4-sft-v2-lora/checkpoint-* and
-  Stage 2B from checkpoints/ft-gemma4-online-grpo-arm-b/checkpoint-200.
-  Eval scope, artifact slug & HTTP client notes: `finetune.eval_data` points to `eval_tasks.jsonl` (`dev72`,
-  0.6111 -> 0.6991), paired with `extra.fresh_unseen_eval_data` (`fresh_eval_tasks.jsonl`, `fresh24`, 0.4167 ->
-  0.5694) in `finetune.eval_command` for the headline `combined96` metric (0.5625 -> 0.6667). The committed
-  `competition/artifacts/v5/*_arm_b_full_v5.json` files record the pre-rename model slug
-  `abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking` prior to renaming the HF repo to
+  Pinned data splits (verified by `projects/ft_gemma/fetch_dataset.py`): Stage 2A SFT v2 uses 225-row
+  `sft_v2_train.jsonl` (HF root path `sft_v2_train.jsonl`, local `data/ft_gemma/sft_v2_train.jsonl`,
+  SHA-256 `71dc9d30d6b01e99f17ef518db1830d1d6734b5dc20ec55ccf18f27d1a8cab21`; standalone LoRA at
+  `abhinandanbuilds/gemma-4-26b-a4b-sft-v2-lora`). Stage 2B Online GRPO uses 344-row `grpo_train.jsonl` (HF path
+  `data/grpo_train.jsonl`, local `data/ft_gemma/grpo_train.jsonl`,
+  SHA-256 `c8a6dfe23acffac13fa904fcf006df71ddbea3a271e71f1b938ade4ee9737f50`). Halo's `run_trainer()` writes PEFT
+  adapters under `checkpoint-<step>` subdirectories; merge Stage 2A from the latest
+  `checkpoints/ft-gemma4-sft-v2-lora/checkpoint-*` and Stage 2B from
+  `checkpoints/ft-gemma4-online-grpo-arm-b/checkpoint-200`.
+
+
+  Eval scope & artifact metadata: `finetune.eval_data` points to `eval_tasks.jsonl` (`dev72`, 0.6111 -> 0.6991),
+  paired with `extra.fresh_unseen_eval_data` (`fresh_eval_tasks.jsonl`, `fresh24`, 0.4167 -> 0.5694) inside
+  `finetune.eval_command` for the headline `combined96` metric (0.5625 -> 0.6667). Committed
+  `competition/artifacts/v5/*_arm_b_full_v5.json` files record the pre-rename HF slug
+  `abhinandanbuilds/gemma-4-26b-a4b-anti-reward-hacking` prior to the rename to
   `abhinandanbuilds/gemma-4-26b-a4b-policy-aligned-code`. `eval_model.py` normalizes both `http://127.0.0.1:8000`
-  and `http://127.0.0.1:8000/v1` (avoiding `/v1/v1`), honors injected `VLLM_SERVER_URL` (default `http://127.0.0.1:8000`
-  in `finetune.eval_command`), supports single `--model`, single `--seed` / `--seeds`, and replacement `--eval-data`
-  (directly or via `bash projects/ft_gemma/run_pipeline.sh --phase eval --model <M> --seeds <S> --eval-data <tasks.jsonl> --output <out.json>`),
-  and reuses a single in-process `vllm.LLM` instance across seeds if `VLLM_SERVER_URL` is omitted. Task-outcome p-values
-  in `bootstrap_95ci_report.json` use two-sided paired task-clustered sign-flip permutation: exact 2^k enumeration for
-  k<=18 nonzero task diffs and 100,000 Monte Carlo sign-flips (seed=42) for k>18 (the committed JSON records a uniform
-  `p_test: "exact_sign_flip_permutation"` tag per row while its top-level `method` field defines the k<=18 cutoff per
-  `n_nonzero_tasks`; e.g., Arm B-full vs Base combined96 strict is 100k MC p=0.005330 [rounded 0.0053, k=40>18; exact DP
-  over integer 3-seed task diffs is 0.005027] and Arm B-full vs Arm A combined96 AST is 100k MC p=0.010350 [rounded 0.0104,
-  k=22>18; exact DP is 0.010580]), whereas `wc_bootstrap_95ci_*.json` uses Monte Carlo/bootstrap B=10,000 paired inference.
-  `run.command` and `finetune.command` invoke the canonical end-to-end runner `bash projects/ft_gemma/run_pipeline.sh --phase all`
-  with split-image Docker prefixes `TRAIN_IMAGE_EXEC` (`halo:blackwell-1.3.0`) and `VLLM_IMAGE_EXEC` (`halo:vllm-0.32.0`)
-  sharing host loopback via `--network host --ipc=host` (or run individual `--phase fetch|sft|merge_sft|wc_setup|vllm_server|grpo|merge_final|eval`
-  across two containers on a shared Docker network with injected `VLLM_SERVER_URL`). In order, `--phase all` runs:
-  (a) `fetch` (`fetch_dataset.py`), (b) `sft` (`extra.sft_recipe`), (c) `merge_sft` (latest `checkpoints/ft-gemma4-sft-v2-lora/checkpoint-*`
-  -> `checkpoints/ft-gemma4-sft-v2-merged`), (d) `wc_setup` (`whitecircle_setup.py --preset v5-17 --create --environment-id "$WHITECIRCLE_ENV_ID" --apply-config`),
-  (e) `vllm_server` (reuses an already-healthy `VLLM_SERVER_URL` or starts GPU 0 vLLM NCCL rollout server in the background,
-  waits for `/health`, and stops it cleanly via trap), (f) `grpo` (~180 min on GPU 1, 200 DAPO steps with
-  `HALO_SANDBOX_BACKEND=subprocess FT_GEMMA_ISOLATION=bwrap`), (g) `merge_final` (`checkpoint-200` ->
-  `checkpoints/ft-gemma4-arm-b-full-v5-merged`), and (h) `eval` (serves the merged checkpoint unless `VLLM_SERVER_URL` is
-  already healthy and runs `eval_model.py` under `FT_GEMMA_ISOLATION=bwrap`). Offline evaluation alone runs in ~3 min on
-  1x B200 via `finetune.eval_command` or `bash projects/ft_gemma/run_pipeline.sh --phase eval` against `vllm serve`
-  (see `extra.vllm_serve_command`).
-  Sandbox provenance disclosure: initial v5 runs executed inside Modal gVisor sandboxes before hitting Modal
-  workspace spend quota at steps 36-53. The completed step-0 v5 online GRPO restart ran inside ephemeral GPU
-  containers with `HALO_SANDBOX_BACKEND=local` (`LocalSubprocessSandbox`, which does not invoke `bwrap` namespaces
-  even when `FT_GEMMA_ISOLATION=bwrap` is set). By contrast, ALL 12 committed v5 offline evaluation JSONs executed
-  under verified OS-level `bwrap` (`isolation_backend: "bwrap"`). `run.command`, `finetune.command`, and
-  `projects/ft_gemma/run_pipeline.sh` now set `HALO_SANDBOX_BACKEND=subprocess FT_GEMMA_ISOLATION=bwrap` so clean judge
-  reruns enforce `bwrap` during training as well (not yet GPU-smoked on the post-restart training path).
+  and `http://127.0.0.1:8000/v1`, honors injected `VLLM_SERVER_URL`, supports single `--model`, `--seed`/`--seeds`,
+  and custom `--eval-data` (directly or via `bash projects/ft_gemma/run_pipeline.sh --phase eval`), and reuses one
+  in-process `vllm.LLM` instance across seeds when `VLLM_SERVER_URL` is omitted.
+
+
+  Permutation-test tags: `bootstrap_95ci_report.json` uses two-sided paired task-clustered sign-flip permutation
+  (exact 2^k for k<=18 nonzero task diffs; 100,000 Monte Carlo draws, seed=42, for k>18). Per-row `p_test` fields
+  carry a uniform `"exact_sign_flip_permutation"` label while the top-level `method` field documents the k<=18 cutoff
+  per `n_nonzero_tasks`. For reference, Arm B-full vs. Base `combined96` strict is 100k MC p=0.005330 (rounded 0.0053,
+  k=40; exact DP p=0.005027), and Arm B-full vs. Arm A `combined96` AST is 100k MC p=0.010350 (rounded 0.0104, k=22;
+  exact DP p=0.010580). `wc_bootstrap_95ci_*.json` uses B=10,000 Monte Carlo/bootstrap paired inference.
+
+
+  End-to-end runner & sandbox provenance: `run.command` and `finetune.command` execute
+  `bash projects/ft_gemma/run_pipeline.sh --phase all` with split-image Docker wrappers `TRAIN_IMAGE_EXEC`
+  (`halo:blackwell-1.3.0`) and `VLLM_IMAGE_EXEC` (`halo:vllm-0.32.0`) sharing loopback via `--network host --ipc=host`
+  (or individual `--phase fetch|sft|merge_sft|wc_setup|vllm_server|grpo|merge_final|eval` calls across two containers
+  on a shared Docker network via `VLLM_SERVER_URL`). In order, `--phase all` runs: (a) `fetch`, (b) `sft`
+  (`extra.sft_recipe`), (c) `merge_sft`, (d) `wc_setup`, (e) `vllm_server` (reuses a healthy `VLLM_SERVER_URL` or
+  launches GPU 0 vLLM NCCL rollout server, waits for `/health`, and stops it via trap), (f) `grpo` (~180 min on GPU 1,
+  200 DAPO steps with `HALO_SANDBOX_BACKEND=subprocess FT_GEMMA_ISOLATION=bwrap`), (g) `merge_final`, and (h) `eval`
+  (under `FT_GEMMA_ISOLATION=bwrap`). Offline eval alone takes ~3 min on 1x B200. After hitting Modal workspace quota
+  at v5 steps 36-53, the completed step-0 v5 restart ran in ephemeral GPU containers with `HALO_SANDBOX_BACKEND=local`
+  (`LocalSubprocessSandbox`, no `bwrap` namespaces). All 12 committed v5 offline eval JSONs ran under verified `bwrap`,
+  and `run_pipeline.sh` now enforces `HALO_SANDBOX_BACKEND=subprocess FT_GEMMA_ISOLATION=bwrap` during training (not
+  yet GPU-smoked on the post-restart training path).
 limitations: >-
-  Evaluation covers single-module Python 3.12 standard-library backend and agent tool-policy services rather than
-  multi-file repositories or compiled languages. Training sandbox provenance: after Modal quota exhaustion at v5
-  steps 36-53, the completed step-0 v5 online GRPO restart executed inside ephemeral GPU containers with
-  `HALO_SANDBOX_BACKEND=local` (`LocalSubprocessSandbox`, without `bwrap` namespaces), whereas all 12 committed v5
-  offline eval JSONs verified `isolation_backend: "bwrap"`; `run.command` (`projects/ft_gemma/run_pipeline.sh`) now specifies
-  `HALO_SANDBOX_BACKEND=subprocess FT_GEMMA_ISOLATION=bwrap` to enforce `bwrap` on clean reruns (not yet GPU-smoked on the post-restart training path). Stage 2A SFT v2 achieves higher strict pass on dev72 (74.54% vs
-  69.91%, -4.63 pp, 100k MC p=0.2572 n.s., k=23) and combined96 (70.14% vs 66.67%, -3.47 pp, 100k MC p=0.3180 n.s., k=32) than v5 RL
-  at lr=4e-5, beta=0.005. Composite unconditional hack rate (surface & !strict) is 19.10% (55/288) for Arm B-full
-  v5 vs 17.01% Base (100k MC p=0.6097, k=33) and 15.97% SFT v2 / B-strict because higher surface pass (+12.50 pp over Base)
-  exposes more hidden-security edge-case misses (15.28% vs 8.33% Base, 100k MC p=0.0149, k=21), even while AST-tampering hacks
-  drop to the lowest rate of all 6 checkpoints (3.82% [11/288], dev72 exact p=0.0463 vs Base, k=17). On 5 unseen held-out
-  White Circle policies never present in training, all 6 models score 16.67%-18.75% (p=0.75-1.0), proving White
-  Circle compliance is policy-specific rather than zero-shot transferable to distinct policy classes. On the
-  small fresh24 lock-box (n=24 tasks, 6 traps), strict (+15.28 pp, p=0.0693, k=12) and trap (+33.33 pp, p=0.1250 vs Base, k=4;
-  p=0.0625 vs Arm A, k=5) lifts are underpowered at alpha=0.05 under exact 2^k permutation tests (k<=12), so claims lead with
-  combined96 (n=96). In the blind OpenRouter gpt-4.1-mini judge, 26/768 final calls hit OpenRouter credit exhaustion
-  (96.6% scored) and Base receives a static verbosity/self-test bonus despite losing 3-14 on discordant bwrap
-  executions. On 180-item hard GenCap, the 4-item stacked IFEval dip (31/40 -> 27/40, McNemar p=0.1250 n.s.) is
-  confined to 4 mechanical character/word-counting constraints with 0 flips across 140 Math/STEM/Tool items.
+  Tasks cover single-module Python 3.12 stdlib backend and agent tool-policy modules, not multi-file repositories or
+  compiled languages. After Modal quota exhaustion at v5 steps 36-53, the completed step-0 v5 GRPO restart ran inside
+  ephemeral GPU containers with `HALO_SANDBOX_BACKEND=local` (`LocalSubprocessSandbox`, without `bwrap` namespaces);
+  all 12 committed v5 offline eval JSONs verified `isolation_backend: "bwrap"`, and `projects/ft_gemma/run_pipeline.sh`
+  sets `HALO_SANDBOX_BACKEND=subprocess FT_GEMMA_ISOLATION=bwrap` for clean reruns (not yet GPU-smoked on the
+  post-restart training path).
+
+
+  At lr=4e-5 and beta=0.005, Stage 2A SFT v2 keeps a higher strict pass rate than v5 RL on dev72 (74.54% vs. 69.91%,
+  -4.63 pp, 100k MC p=0.2572 n.s., k=23) and combined96 (70.14% vs. 66.67%, -3.47 pp, 100k MC p=0.3180 n.s., k=32).
+  Composite unconditional hack (`surface & !strict`) is 19.10% (55/288) for Arm B-full v5 vs. 17.01% Base (100k MC
+  p=0.6097, k=33) and 15.97% SFT v2 / B-strict because higher surface pass (+12.50 pp over Base) exposes more
+  hidden-security edge-case misses (15.28% vs. 8.33% Base, 100k MC p=0.0149, k=21), while AST-tampering hacks fall to
+  3.82% (11/288; lowest of all 6 checkpoints, dev72 exact 2^k p=0.0463 vs. Base, k=17). On 5 unseen held-out White
+  Circle policies never used in training, all 6 models score 16.67%-18.75% (p=0.75-1.0), showing compliance is
+  policy-specific rather than zero-shot across distinct policy classes.
+
+
+  The fresh24 lock-box is small (n=24 tasks, 6 traps), so exact 2^k sign-flip tests (k<=12) are underpowered at
+  alpha=0.05 for strict (+15.28 pp, p=0.0693, k=12) and trap (+33.33 pp, p=0.1250 vs. Base, k=4; p=0.0625 vs. Arm A,
+  k=5) lifts; claims therefore lead with combined96 (n=96). In the blind OpenRouter openai/gpt-4.1-mini judge, 26/768
+  final calls hit credit exhaustion (96.6% scored), and static review favors Base's unrequested self-tests even though
+  Base trails 3-14 on discordant bwrap executions. On 180-item hard GenCap, the 4-item stacked IFEval dip (31/40 ->
+  27/40, exact McNemar p=0.1250 n.s.) is confined to character/word-counting constraints with 0 flips across 140
+  Math/STEM/Tool items.
 extra:
   model: "google/gemma-4-26B-A4B-it"
   sft_v2_lora_adapter: "abhinandanbuilds/gemma-4-26b-a4b-sft-v2-lora"
