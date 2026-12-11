@@ -69,7 +69,7 @@ Builds on Halo at `base_commit` (`db5cca3f2f529557a50dc9c76d116469dfbbdb32`). Th
 
 | Platform | Hardware & Container | Duration / Usage | Role |
 |---|---|---|---|
-| **Modal (Personal `2× B200`)** | 2× NVIDIA B200 (180 GiB), `halo:blackwell-1.3.0` | ~2.7 hrs total (incl. `6,085.5 s` full 12-point `--repeats 3` SFT run) | Primary SFT sweep (`9af7565e113e`), CUDA profiling, parity bisects, and `70/70` container tests. |
+| **Modal (`2× B200`)** | 2× NVIDIA B200 (180 GiB), `halo:blackwell-1.3.0` | ~2.7 hrs total (incl. `6,085.5 s` full 12-point `--repeats 3` SFT run) | Primary SFT sweep (`9af7565e113e`), CUDA profiling, parity bisects, and `70/70` container tests. |
 | **Modal (Linux x86_64 CPU)** | Containerized CPU runner, `halo:blackwell-1.3.0` | ~1 min (`ap-hO9dnfjtIji7eaxKQAGKY3`) | `5/5` packed weight-sync CPU contract tests on `9af7565e`. |
 | **Nebius Cloud (`3× B200 NVLink`)** | 3× NVIDIA B200 (180 GiB NV18), `halo:vllm-0.32.0` + `halo:blackwell-1.3.0` | ~25 min (6-launch sweep, `10/10` exact-push, `7/7` GPU tests) | Historical ancestor `ea2c078b105c` weight-sync pilot (`2.9008×`; archived, not re-run live after `ea2c078b105c`). |
 | **Local Workstation (macOS)** | Local CPU only (0 cloud GPU hours) | Dev & audit | Kernel edits, static Space build, and compliance checks. |
