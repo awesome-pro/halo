@@ -192,7 +192,8 @@ partner:
 # ------------------------------------------------------------------------------------------------------------
 
 final_review: true
-trajectories: []
+trajectories:
+  - "https://huggingface.co/datasets/abhinandanbuilds/halo-competition-trajectories"
 builds_on:
   - "White Circle Halo Offline GRPO and GPT-OSS Cookbook (agent-docs/models/gpt-oss.md, agent-docs/training-methods/grpo/offline.md)"
 writeup: "https://huggingface.co/spaces/abhinandanbuilds/halo-ft-gpt-oss-writeup"
