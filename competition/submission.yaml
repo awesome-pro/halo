@@ -218,7 +218,8 @@ partner:
 # ------------------------------------------------------------------------------------------------------------
 
 final_review: true
-trajectories: []
+trajectories:
+  - "https://huggingface.co/datasets/abhinandanbuilds/halo-competition-trajectories"
 builds_on:
   - "White Circle Halo x White Circle BaxBench secure-code GRPO cookbook (https://whitecircle.com/halo/docs/cookbooks/halo-whitecircle-cookbook)"
 writeup: "https://huggingface.co/spaces/abhinandanbuilds/halo-ft-gemma-writeup"
