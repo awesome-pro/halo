@@ -147,7 +147,8 @@ partner:
 # ------------------------------------------------------------------------------------------------------------
 
 final_review: true
-trajectories: []
+trajectories:
+  - "https://huggingface.co/datasets/abhinandanbuilds/halo-competition-trajectories"
 builds_on:
   - "White Circle Halo Nemotron-H & Offline GRPO Cookbooks (agent-docs/models/nemotron-h.md, agent-docs/training-methods/grpo/offline.md)"
 writeup: "https://huggingface.co/spaces/abhinandanbuilds/halo-ft-nemotron-writeup"
